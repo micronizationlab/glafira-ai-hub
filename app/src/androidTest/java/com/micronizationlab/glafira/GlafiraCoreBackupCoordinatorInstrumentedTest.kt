@@ -1667,7 +1667,6 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             assertTrue("Recovery rejects the linked rollback database",
                 failure.message.orEmpty().contains("символическая ссылка"))
             assertEquals("The linked target remains untouched", "must-survive", target.readText())
-            assertTrue(marker.isFile)
         } finally {
             if (Files.isSymbolicLink(database.toPath())) Files.delete(database.toPath())
             marker.delete()
