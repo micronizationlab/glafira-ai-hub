@@ -212,6 +212,18 @@ class GlafiraCoreBackupCoordinator internal constructor(
         if (exists && !Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
             throw IOException("Путь журнала восстановления не является обычным каталогом.")
         }
+        if (exists) {
+            val allowedEntries = setOf(JOURNAL_MARKER, COMMITTED_MARKER, "database.db", "files.glb",
+                "$JOURNAL_MARKER.tmp", "$COMMITTED_MARKER.tmp")
+            Files.newDirectoryStream(path).use { entries ->
+                for (entry in entries) {
+                    if (Files.isSymbolicLink(entry) || !Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS) ||
+                        entry.fileName.toString() !in allowedEntries) {
+                        throw IOException("В журнале восстановления обнаружены небезопасные данные.")
+                    }
+                }
+            }
+        }
     }
 
     private fun requireSafeJournalEntry(file: File, required: Boolean = false) {
@@ -456,6 +468,18 @@ class GlafiraCoreBackupCoordinator internal constructor(
             if (!journalExists && !journalAbsent) return true
             if (!journalExists) return false
             if (!Files.isDirectory(journalPath, LinkOption.NOFOLLOW_LINKS)) return true
+            val allowedEntries = setOf(JOURNAL_MARKER, COMMITTED_MARKER, "database.db", "files.glb",
+                "$JOURNAL_MARKER.tmp", "$COMMITTED_MARKER.tmp")
+            val safeEntries = runCatching {
+                Files.newDirectoryStream(journalPath).use { entries ->
+                    entries.all { entry ->
+                        !Files.isSymbolicLink(entry) &&
+                            Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS) &&
+                            entry.fileName.toString() in allowedEntries
+                    }
+                }
+            }.getOrDefault(false)
+            if (!safeEntries) return true
             val marker = File(journal, JOURNAL_MARKER).toPath()
             val committed = File(journal, COMMITTED_MARKER).toPath()
             if (Files.isSymbolicLink(marker) || Files.isSymbolicLink(committed)) return true
