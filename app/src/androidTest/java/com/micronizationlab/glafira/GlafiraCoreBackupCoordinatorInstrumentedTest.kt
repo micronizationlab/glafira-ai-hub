@@ -77,7 +77,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 throw IOException("injected interruption before committed journal cleanup")
             }
         }
-        override fun beforeDirectorySync(directory: File) {
+        override fun performDirectorySync(directory: File) {
             if (directory.absoluteFile == context.filesDir.absoluteFile) {
                 plaintextSnapshotDirectorySyncCalls++
                 if (failPlaintextSnapshotDirectorySyncOnce) {
@@ -85,8 +85,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                     throw IOException("injected plaintext snapshot parent-directory fsync failure")
                 }
             }
-        }
-        override fun afterDirectorySync(directory: File) {
+            super<GlafiraBackupRuntimeHooks>.performDirectorySync(directory)
             if (directory.absoluteFile == context.filesDir.absoluteFile) {
                 plaintextSnapshotDirectorySyncCompletedCalls++
             }
@@ -837,6 +836,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val coordinator = isolatedCoordinator()
         val passphrase = "GLAFIRA-failed-restore-plaintext".toCharArray()
         val archive = coordinator.create(passphrase)
+        store.enqueue(task("post-archive-task"))
         val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
         val snapshotDirectory = File(context.filesDir, ".glafira-core-snapshot")
         try {
@@ -851,11 +851,15 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 assertTrue("Rollback journal remains available for owner recovery", File(journal, "restore.pending").isFile)
                 assertTrue("Original Core task remains present after failed restore",
                     store.getTask("restore-failure-existing-task") != null)
+                assertNull("The failed archive import must not be mistaken for a successful rollback",
+                    store.getTask("post-archive-task"))
                 fixtureRuntimeHooks.failPauseForRestoreCount = 0
                 isolatedCoordinator().recover(passphrase)
                 assertFalse("Owner recovery clears the retained rollback journal", journal.exists())
                 assertTrue("Original Core task remains present after owner recovery",
                     store.getTask("restore-failure-existing-task") != null)
+                assertTrue("Rollback restores Core state captured before the failed restore",
+                    store.getTask("post-archive-task") != null)
             }
         } finally {
             fixtureRuntimeHooks.failPauseForRestoreCount = 0
@@ -1620,10 +1624,16 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val committed = File(target, "restore.committed").apply { writeText("GLAFIRA_RESTORE_COMMITTED_V1") }
         val database = File(target, "database.db").apply { writeText("must-survive") }
         val archive = File(target, "files.glb").apply { writeText("must-survive-too") }
+        val stalePlaintext = File(context.cacheDir, "glafira-rollback-recovery-stale-$runId.tmp")
+            .apply { writeText("decrypted task data") }
         val passphrase = "GLAFIRA-committed-journal-link".toCharArray()
         try {
             Files.createSymbolicLink(journal.toPath(), target.toPath())
-            val failure = assertThrows(IllegalStateException::class.java) {
+            assertTrue("Startup must report a blocked recovery state without throwing",
+                GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
+            assertFalse("Stale decrypted rollback data is removed before the journal is rejected",
+                stalePlaintext.exists())
+            val failure = assertThrows(IOException::class.java) {
                 runBlocking { isolatedCoordinator().recover(passphrase) }
             }
             assertTrue("Recovery must stop at the explicit journal symlink guard",
@@ -1634,6 +1644,36 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         } finally {
             if (Files.isSymbolicLink(journal.toPath())) Files.delete(journal.toPath())
             check(target.deleteRecursively())
+            passphrase.fill(0.toChar())
+        }
+    }
+
+    @Test
+    fun recoveryRejectsEverySymlinkedJournalEntryWithoutTouchingTargets() = runBlocking {
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal").apply { check(mkdirs()) }
+        val passphrase = "GLAFIRA-journal-entry-links".toCharArray()
+        val names = listOf("restore.pending", "restore.committed", "database.db", "files.glb")
+        try {
+            names.forEach { name ->
+                val target = File(context.cacheDir, "journal-entry-target-$testRunId-$name").apply {
+                    writeText("must-survive-$name")
+                }
+                val link = File(journal, name)
+                try {
+                    Files.createSymbolicLink(link.toPath(), target.toPath())
+                    val failure = assertThrows(IOException::class.java) {
+                        runBlocking { isolatedCoordinator().recover(passphrase) }
+                    }
+                    assertTrue("Recovery must reject linked journal entry $name",
+                        failure.message.orEmpty().contains("символическая ссылка"))
+                    assertEquals("Linked target remains untouched for $name", "must-survive-$name", target.readText())
+                } finally {
+                    if (Files.isSymbolicLink(link.toPath())) Files.delete(link.toPath())
+                    target.delete()
+                }
+            }
+        } finally {
+            journal.delete()
             passphrase.fill(0.toChar())
         }
     }
