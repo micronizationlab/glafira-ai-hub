@@ -13,8 +13,10 @@ internal interface GlafiraBackupRuntimeHooks {
     suspend fun <T> withPaused(block: () -> T): T
     fun pauseForRestore(context: Context)
     fun beforeCommittedJournalCleanup()
-    fun beforeDirectorySync(directory: File) = Unit
-    fun afterDirectorySync(directory: File) = Unit
+    fun performDirectorySync(directory: File) {
+        val fd = android.system.Os.open(directory.absolutePath, android.system.OsConstants.O_RDONLY, 0)
+        try { android.system.Os.fsync(fd) } finally { android.system.Os.close(fd) }
+    }
 }
 
 private object ProductionGlafiraBackupRuntimeHooks : GlafiraBackupRuntimeHooks {
@@ -149,8 +151,26 @@ class GlafiraCoreBackupCoordinator internal constructor(
     }
 
     internal fun prepareRollback(passphrase: CharArray) {
-        check(!marker.exists())
-        if (journal.exists()) check(journal.deleteRecursively())
+        requireSafeJournalDirectory()
+        requireSafeJournalEntry(marker)
+        requireSafeJournalEntry(committedMarker)
+        check(!Files.exists(marker.toPath(), LinkOption.NOFOLLOW_LINKS))
+        check(!Files.exists(committedMarker.toPath(), LinkOption.NOFOLLOW_LINKS))
+        if (Files.exists(journal.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+            val allowedEntries = setOf(JOURNAL_MARKER, COMMITTED_MARKER, "database.db", "files.glb",
+                "$JOURNAL_MARKER.tmp", "$COMMITTED_MARKER.tmp")
+            Files.newDirectoryStream(journal.toPath()).use { entries ->
+                for (entry in entries) {
+                    if (Files.isSymbolicLink(entry) || !Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS) ||
+                        entry.fileName.toString() !in allowedEntries) {
+                        throw IOException("В журнале восстановления обнаружены небезопасные данные.")
+                    }
+                    Files.delete(entry)
+                }
+            }
+            Files.delete(journal.toPath())
+            syncDirectory(app.noBackupFilesDir)
+        }
         check(journal.mkdirs())
         try {
             synchronized(taskStore) {
@@ -176,31 +196,56 @@ class GlafiraCoreBackupCoordinator internal constructor(
     }
 
     private fun cleanupStaleDecryptedRollbackSnapshots() {
-        val stale = app.cacheDir.listFiles { file ->
-            file.name.startsWith("glafira-rollback-recovery-") && file.name.endsWith(".tmp")
-        }.orEmpty()
-        stale.forEach { file ->
-            check(!file.exists() || file.delete()) {
-                "Не удалось удалить временный расшифрованный снимок; Core остаётся заблокирован."
-            }
+        check(cleanupStaleDecryptedRollbackSnapshots(app.cacheDir)) {
+            "Не удалось безопасно удалить временный расшифрованный снимок; Core остаётся заблокирован."
+        }
+    }
+
+    private fun requireSafeJournalDirectory() {
+        val path = journal.toPath()
+        if (Files.isSymbolicLink(path)) {
+            throw IOException("Обнаружена символическая ссылка вместо журнала восстановления; чтение и очистка остановлены.")
+        }
+        val exists = Files.exists(path, LinkOption.NOFOLLOW_LINKS)
+        val absent = Files.notExists(path, LinkOption.NOFOLLOW_LINKS)
+        if (!exists && !absent) throw IOException("Не удалось определить состояние журнала восстановления.")
+        if (exists && !Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
+            throw IOException("Путь журнала восстановления не является обычным каталогом.")
+        }
+    }
+
+    private fun requireSafeJournalEntry(file: File, required: Boolean = false) {
+        val path = file.toPath()
+        if (Files.isSymbolicLink(path)) {
+            throw IOException("Обнаружена символическая ссылка внутри журнала восстановления: ${file.name}.")
+        }
+        val exists = Files.exists(path, LinkOption.NOFOLLOW_LINKS)
+        val absent = Files.notExists(path, LinkOption.NOFOLLOW_LINKS)
+        if (!exists && !absent) throw IOException("Не удалось определить состояние элемента журнала: ${file.name}.")
+        if (required && !exists) throw IOException("Отсутствует обязательный элемент журнала: ${file.name}.")
+        if (exists && !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
+            throw IOException("Элемент журнала не является обычным файлом: ${file.name}.")
         }
     }
 
     /** Returns true when journal recovery already performed portable-snapshot cleanup. */
     private fun recoverInterruptedRestore(passphrase: CharArray): Boolean {
-        check(!Files.isSymbolicLink(journal.toPath())) {
-            "Обнаружена символическая ссылка вместо журнала восстановления; чтение и очистка остановлены."
-        }
         cleanupStaleDecryptedRollbackSnapshots()
-        if (committedMarker.exists()) {
+        requireSafeJournalDirectory()
+        requireSafeJournalEntry(marker)
+        requireSafeJournalEntry(committedMarker)
+        requireSafeJournalEntry(safetyArchive)
+        requireSafeJournalEntry(safetyDatabase)
+        if (Files.exists(committedMarker.toPath(), LinkOption.NOFOLLOW_LINKS)) {
             // Re-sync this exact journal before deleting rollback evidence, including
             // when recovery runs through a newly constructed coordinator.
             syncDirectory(journal)
             cleanupCommittedJournal()
             return true
         }
-        if (!marker.exists()) return false
-        require(safetyArchive.isFile && safetyDatabase.isFile) { "Повреждён журнал восстановления; Core заблокирован." }
+        if (!Files.exists(marker.toPath(), LinkOption.NOFOLLOW_LINKS)) return false
+        requireSafeJournalEntry(safetyArchive, required = true)
+        requireSafeJournalEntry(safetyDatabase, required = true)
         val markerVersion = marker.readText(Charsets.UTF_8).trim()
         val encryptedRollback = markerVersion == "GLAFIRA_RESTORE_ROLLBACK_V3"
         require(encryptedRollback || markerVersion == "GLAFIRA_RESTORE_ROLLBACK_V2") {
@@ -243,12 +288,16 @@ class GlafiraCoreBackupCoordinator internal constructor(
     }
 
     private fun publishCommittedMarker(onCommitted: () -> Unit = {}) {
-        if (committedMarker.exists()) {
+        requireSafeJournalDirectory()
+        requireSafeJournalEntry(marker)
+        requireSafeJournalEntry(committedMarker)
+        val temporary = File(journal, "$COMMITTED_MARKER.tmp")
+        requireSafeJournalEntry(temporary)
+        if (Files.exists(committedMarker.toPath(), LinkOption.NOFOLLOW_LINKS)) {
             syncDirectory(journal)
             onCommitted()
             return
         }
-        val temporary = File(journal, "$COMMITTED_MARKER.tmp")
         FileOutputStream(temporary).use {
             it.write(COMMITTED_VALUE.toByteArray(Charsets.UTF_8))
             it.fd.sync()
@@ -262,7 +311,12 @@ class GlafiraCoreBackupCoordinator internal constructor(
 
     /** Idempotent after the durable commit marker; never discards that marker on partial cleanup. */
     private fun cleanupCommittedJournal() {
-        require(committedMarker.isFile && committedMarker.readText(Charsets.UTF_8) == COMMITTED_VALUE) {
+        requireSafeJournalDirectory()
+        requireSafeJournalEntry(committedMarker, required = true)
+        requireSafeJournalEntry(marker)
+        requireSafeJournalEntry(safetyArchive)
+        requireSafeJournalEntry(safetyDatabase)
+        require(committedMarker.readText(Charsets.UTF_8) == COMMITTED_VALUE) {
             "Некорректная отметка завершения восстановления; журнал сохранён."
         }
         runtimeHooks.beforeCommittedJournalCleanup()
@@ -379,10 +433,7 @@ class GlafiraCoreBackupCoordinator internal constructor(
 
     private fun sync(file: File) { FileOutputStream(file, true).use { it.fd.sync() } }
     private fun syncDirectory(directory: File) {
-        runtimeHooks.beforeDirectorySync(directory)
-        val fd = android.system.Os.open(directory.absolutePath, android.system.OsConstants.O_RDONLY, 0)
-        try { android.system.Os.fsync(fd) } finally { android.system.Os.close(fd) }
-        runtimeHooks.afterDirectorySync(directory)
+        runtimeHooks.performDirectorySync(directory)
     }
 
     companion object {
@@ -396,17 +447,41 @@ class GlafiraCoreBackupCoordinator internal constructor(
 
         fun hasInterruptedRestore(context: Context): Boolean {
             val app = context.applicationContext
+            if (!cleanupStaleDecryptedRollbackSnapshots(app.cacheDir)) return true
             val journal = File(app.noBackupFilesDir, JOURNAL_DIRECTORY)
-            check(!Files.isSymbolicLink(journal.toPath())) {
-                "Обнаружена символическая ссылка вместо журнала восстановления; проверка состояния остановлена."
-            }
-            val marker = File(journal, JOURNAL_MARKER)
-            val committed = File(journal, COMMITTED_MARKER)
-            if (marker.exists() || committed.exists()) return true
-            val stale = app.cacheDir.listFiles { file ->
+            val journalPath = journal.toPath()
+            if (Files.isSymbolicLink(journalPath)) return true
+            val journalExists = Files.exists(journalPath, LinkOption.NOFOLLOW_LINKS)
+            val journalAbsent = Files.notExists(journalPath, LinkOption.NOFOLLOW_LINKS)
+            if (!journalExists && !journalAbsent) return true
+            if (!journalExists) return false
+            if (!Files.isDirectory(journalPath, LinkOption.NOFOLLOW_LINKS)) return true
+            val marker = File(journal, JOURNAL_MARKER).toPath()
+            val committed = File(journal, COMMITTED_MARKER).toPath()
+            if (Files.isSymbolicLink(marker) || Files.isSymbolicLink(committed)) return true
+            val markerExists = Files.exists(marker, LinkOption.NOFOLLOW_LINKS)
+            val committedExists = Files.exists(committed, LinkOption.NOFOLLOW_LINKS)
+            if (markerExists && !Files.isRegularFile(marker, LinkOption.NOFOLLOW_LINKS)) return true
+            if (committedExists && !Files.isRegularFile(committed, LinkOption.NOFOLLOW_LINKS)) return true
+            return markerExists || committedExists
+        }
+
+        private fun cleanupStaleDecryptedRollbackSnapshots(cacheDir: File): Boolean {
+            val stale = cacheDir.listFiles { file ->
                 file.name.startsWith("glafira-rollback-recovery-") && file.name.endsWith(".tmp")
-            }.orEmpty()
-            return stale.any { it.exists() && !it.delete() }
+            } ?: return false
+            return stale.all { file ->
+                runCatching {
+                    val path = file.toPath()
+                    if (Files.isSymbolicLink(path)) {
+                        Files.delete(path)
+                    } else if (Files.exists(path, LinkOption.NOFOLLOW_LINKS)) {
+                        if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) return@runCatching false
+                        Files.delete(path)
+                    }
+                    true
+                }.getOrDefault(false)
+            }
         }
     }
 }
