@@ -102,20 +102,54 @@ jobs:
           validation_error="$RUNNER_TEMP/glafira-open-prs-graphql-validation-error.log"
           aggregation_error="$RUNNER_TEMP/glafira-open-prs-graphql-aggregation-error.log"
           pages_file="$(mktemp "$RUNNER_TEMP/glafira-open-prs-pages.XXXXXX")"
-          aggregated_file="$(mktemp "$RUNNER_TEMP/glafira-open-prs-aggregated.XXXXXX")"
-          trap 'rm -f "$pages_file" "$aggregated_file"' EXIT
+          aggregated_file=""
+          cleanup_fetch_files() {
+            rm -f -- "$pages_file" "$graphql_error" "$validation_error" "$aggregation_error"
+            if [[ -n "$aggregated_file" ]]; then
+              rm -f -- "$aggregated_file"
+            fi
+          }
+          # Install cleanup before the second allocation so its failure cannot strand
+          # the already-created page snapshot or diagnostic files.
+          trap cleanup_fetch_files EXIT
+          aggregated_file="$(mktemp "$RUNNER_TEMP/glafira-open-prs-aggregated.XXXXXX")
 
           redacted_detail() {
             local error_file="$1"
             local detail=""
-            if [[ -r "$error_file" ]]; then
-              detail="$(tail -n 3 "$error_file" 2>/dev/null || true)"
-            fi
-            printf '%s' "$detail" | tr '\n' ' ' | sed -E 's/(gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_-]{20,}|Bearer [^ ]+)/[REDACTED]/g; s/[[:space:]]+$//' || true
+            for error_file in "$@"; do
+              if [[ -r "$error_file" ]]; then
+                detail="$(tail -n 3 "$error_file" 2>/dev/null || true)"
+                [[ -n "$detail" ]] && break
+              fi
+            done
+            printf '%s' "$detail" | tr '\n' ' ' | sed -E 's/(gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_-]{20,}|[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+[^[:space:]]+)/[REDACTED]/g; s/[[:space:]]+$//' || true
           }
 
           if gh api graphql --paginate -f query="$query" >"$pages_file" 2>"$graphql_error"; then
-            if jq -s -e 'all(.[]; .data.repository.pullRequests.nodes != null)' "$pages_file" >/dev/null 2>"$validation_error"; then
+            if jq -s -e '
+              length > 0
+              and all(.[];
+                ((.errors // []) | length) == 0
+                and (.data.repository.pullRequests.nodes != null)
+                and ((.data.repository.pullRequests.pageInfo.hasNextPage | type) == "boolean")
+                and (
+                  if .data.repository.pullRequests.pageInfo.hasNextPage then
+                    ((.data.repository.pullRequests.pageInfo.endCursor | type) == "string"
+                      and .data.repository.pullRequests.pageInfo.endCursor != "")
+                  else true end
+                )
+              )
+              and all(.[0:-1][];
+                .data.repository.pullRequests.pageInfo.hasNextPage == true
+              )
+              and (.[-1].data.repository.pullRequests.pageInfo.hasNextPage == false)
+              and ([.[].data.repository.pullRequests.pageInfo.endCursor] | length == (unique | length))
+              and all(.[];
+                ((.data.repository.pullRequests.nodes // []) |
+                  all(.[]; .statusCheckRollup.contexts.pageInfo.hasNextPage == false))
+              )
+            ' "$pages_file" >/dev/null 2>"$validation_error"; then
               if jq -s '[
                 .[].data.repository.pullRequests.nodes[] |
                 {
@@ -142,7 +176,11 @@ jobs:
               fi
             else
               jq_status=$?
-              graphql_detail="$(redacted_detail "$validation_error")"
+              if [[ ! -s "$validation_error" ]]; then
+                jq -r -s '[.[].errors[]?.message?] | map(select(type == "string")) | join("; ")' \
+                  "$pages_file" >"$validation_error" 2>/dev/null || true
+              fi
+              graphql_detail="$(redacted_detail "$validation_error" "$graphql_error")"
               printf 'UNKNOWN: GraphQL response validation failed (jq exit %s); REST offset fallback is disabled. %s\n' \
                 "$jq_status" "${graphql_detail:-jq rejected the GraphQL response without stderr.}" >&2
               exit 1
@@ -284,6 +322,17 @@ jobs:
             printf 'Probe %s (%s) returned exit %s\n' "$probe_name" "$probe_script" "$probe_status" >&2
             return "$probe_status"
           }
+          assert_probe_diagnostic() {
+            local diagnostic_file="$1"
+            local expected="$2"
+            if ! grep -Fq "$expected" "$diagnostic_file"; then
+              printf 'Expected dispatcher diagnostic was not found: %s\\n' "$expected" >&2
+              if [[ -r "$diagnostic_file" ]]; then
+                tail -n 20 "$diagnostic_file" >&2 || true
+              fi
+              return 1
+            fi
+          }
           renderer="$RUNNER_TEMP/render-dispatcher-status.sh"
           fetch_prs="$RUNNER_TEMP/fetch-open-prs.sh"
           fetch_runs="$RUNNER_TEMP/fetch-workflow-runs.sh"
@@ -302,8 +351,8 @@ jobs:
               echo "function probe returned unexpected exit $probe_status" >&2; exit 1
             fi
           fi
-          grep -Fq "Probe function with internal failure" "$tmp/dispatcher-function-probe.err"
-          grep -Fq "returned exit 1" "$tmp/dispatcher-function-probe.err"
+          assert_probe_diagnostic "$tmp/dispatcher-function-probe.err" "Probe function with internal failure"
+          assert_probe_diagnostic "$tmp/dispatcher-function-probe.err" "returned exit 1"
           if run_probe "pipeline failure with successful final stage" 'false | true; echo should-not-run' 2>"$tmp/dispatcher-pipeline-probe.err"; then
             echo "run_probe accepted a failed pipeline because its final command succeeded" >&2; exit 1
           else
@@ -312,8 +361,8 @@ jobs:
               echo "pipeline probe returned unexpected exit $probe_status" >&2; exit 1
             fi
           fi
-          grep -Fq "Probe pipeline failure with successful final stage" "$tmp/dispatcher-pipeline-probe.err"
-          grep -Fq "returned exit 1" "$tmp/dispatcher-pipeline-probe.err"
+          assert_probe_diagnostic "$tmp/dispatcher-pipeline-probe.err" "Probe pipeline failure with successful final stage"
+          assert_probe_diagnostic "$tmp/dispatcher-pipeline-probe.err" "returned exit 1"
           if run_probe "command substitution failure" 'value="$(false; printf hidden)"; printf "%s" "$value"' 2>"$tmp/dispatcher-command-substitution-probe.err"; then
             echo "run_probe accepted a failed command substitution followed by a successful command" >&2; exit 1
           else
@@ -322,8 +371,8 @@ jobs:
               echo "command substitution probe returned unexpected exit $probe_status" >&2; exit 1
             fi
           fi
-          grep -Fq "Probe command substitution failure" "$tmp/dispatcher-command-substitution-probe.err"
-          grep -Fq "returned exit 1" "$tmp/dispatcher-command-substitution-probe.err"
+          assert_probe_diagnostic "$tmp/dispatcher-command-substitution-probe.err" "Probe command substitution failure"
+          assert_probe_diagnostic "$tmp/dispatcher-command-substitution-probe.err" "returned exit 1"
           if [[ "${GLAFIRA_FIXTURE_FORCE_PROBE_FAILURE:-0}" == "1" ]]; then
             forced_probe_command=force_probe_failure
           else
@@ -611,6 +660,30 @@ jobs:
           echo "dispatcher exact-match, newest-run, metadata, Markdown, pagination, null-association and history-cap fixtures: PASS"
           TEST
           bash "$RUNNER_TEMP/test-renderer.sh"
+
+          # Exercise both production-level injected failure paths and require the
+          # exact child exit status plus a visible diagnostic from each one.
+          for failure_flag in GLAFIRA_FIXTURE_FORCE_ERR_TRAP GLAFIRA_FIXTURE_FORCE_PROBE_FAILURE; do
+            failure_log="$RUNNER_TEMP/${failure_flag}.log"
+            failure_status=0
+            if env "${failure_flag}=1" bash "$RUNNER_TEMP/test-renderer.sh" >"$failure_log" 2>&1; then
+              echo "Dispatcher fixture unexpectedly accepted ${failure_flag}." >&2
+              cat "$failure_log" >&2
+              exit 1
+            else
+              failure_status=$?
+            fi
+            if [[ "$failure_status" -ne 37 ]]; then
+              printf 'Dispatcher fixture %s returned %s instead of 37. Diagnostics:\\n' "$failure_flag" "$failure_status" >&2
+              tail -n 20 "$failure_log" >&2 || true
+              exit 1
+            fi
+            if ! grep -Fq '37' "$failure_log"; then
+              printf 'Dispatcher fixture %s did not report its injected exit 37. Diagnostics:\\n' "$failure_flag" >&2
+              tail -n 20 "$failure_log" >&2 || true
+              exit 1
+            fi
+          done
       - name: Build cross-workstream status report
         env:
           GH_TOKEN: ${{ github.token }}
