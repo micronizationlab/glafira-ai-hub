@@ -196,7 +196,7 @@ class GlafiraCoreBackupCoordinator internal constructor(
     }
 
     private fun cleanupStaleDecryptedRollbackSnapshots() {
-        check(cleanupStaleDecryptedRollbackSnapshots(app.cacheDir)) {
+        check(GlafiraCoreBackupCoordinator.cleanupStaleDecryptedRollbackSnapshots(app.cacheDir)) {
             "Не удалось безопасно удалить временный расшифрованный снимок; Core остаётся заблокирован."
         }
     }
