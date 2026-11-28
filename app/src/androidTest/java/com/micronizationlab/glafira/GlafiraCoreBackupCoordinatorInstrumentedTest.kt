@@ -1661,6 +1661,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 val link = File(journal, name)
                 try {
                     Files.createSymbolicLink(link.toPath(), target.toPath())
+                    assertTrue("Startup detects unsafe journal entry $name",
+                        GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
                     val failure = assertThrows(IOException::class.java) {
                         runBlocking { isolatedCoordinator().recover(passphrase) }
                     }
