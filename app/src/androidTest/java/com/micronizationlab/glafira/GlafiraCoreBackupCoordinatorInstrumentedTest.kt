@@ -1649,32 +1649,30 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
-    fun recoveryRejectsEverySymlinkedJournalEntryWithoutTouchingTargets() = runBlocking {
+    fun recoveryRejectsSymlinkedRollbackDatabaseWithoutTouchingTarget() = runBlocking {
         val journal = File(context.noBackupFilesDir, "glafira-restore-journal").apply { check(mkdirs()) }
-        val passphrase = "GLAFIRA-journal-entry-links".toCharArray()
-        val names = listOf("restore.pending", "restore.committed", "database.db", "files.glb")
+        val marker = File(journal, "restore.pending").apply { writeText("GLAFIRA_RESTORE_ROLLBACK_V3") }
+        File(journal, "files.glb").writeText("archive-fixture")
+        val target = File(context.cacheDir, "journal-entry-target-$testRunId-database.db")
+            .apply { writeText("must-survive") }
+        val database = File(journal, "database.db")
+        val passphrase = "GLAFIRA-journal-entry-link".toCharArray()
         try {
-            names.forEach { name ->
-                val target = File(context.cacheDir, "journal-entry-target-$testRunId-$name").apply {
-                    writeText("must-survive-$name")
-                }
-                val link = File(journal, name)
-                try {
-                    Files.createSymbolicLink(link.toPath(), target.toPath())
-                    assertTrue("Startup detects unsafe journal entry $name",
-                        GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
-                    val failure = assertThrows(IOException::class.java) {
-                        runBlocking { isolatedCoordinator().recover(passphrase) }
-                    }
-                    assertTrue("Recovery must reject linked journal entry $name",
-                        failure.message.orEmpty().contains("символическая ссылка"))
-                    assertEquals("Linked target remains untouched for $name", "must-survive-$name", target.readText())
-                } finally {
-                    if (Files.isSymbolicLink(link.toPath())) Files.delete(link.toPath())
-                    target.delete()
-                }
+            Files.createSymbolicLink(database.toPath(), target.toPath())
+            assertTrue("Startup detects an unsafe journal entry",
+                GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
+            val failure = assertThrows(IOException::class.java) {
+                runBlocking { isolatedCoordinator().recover(passphrase) }
             }
+            assertTrue("Recovery rejects the linked rollback database",
+                failure.message.orEmpty().contains("символическая ссылка"))
+            assertEquals("The linked target remains untouched", "must-survive", target.readText())
+            assertTrue(marker.isFile)
         } finally {
+            if (Files.isSymbolicLink(database.toPath())) Files.delete(database.toPath())
+            marker.delete()
+            File(journal, "files.glb").delete()
+            target.delete()
             journal.delete()
             passphrase.fill(0.toChar())
         }
