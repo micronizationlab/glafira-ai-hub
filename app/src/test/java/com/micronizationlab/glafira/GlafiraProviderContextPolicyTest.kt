@@ -104,6 +104,10 @@ class GlafiraProviderContextPolicyTest {
         )
         assertTrue(result.allowedItems.isEmpty())
         assertEquals(
+            listOf("restricted-canary-ref", "other-project-ref"),
+            result.deniedItems.map { it.first }
+        )
+        assertEquals(
             listOf(
                 GlafiraProviderContextDenial.RESTRICTED_NEVER_SHARED,
                 GlafiraProviderContextDenial.PROJECT_MISMATCH
