@@ -117,12 +117,9 @@ jobs:
           redacted_detail() {
             local error_file="$1"
             local detail=""
-            for error_file in "$@"; do
-              if [[ -r "$error_file" ]]; then
-                detail="$(tail -n 3 "$error_file" 2>/dev/null || true)"
-                [[ -n "$detail" ]] && break
-              fi
-            done
+            if [[ -r "$error_file" ]]; then
+              detail="$(tail -n 3 "$error_file" 2>/dev/null || true)"
+            fi
             printf '%s' "$detail" | tr '\n' ' ' | sed -E 's/(gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_-]{20,}|[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+[^[:space:]]+)/[REDACTED]/g; s/[[:space:]]+$//' || true
           }
 
@@ -180,7 +177,10 @@ jobs:
                 jq -r -s '[.[].errors[]?.message?] | map(select(type == "string")) | join("; ")' \
                   "$pages_file" >"$validation_error" 2>/dev/null || true
               fi
-              graphql_detail="$(redacted_detail "$validation_error" "$graphql_error")"
+              if [[ ! -s "$validation_error" && -s "$graphql_error" ]]; then
+                cp "$graphql_error" "$validation_error"
+              fi
+              graphql_detail="$(redacted_detail "$validation_error")"
               printf 'UNKNOWN: GraphQL response validation failed (jq exit %s); REST offset fallback is disabled. %s\n' \
                 "$jq_status" "${graphql_detail:-jq rejected the GraphQL response without stderr.}" >&2
               exit 1
