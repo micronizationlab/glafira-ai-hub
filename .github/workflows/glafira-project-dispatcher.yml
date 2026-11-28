@@ -99,31 +99,11 @@ jobs:
             }
           }'
           graphql_error="$RUNNER_TEMP/glafira-open-prs-graphql-error.log"
-          validation_error="$RUNNER_TEMP/glafira-open-prs-graphql-validation-error.log"
-          aggregation_error="$RUNNER_TEMP/glafira-open-prs-graphql-aggregation-error.log"
-          pages_file=$(mktemp "$RUNNER_TEMP/glafira-open-prs-pages.XXXXXX")
-          aggregated_file=""
-          cleanup_fetch_files() {
-            rm -f -- "$pages_file" "$graphql_error" "$validation_error" "$aggregation_error"
-            if [[ -n "$aggregated_file" ]]; then
-              rm -f -- "$aggregated_file"
-            fi
+          trap 'rm -f "$graphql_error"' EXIT
+          redact_detail() {
+            printf '%s' "$1" | tr '\n' ' ' | sed -E 's/(gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_-]{20,}|[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+[^[:space:]]+)/[REDACTED]/g; s/[[:space:]]+$//' || true
           }
-          # Install cleanup before the second allocation so its failure cannot strand
-          # the already-created page snapshot or diagnostic files.
-          trap cleanup_fetch_files EXIT
-          aggregated_file=$(mktemp "$RUNNER_TEMP/glafira-open-prs-aggregated.XXXXXX")
-
-          redacted_detail() {
-            local error_file="$1"
-            local detail=""
-            if [[ -r "$error_file" ]]; then
-              detail=$(tail -n 3 "$error_file" 2>/dev/null || true)
-            fi
-            printf '%s' "$detail" | tr '\n' ' ' | sed -E 's/(gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_-]{20,}|[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+[^[:space:]]+)/[REDACTED]/g; s/[[:space:]]+$//' || true
-          }
-
-          if gh api graphql --paginate -f query="$query" >"$pages_file" 2>"$graphql_error"; then
+          if pages="$(gh api graphql --paginate -f query="$query" 2>"$graphql_error")"; then
             if jq -s -e '
               length > 0
               and all(.[];
@@ -136,18 +116,15 @@ jobs:
                       and .data.repository.pullRequests.pageInfo.endCursor != "")
                   else true end
                 )
+                and all((.data.repository.pullRequests.nodes // [])[];
+                  .statusCheckRollup.contexts.pageInfo.hasNextPage == false)
               )
               and all(.[0:-1][];
-                .data.repository.pullRequests.pageInfo.hasNextPage == true
-              )
+                .data.repository.pullRequests.pageInfo.hasNextPage == true)
               and (.[-1].data.repository.pullRequests.pageInfo.hasNextPage == false)
               and ([.[].data.repository.pullRequests.pageInfo.endCursor] | length == (unique | length))
-              and all(.[];
-                ((.data.repository.pullRequests.nodes // []) |
-                  all(.[]; .statusCheckRollup.contexts.pageInfo.hasNextPage == false))
-              )
-            ' "$pages_file" >/dev/null 2>"$validation_error"; then
-              if jq -s '[
+            ' >/dev/null 2>"$graphql_error" <<< "$pages"; then
+              jq -s '[
                 .[].data.repository.pullRequests.nodes[] |
                 {
                   number, title, headRefName, headRefOid, baseRefOid, isDraft, url,
@@ -161,32 +138,21 @@ jobs:
                     }
                   ]
                 }
-              ]' "$pages_file" >"$aggregated_file" 2>"$aggregation_error"; then
-                cat "$aggregated_file"
-                exit 0
-              else
-                aggregation_status=$?
-                aggregation_detail=$(redacted_detail "$aggregation_error")
-                if [[ -z "$aggregation_detail" ]]; then aggregation_detail="jq aggregation failed without stderr."; fi
-                echo "UNKNOWN: GraphQL response aggregation failed; jq exit $aggregation_status; REST offset fallback is disabled. $aggregation_detail" >&2
-                exit 1
-              fi
+              ]' <<< "$pages"
+              exit 0
             else
               jq_status=$?
-              if [[ ! -s "$validation_error" ]]; then
-                jq -r -s '[.[].errors[]?.message?] | map(select(type == "string")) | join("; ")' "$pages_file" >"$validation_error" 2>/dev/null || true
-              fi
-              if [[ ! -s "$validation_error" && -s "$graphql_error" ]]; then
-                cp "$graphql_error" "$validation_error"
-              fi
-              graphql_detail=$(redacted_detail "$validation_error")
-              if [[ -z "$graphql_detail" ]]; then graphql_detail="jq rejected the GraphQL response without stderr."; fi
+              response_detail="$(jq -r -s '[.[].errors[]?.message?] | map(select(type == "string")) | join("; ")' <<< "$pages" 2>/dev/null || true)"
+              transport_detail="$(tail -n 3 "$graphql_error" 2>/dev/null || true)"
+              graphql_detail="$(redact_detail "$response_detail $transport_detail")"
+              if [[ -z "$graphql_detail" ]]; then graphql_detail="jq rejected the GraphQL response without a diagnostic."; fi
               echo "UNKNOWN: GraphQL response validation failed; jq exit $jq_status; REST offset fallback is disabled. $graphql_detail" >&2
               exit 1
             fi
           else
             gh_status=$?
-            graphql_detail=$(redacted_detail "$graphql_error")
+            transport_detail="$(tail -n 3 "$graphql_error" 2>/dev/null || true)"
+            graphql_detail="$(redact_detail "$transport_detail")"
             if [[ -z "$graphql_detail" ]]; then graphql_detail="No GraphQL stderr was captured."; fi
             echo "UNKNOWN: GraphQL cursor-based open-PR request failed; gh exit $gh_status; REST offset fallback is disabled. $graphql_detail" >&2
             exit 1
