@@ -429,12 +429,9 @@ class GlafiraCoreBackupCoordinator internal constructor(
             val exists = Files.exists(path, LinkOption.NOFOLLOW_LINKS)
             if (!exists) return Files.notExists(path, LinkOption.NOFOLLOW_LINKS)
             if (!Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) return false
-            val allowed = setOf(JOURNAL_MARKER, COMMITTED_MARKER, "database.db", "files.glb",
-                "$JOURNAL_MARKER.tmp", "$COMMITTED_MARKER.tmp")
             return runCatching {
                 Files.newDirectoryStream(path).use { entries ->
-                    entries.all { !Files.isSymbolicLink(it) &&
-                        Files.isRegularFile(it, LinkOption.NOFOLLOW_LINKS) && it.fileName.toString() in allowed }
+                    entries.all { !Files.isSymbolicLink(it) && Files.isRegularFile(it, LinkOption.NOFOLLOW_LINKS) }
                 }
             }.getOrDefault(false)
         }
