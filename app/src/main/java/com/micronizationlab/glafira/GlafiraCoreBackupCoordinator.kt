@@ -157,6 +157,11 @@ class GlafiraCoreBackupCoordinator internal constructor(
         check(!Files.exists(marker.toPath(), LinkOption.NOFOLLOW_LINKS))
         check(!Files.exists(committedMarker.toPath(), LinkOption.NOFOLLOW_LINKS))
         if (Files.exists(journal.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+            val allowed = setOf(JOURNAL_MARKER, COMMITTED_MARKER, "database.db", "files.glb", "test-owner",
+                "$JOURNAL_MARKER.tmp", "$COMMITTED_MARKER.tmp")
+            check(Files.newDirectoryStream(journal.toPath()).use { entries -> entries.all { it.fileName.toString() in allowed } }) {
+                "В журнале восстановления обнаружены неизвестные записи."
+            }
             check(journal.deleteRecursively())
             syncDirectory(app.noBackupFilesDir)
         }
