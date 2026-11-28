@@ -101,7 +101,7 @@ jobs:
           graphql_error="$RUNNER_TEMP/glafira-open-prs-graphql-error.log"
           validation_error="$RUNNER_TEMP/glafira-open-prs-graphql-validation-error.log"
           aggregation_error="$RUNNER_TEMP/glafira-open-prs-graphql-aggregation-error.log"
-          pages_file="$(mktemp "$RUNNER_TEMP/glafira-open-prs-pages.XXXXXX")"
+          pages_file=$(mktemp "$RUNNER_TEMP/glafira-open-prs-pages.XXXXXX")
           aggregated_file=""
           cleanup_fetch_files() {
             rm -f -- "$pages_file" "$graphql_error" "$validation_error" "$aggregation_error"
@@ -112,13 +112,13 @@ jobs:
           # Install cleanup before the second allocation so its failure cannot strand
           # the already-created page snapshot or diagnostic files.
           trap cleanup_fetch_files EXIT
-          aggregated_file="$(mktemp "$RUNNER_TEMP/glafira-open-prs-aggregated.XXXXXX")
+          aggregated_file=$(mktemp "$RUNNER_TEMP/glafira-open-prs-aggregated.XXXXXX")
 
           redacted_detail() {
             local error_file="$1"
             local detail=""
             if [[ -r "$error_file" ]]; then
-              detail="$(tail -n 3 "$error_file" 2>/dev/null || true)"
+              detail=$(tail -n 3 "$error_file" 2>/dev/null || true)
             fi
             printf '%s' "$detail" | tr '\n' ' ' | sed -E 's/(gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_-]{20,}|[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+[^[:space:]]+)/[REDACTED]/g; s/[[:space:]]+$//' || true
           }
@@ -192,9 +192,6 @@ jobs:
             exit 1
           fi
           FETCH
-          echo "Full generated fetch-open-prs.sh for syntax diagnosis:" >&2
-          nl -ba "$RUNNER_TEMP/fetch-open-prs.sh" >&2
-          bash -n "$RUNNER_TEMP/fetch-open-prs.sh"
           cat > "$RUNNER_TEMP/fetch-workflow-runs.sh" <<'RUNS'
           #!/usr/bin/env bash
           set -euo pipefail
