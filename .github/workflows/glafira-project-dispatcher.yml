@@ -166,30 +166,26 @@ jobs:
                 exit 0
               else
                 aggregation_status=$?
-                aggregation_detail="$(redacted_detail "$aggregation_error")"
-                printf 'UNKNOWN: GraphQL response aggregation failed (jq exit %s); REST offset fallback is disabled. %s\n' \
-                  "$aggregation_status" "${aggregation_detail:-jq aggregation failed without stderr.}" >&2
+                aggregation_detail=$(redacted_detail "$aggregation_error")
+                printf 'UNKNOWN: GraphQL response aggregation failed (jq exit %s); REST offset fallback is disabled. %s\n' "$aggregation_status" "${aggregation_detail:-jq aggregation failed without stderr.}" >&2
                 exit 1
               fi
             else
               jq_status=$?
               if [[ ! -s "$validation_error" ]]; then
-                jq -r -s '[.[].errors[]?.message?] | map(select(type == "string")) | join("; ")' \
-                  "$pages_file" >"$validation_error" 2>/dev/null || true
+                jq -r -s '[.[].errors[]?.message?] | map(select(type == "string")) | join("; ")' "$pages_file" >"$validation_error" 2>/dev/null || true
               fi
               if [[ ! -s "$validation_error" && -s "$graphql_error" ]]; then
                 cp "$graphql_error" "$validation_error"
               fi
-              graphql_detail="$(redacted_detail "$validation_error")"
-              printf 'UNKNOWN: GraphQL response validation failed (jq exit %s); REST offset fallback is disabled. %s\n' \
-                "$jq_status" "${graphql_detail:-jq rejected the GraphQL response without stderr.}" >&2
+              graphql_detail=$(redacted_detail "$validation_error")
+              printf 'UNKNOWN: GraphQL response validation failed (jq exit %s); REST offset fallback is disabled. %s\n' "$jq_status" "${graphql_detail:-jq rejected the GraphQL response without stderr.}" >&2
               exit 1
             fi
           else
             gh_status=$?
-            graphql_detail="$(redacted_detail "$graphql_error")"
-            printf 'UNKNOWN: GraphQL cursor-based open-PR request failed (gh exit %s); REST offset fallback is disabled. %s\n' \
-              "$gh_status" "${graphql_detail:-No GraphQL stderr was captured.}" >&2
+            graphql_detail=$(redacted_detail "$graphql_error")
+            printf 'UNKNOWN: GraphQL cursor-based open-PR request failed (gh exit %s); REST offset fallback is disabled. %s\n' "$gh_status" "${graphql_detail:-No GraphQL stderr was captured.}" >&2
             exit 1
           fi
           FETCH
