@@ -167,8 +167,8 @@ jobs:
               else
                 aggregation_status=$?
                 aggregation_detail=$(redacted_detail "$aggregation_error")
-                printf 'UNKNOWN: GraphQL response aggregation failed (jq exit %s); REST offset fallback is disabled. %s\n' "$aggregation_status" "${aggregation_detail:-jq aggregation failed without stderr.}" >&2
-                exit 1
+                if [[ -z "$aggregation_detail" ]]; then aggregation_detail="jq aggregation failed without stderr."; fi
+                printf '%s\n' "UNKNOWN: GraphQL response aggregation failed (jq exit $aggregation_status); REST offset fallback is disabled. $aggregation_detail" >&2
               fi
             else
               jq_status=$?
@@ -179,14 +179,14 @@ jobs:
                 cp "$graphql_error" "$validation_error"
               fi
               graphql_detail=$(redacted_detail "$validation_error")
-              printf 'UNKNOWN: GraphQL response validation failed (jq exit %s); REST offset fallback is disabled. %s\n' "$jq_status" "${graphql_detail:-jq rejected the GraphQL response without stderr.}" >&2
-              exit 1
+              if [[ -z "$graphql_detail" ]]; then graphql_detail="jq rejected the GraphQL response without stderr."; fi
+              printf '%s\n' "UNKNOWN: GraphQL response validation failed (jq exit $jq_status); REST offset fallback is disabled. $graphql_detail" >&2
             fi
           else
             gh_status=$?
             graphql_detail=$(redacted_detail "$graphql_error")
-            printf 'UNKNOWN: GraphQL cursor-based open-PR request failed (gh exit %s); REST offset fallback is disabled. %s\n' "$gh_status" "${graphql_detail:-No GraphQL stderr was captured.}" >&2
-            exit 1
+            if [[ -z "$graphql_detail" ]]; then graphql_detail="No GraphQL stderr was captured."; fi
+            printf '%s\n' "UNKNOWN: GraphQL cursor-based open-PR request failed (gh exit $gh_status); REST offset fallback is disabled. $graphql_detail" >&2
           fi
           FETCH
           echo "Dispatcher fetch-open-prs generated script, lines 95-112:" >&2
