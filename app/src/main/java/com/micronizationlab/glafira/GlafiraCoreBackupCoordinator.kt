@@ -192,7 +192,7 @@ class GlafiraCoreBackupCoordinator internal constructor(
 
     private fun requireSafeJournalDirectory() {
         if (!isSafeJournalDirectory(journal.toPath())) {
-            throw IOException("Журнал восстановления содержит небезопасный путь или запись.")
+            throw IOException("Журнал восстановления содержит символическую ссылку или небезопасную запись.")
         }
     }
 
