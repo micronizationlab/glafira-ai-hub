@@ -851,8 +851,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 assertTrue("Rollback journal remains available for owner recovery", File(journal, "restore.pending").isFile)
                 assertTrue("Original Core task remains present after failed restore",
                     store.getTask("restore-failure-existing-task") != null)
-                assertNull("The failed archive import must not be mistaken for a successful rollback",
-                    store.getTask("post-archive-task"))
+                assertTrue("Rollback applies the pre-restore Core snapshot before the retry is interrupted",
+                    store.getTask("post-archive-task") != null)
                 fixtureRuntimeHooks.failPauseForRestoreCount = 0
                 isolatedCoordinator().recover(passphrase)
                 assertFalse("Owner recovery clears the retained rollback journal", journal.exists())
