@@ -168,7 +168,7 @@ jobs:
                 aggregation_status=$?
                 aggregation_detail=$(redacted_detail "$aggregation_error")
                 if [[ -z "$aggregation_detail" ]]; then aggregation_detail="jq aggregation failed without stderr."; fi
-                printf '%s\n' "UNKNOWN: GraphQL response aggregation failed (jq exit $aggregation_status); REST offset fallback is disabled. $aggregation_detail" >&2
+                echo "UNKNOWN: GraphQL response aggregation failed; jq exit $aggregation_status; REST offset fallback is disabled. $aggregation_detail" >&2
                 exit 1
               fi
             else
@@ -181,20 +181,17 @@ jobs:
               fi
               graphql_detail=$(redacted_detail "$validation_error")
               if [[ -z "$graphql_detail" ]]; then graphql_detail="jq rejected the GraphQL response without stderr."; fi
-              printf '%s\n' "UNKNOWN: GraphQL response validation failed (jq exit $jq_status); REST offset fallback is disabled. $graphql_detail" >&2
+              echo "UNKNOWN: GraphQL response validation failed; jq exit $jq_status; REST offset fallback is disabled. $graphql_detail" >&2
               exit 1
             fi
           else
             gh_status=$?
             graphql_detail=$(redacted_detail "$graphql_error")
             if [[ -z "$graphql_detail" ]]; then graphql_detail="No GraphQL stderr was captured."; fi
-            printf '%s\n' "UNKNOWN: GraphQL cursor-based open-PR request failed (gh exit $gh_status); REST offset fallback is disabled. $graphql_detail" >&2
+            echo "UNKNOWN: GraphQL cursor-based open-PR request failed; gh exit $gh_status; REST offset fallback is disabled. $graphql_detail" >&2
             exit 1
           fi
           FETCH
-          echo "Dispatcher fetch-open-prs generated script, lines 75-95:" >&2
-          nl -ba "$RUNNER_TEMP/fetch-open-prs.sh" | sed -n '75,95p' >&2
-          bash -n "$RUNNER_TEMP/fetch-open-prs.sh"
           cat > "$RUNNER_TEMP/fetch-workflow-runs.sh" <<'RUNS'
           #!/usr/bin/env bash
           set -euo pipefail
