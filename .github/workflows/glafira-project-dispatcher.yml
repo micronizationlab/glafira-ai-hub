@@ -192,6 +192,9 @@ jobs:
             exit 1
           fi
           FETCH
+          echo "Full generated fetch-open-prs.sh for syntax diagnosis:" >&2
+          nl -ba "$RUNNER_TEMP/fetch-open-prs.sh" >&2
+          bash -n "$RUNNER_TEMP/fetch-open-prs.sh"
           cat > "$RUNNER_TEMP/fetch-workflow-runs.sh" <<'RUNS'
           #!/usr/bin/env bash
           set -euo pipefail
