@@ -189,6 +189,9 @@ jobs:
             exit 1
           fi
           FETCH
+          echo "Dispatcher fetch-open-prs generated script, lines 95-112:" >&2
+          nl -ba "$RUNNER_TEMP/fetch-open-prs.sh" | sed -n '95,112p' >&2
+          bash -n "$RUNNER_TEMP/fetch-open-prs.sh"
           cat > "$RUNNER_TEMP/fetch-workflow-runs.sh" <<'RUNS'
           #!/usr/bin/env bash
           set -euo pipefail
