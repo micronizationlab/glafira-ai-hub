@@ -288,7 +288,8 @@ internal fun awaitHomeScreen(
     },
     waitForWorkspace: () -> Boolean = {
         device.wait(Until.hasObject(By.descContains("Открыть очередь задач")), timeoutMillis)
-    }
+    },
+    captureHierarchy: () -> String = ::captureSafeWindowHierarchy
 ) {
     val idleWait = runCatching(waitForIdle)
     val accessibilityWait = runCatching(waitForWorkspace)
@@ -298,7 +299,7 @@ internal fun awaitHomeScreen(
     val accessibilityStatus = accessibilityWait.exceptionOrNull()?.let { "error: ${it.javaClass.simpleName}" } ?: "timed out"
     val waitStatus = "idle=$idleStatus, accessibility=$accessibilityStatus"
     val diagnostics = runCatching {
-        collectHomeScreenDiagnostics(device, context, waitStatus)
+        collectHomeScreenDiagnostics(device, context, waitStatus, captureHierarchy)
     }.getOrElse {
         "recovery=unavailable, biometric=unavailable, wait=$waitStatus, hierarchy unavailable: ${it.javaClass.simpleName}"
     }
