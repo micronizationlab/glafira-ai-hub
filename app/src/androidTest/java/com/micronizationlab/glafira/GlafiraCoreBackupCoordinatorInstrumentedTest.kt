@@ -1617,6 +1617,27 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
+    fun staleSnapshotCleanupContinuesAfterNonEmptyDirectoryIsRejected() = runBlocking {
+        val blockedDirectory = File(context.cacheDir, "glafira-rollback-recovery-blocked-${UUID.randomUUID()}.tmp")
+            .apply { check(mkdir()) }
+        val protectedChild = File(blockedDirectory, "owner-data.bin").apply { writeText("preserve") }
+        val laterSnapshot = File(context.cacheDir, "glafira-rollback-recovery-later-${UUID.randomUUID()}.tmp")
+            .apply { writeText("decrypted snapshot") }
+        val passphrase = "cleanup-all-matches-${UUID.randomUUID()}".toCharArray()
+        try {
+            assertThrows(IllegalStateException::class.java) {
+                runBlocking { isolatedCoordinator().recover(passphrase) }
+            }
+            assertTrue("Non-empty matching directories must be preserved", protectedChild.isFile)
+            assertFalse("A later safely deletable plaintext snapshot must still be removed", laterSnapshot.exists())
+        } finally {
+            passphrase.fill(0.toChar())
+            if (blockedDirectory.exists()) check(blockedDirectory.deleteRecursively())
+            if (laterSnapshot.exists()) check(laterSnapshot.delete())
+        }
+    }
+
+    @Test
     fun recoveryRejectsCommittedJournalSymlinkWithoutTouchingTargetArtifacts() = runBlocking {
         val runId = testRunId
         val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
