@@ -1837,8 +1837,11 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     fun isolatedBackupContextRedirectsCoordinatorPreferencesSyncIntoFixture() = runBlocking {
         val passphrase = "isolated-preferences-sync-test".toCharArray()
         val coordinator = isolatedCoordinator()
+        val preferences = context.getSharedPreferences("glafira_prefs", Context.MODE_PRIVATE)
+        preferences.edit().putString("fixture", "before").commit()
         val archive = coordinator.create(passphrase)
         try {
+            preferences.edit().putString("fixture", "after").commit()
             fixtureRuntimeHooks.resolvedPreferenceFiles.clear()
             coordinator.restore(archive, passphrase)
             val resolved = fixtureRuntimeHooks.resolvedPreferenceFiles.last()
