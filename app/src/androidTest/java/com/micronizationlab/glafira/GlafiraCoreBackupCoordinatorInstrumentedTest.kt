@@ -1931,6 +1931,27 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
+    fun danglingCommittedMarkerRemainsFailClosedRecoveryEvidence() = runBlocking {
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal").apply { check(mkdirs()) }
+        val committed = File(journal, "restore.committed")
+        val missingTarget = File(context.cacheDir, "missing-committed-marker-target-$testRunId")
+        try {
+            Files.createSymbolicLink(committed.toPath(), missingTarget.toPath())
+            assertTrue("A dangling committed-marker symlink must keep Core blocked",
+                GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
+            assertFalse("A symlink is not a valid passwordless cleanup marker",
+                GlafiraCoreBackupCoordinator.hasCommittedRestoreCleanup(context))
+            assertThrows(IllegalStateException::class.java) {
+                runBlocking { isolatedCoordinator().recover(charArrayOf()) }
+            }
+            assertTrue("Recovery must preserve unsafe marker evidence", Files.isSymbolicLink(committed.toPath()))
+        } finally {
+            if (Files.isSymbolicLink(committed.toPath())) Files.delete(committed.toPath())
+            if (journal.exists()) check(journal.deleteRecursively())
+        }
+    }
+
+    @Test
     fun committedV2JournalCleanupNeverDeletesInjectedRollbackKey() = runBlocking {
         val source = File(context.cacheDir, "v2-key-preservation-$testRunId").apply {
             writeText("independent rollback key")
