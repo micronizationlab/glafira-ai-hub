@@ -445,9 +445,13 @@ class GlafiraCoreBackupCoordinator internal constructor(
 
         // BackupArchive restores only the safe glafira_prefs preferences file here.
         // Do not scan unrelated files in shared_prefs or the rest of dataDir.
-        val dataRoot = File(app.applicationInfo.dataDir)
-        val preferencesRoot = File(dataRoot, "shared_prefs")
-        val preferencesFile = File(preferencesRoot, "glafira_prefs.xml")
+        val preferencesFile = app.getSharedPreferencesPath("glafira_prefs")
+        val preferencesRoot = requireNotNull(preferencesFile.parentFile) {
+            "Не удалось определить каталог безопасных настроек."
+        }
+        val dataRoot = requireNotNull(preferencesRoot.parentFile) {
+            "Не удалось определить корневой каталог настроек приложения."
+        }
         if (Files.exists(preferencesFile.toPath(), LinkOption.NOFOLLOW_LINKS)) {
             check(!Files.isSymbolicLink(dataRoot.toPath()) &&
                 !Files.isSymbolicLink(preferencesRoot.toPath()) &&
