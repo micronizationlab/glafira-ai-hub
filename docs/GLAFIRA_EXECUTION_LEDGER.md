@@ -953,3 +953,21 @@ A subsequent independent review against head `edc6edf4692eda8de2e30db40c5faad24c
 - **Lifecycle guard:** the required fresh pre-assignment priority scan was not captured as a complete, timestamped snapshot of both Action Pool A and Workstream 11 before that merge. Therefore this entry does **not** claim a PROPOSED → READY or READY → RESERVED transition.
 - **Canonical status:** W10 remains **PROPOSED and inactive**. The merge SHA is recorded for provenance only; it does not authorize implementation, assignment, or edits to `PendingDelivery.kt` / `PendingDeliveryInstrumentedTest.kt`.
 - **Next gate:** perform and record the full two-pool priority scan against current protected Main, then obtain the required owner acceptance and append the valid lifecycle transition before implementation. Do not infer readiness from the documentation merge.
+
+### W12 registry extension (legacy registry rows and W10 history remain unchanged)
+
+| Work Item ID | Registered parent | Step / executable leaf | Owner | Scope | Status | Evidence / next action |
+|---|---|---|---|---|---|---|
+| GLAFIRA-S000-W12 | `1.5.1.1.1.1` | `1.5.1.1.1.1.1` | GLAFIRA | Android home-screen smoke-test isolation and bounded diagnostics; issue #782 | PROPOSED | PR #859; four Android instrumentation paths are reserved for implementation only after valid PROPOSED → READY → RESERVED lifecycle. Current Action Pool A snapshot is stale; complete fresh Action Pool A + Workstream 11 scan is still required. |
+
+### 2026-11-29 — W12 Android smoke-test isolation (PROPOSED)
+
+- **Work Item:** `GLAFIRA-S000-W12`; executable leaf `1.5.1.1.1.1.1`; issue #782.
+- **Protected Main at priority scan:** `551de0beb1fb576d5cfee375febcd58d63d9ae68`.
+- **Owner instruction:** fix PR 810 and complete the other ten primary workstreams. W12 is the bounded test-only repair required because PR 810's exact-head emulator run `46243299708` completed 198 cases with 5 home-screen smoke failures, 0 errors and 0 skipped; all 58 Backup/Recovery instrumentation cases passed.
+- **Pool scan — 2026-11-29:** inspected Action Pool A blob `c723d35404b23a2a9233ef89d7c886f0f33c5e3e` (snapshot date 2026-11-21), current Main `551de0beb1fb576d5cfee375febcd58d63d9ae68`, live open-PR inventory and #782. Inspected Workstream 11 intake/integration instructions and #750/#753. This is not a complete fresh two-pool scan: Action Pool A's 50 rows have not all been revalidated against live states, and a complete current Workstream 11 helper-intake pool snapshot is not recorded. Do not infer that no higher-priority work is ready. W12 remains PROPOSED/inactive until both pools are fully refreshed and timestamped in #782.
+- **Exclusive implementation paths (only after RESERVED):** `AndroidUiSmokeTestSupport.kt`, `BackupSettingsSmokeTest.kt`, `MainActivitySmokeTest.kt`, `ProjectSelectorSmokeTest.kt` under `app/src/androidTest/java/com/micronizationlab/glafira/`.
+- **Current overlap inventory:** #836/#841/#846/#847/#857 all touch the shared smoke-test support path; do not edit them independently or cherry-pick their conflicting helper versions. No source edit or test run is authorized by this PROPOSED record.
+- **Acceptance:** strict home-screen accessibility tests pass on the exact integrated head; no recovery evidence is deleted; biometric state is restored exactly; instrumentation runner remains alive; diagnostics are bounded and must not emit or persist user text, accessibility content descriptions, vault values, or raw UI hierarchy XML; full emulator suite has a non-zero executed test count with 0 failures, 0 errors and 0 skipped; inspect exact-head JVM, APK, shared-contract, Java-format, Security Scan and Dispatcher logs rather than accepting status badges alone.
+- **Scope exclusions:** no production UI, Backup/Restore source, Keystore, WorkManager, provider or feature changes. Each implementation PR must remain at or below 200 changed lines.
+- **Lifecycle:** PROPOSED and inactive. No PROPOSED → READY event is claimed. First complete and append the fresh two-pool priority scan, scope/dependency review and independent review; only then record PROPOSED → READY. After PR #859 merges, append READY → RESERVED with its exact merge SHA before any source edit. Until then all four implementation paths remain blocked.
