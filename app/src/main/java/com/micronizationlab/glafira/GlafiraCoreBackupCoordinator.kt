@@ -33,6 +33,8 @@ internal interface GlafiraBackupRuntimeHooks {
     fun beforeCommittedJournalCleanup()
     fun beforeCommittedMarkerDirectorySync() = Unit
     fun safePreferencesFile(context: Context): File
+    /** Test seam invoked only after the exact preferences file has been fsynced. */
+    fun afterPreferencesFileSync(file: File) = Unit
 }
 
 private object ProductionGlafiraBackupRuntimeHooks : GlafiraBackupRuntimeHooks {
@@ -531,6 +533,7 @@ class GlafiraCoreBackupCoordinator internal constructor(
                 Files.isRegularFile(preferencesFile.toPath(), LinkOption.NOFOLLOW_LINKS)
             ) { "Файл безопасных настроек восстановления небезопасен." }
             sync(preferencesFile)
+            runtimeHooks.afterPreferencesFileSync(preferencesFile)
             syncDirectory(preferencesRoot)
             syncDirectory(dataRoot)
         }
