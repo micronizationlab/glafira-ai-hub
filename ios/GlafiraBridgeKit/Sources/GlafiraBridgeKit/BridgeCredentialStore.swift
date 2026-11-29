@@ -87,14 +87,23 @@ extension BridgeHubBinding: Codable {
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        // Preserve precise type/missing-key errors emitted by the decoder. This is the
+        // legacy Codable interchange path, so normalize only unreserved endpoint escapes.
+        let desktopHubId = try container.decode(String.self, forKey: .desktopHubId)
+        let storedEndpoint = try container.decode(String.self, forKey: .endpoint)
+        let certificateSHA256 = try container.decode(String.self, forKey: .certificateSHA256)
+        let scopes = try container.decode([String].self, forKey: .scopes)
+        let enrolledAtEpochMs = try container.decode(Int64.self, forKey: .enrolledAtEpochMs)
+        let expiresAtEpochMs = try container.decode(Int64.self, forKey: .expiresAtEpochMs)
+        let endpoint = BridgeHubBindingValidation.canonicalizeLegacyEndpoint(storedEndpoint) ?? storedEndpoint
         do {
             try self.init(
-                desktopHubId: container.decode(String.self, forKey: .desktopHubId),
-                endpoint: container.decode(String.self, forKey: .endpoint),
-                certificateSHA256: container.decode(String.self, forKey: .certificateSHA256),
-                scopes: container.decode([String].self, forKey: .scopes),
-                enrolledAtEpochMs: container.decode(Int64.self, forKey: .enrolledAtEpochMs),
-                expiresAtEpochMs: container.decode(Int64.self, forKey: .expiresAtEpochMs)
+                desktopHubId: desktopHubId,
+                endpoint: endpoint,
+                certificateSHA256: certificateSHA256,
+                scopes: scopes,
+                enrolledAtEpochMs: enrolledAtEpochMs,
+                expiresAtEpochMs: expiresAtEpochMs
             )
         } catch {
             throw DecodingError.dataCorrupted(
@@ -178,7 +187,9 @@ private enum BridgeHubBindingValidation {
     /// unreserved bytes are decoded; reserved escapes remain escaped and fail the
     /// strict canonical endpoint check rather than changing path semantics.
     static func canonicalizeLegacyEndpoint(_ value: String) -> String? {
-        guard var components = URLComponents(string: value) else { return nil }
+        // Enforce the byte bound before URLComponents parses or allocates the endpoint.
+        guard value.utf8.count <= 512,
+              var components = URLComponents(string: value) else { return nil }
         let bytes = Array(components.percentEncodedPath.utf8)
         let hex = Array("0123456789ABCDEF".utf8)
         var normalized: [UInt8] = []
@@ -270,9 +281,10 @@ public enum BridgeHubBindingPersistenceError: Error, Equatable, Sendable {
 
 /// Versioned migration replacement for the former Codable model API.
 /// This codec handles one standalone binding payload, not an enclosing record.
-/// For an enclosing record, preserve the exact raw JSON byte range of its binding value
-/// and pass only that value to decode(_:); do not pass the entire record or round-trip
-/// through JSONSerialization before duplicate-key validation.
+/// For an enclosing record with the canonical field names, preserve the exact raw JSON
+/// byte range of its binding value and pass only that value to decode(_:). Records that
+/// rename binding fields must use decode(_:keyMapping:) so duplicate-key validation still
+/// runs on the original bytes before the keys are normalized.
 /// Versioned root-object output remains readable by older Codable clients, which ignore
 /// the additive schemaVersion key. The strict byte decoder remains the persistence boundary.
 public enum BridgeHubBindingPersistence {
