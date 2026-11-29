@@ -483,11 +483,9 @@ final class BridgeHubBindingTests: XCTestCase {
 
     func testPersistenceDecodeCanonicalizesEndpointBeforeReturning() throws {
         let encoded = try BridgeHubBindingPersistence.encode(binding())
-        var envelope = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
-        var nested = try XCTUnwrap(envelope["binding"] as? [String: Any])
-        nested["endpoint"] = "HTTPS://192.168.1.20:8443/bridge/v1"
-        envelope["binding"] = nested
-        let decoded = try BridgeHubBindingPersistence.decode(JSONSerialization.data(withJSONObject: envelope))
+        var root = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        root["endpoint"] = "HTTPS://192.168.1.20:8443/bridge/v1"
+        let decoded = try BridgeHubBindingPersistence.decode(JSONSerialization.data(withJSONObject: root))
         XCTAssertEqual(decoded.endpoint, endpoint)
         XCTAssertEqual(decoded.transportOrigin, "https://192.168.1.20:8443")
     }
@@ -495,11 +493,9 @@ final class BridgeHubBindingTests: XCTestCase {
     func testPersistenceRejectsPercentEncodedEndpointAliasesBeforeCanonicalStorage() throws {
         let encoded = try BridgeHubBindingPersistence.encode(binding())
         for path in ["/b%72idge/v1", "/bridge/%76%31"] {
-            var envelope = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
-            var nested = try XCTUnwrap(envelope["binding"] as? [String: Any])
-            nested["endpoint"] = "https://192.168.1.20:8443\(path)"
-            envelope["binding"] = nested
-            let payload = try JSONSerialization.data(withJSONObject: envelope)
+            var root = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+            root["endpoint"] = "https://192.168.1.20:8443\(path)"
+            let payload = try JSONSerialization.data(withJSONObject: root)
             XCTAssertThrowsError(
                 try BridgeHubBindingPersistence.decode(payload),
                 "Unexpectedly decoded noncanonical endpoint path: \(path)"
@@ -511,9 +507,9 @@ final class BridgeHubBindingTests: XCTestCase {
 
 
     func testLegacyMigrationCanonicalizesUnreservedEndpointEscapesAndRejectsReservedAliases() throws {
-        let legacyJSON = #"{"desktopHubId":"desktop-hub-0001","endpoint":"https://192.168.1.20:8443/%62ridge/%76%31","certificateSHA256":"\#(pin)","scopes":["ownership.read","project.read"],"enrolledAtEpochMs":\#(enrolledAt),"expiresAtEpochMs":\#(enrolledAt + oneHour)}"#
+        let legacyJSON = #"{"desktopHubId":"desktop-hub-0001","endpoint":"https://192.168.1.20:9443/%62ridge/%76%31","certificateSHA256":"\#(pin)","scopes":["ownership.read","project.read"],"enrolledAtEpochMs":\#(enrolledAt),"expiresAtEpochMs":\#(enrolledAt + oneHour)}"#
         let migrated = try BridgeHubBindingPersistence.decode(Data(legacyJSON.utf8))
-        XCTAssertEqual(migrated.endpoint, endpoint)
+        XCTAssertEqual(migrated.endpoint, "https://192.168.1.20:9443/bridge/v1")
 
         let reservedAlias = legacyJSON.replacingOccurrences(
             of: "/%62ridge/%76%31",
