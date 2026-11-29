@@ -18,6 +18,7 @@ import org.junit.runner.RunWith
 class BackupSettingsSmokeTest {
     private lateinit var preferences: android.content.SharedPreferences
     private var originalBiometric = false
+    private var originalBiometricPresent = false
     private var preferenceCaptured = false
 
     @Before
@@ -28,8 +29,9 @@ class BackupSettingsSmokeTest {
             resetRecoveryJournalForUiSmokeTest(context)
             preferences = context.getSharedPreferences("glafira_prefs", android.content.Context.MODE_PRIVATE)
             recoverInterruptedBiometricPreference(context, preferences)
+            originalBiometricPresent = preferences.contains("biometric_enabled")
             originalBiometric = preferences.getBoolean("biometric_enabled", false)
-            persistOriginalBiometricPreference(context, originalBiometric)
+            persistOriginalBiometricPreference(context, originalBiometric, originalBiometricPresent)
             preferenceCaptured = true
         } catch (failure: Throwable) {
             UiSmokeTestPreferenceLock.release()
@@ -44,7 +46,8 @@ class BackupSettingsSmokeTest {
             restoreBiometricPreferenceAndRelock(
                 InstrumentationRegistry.getInstrumentation().targetContext,
                 preferences,
-                originalBiometric
+                originalBiometric,
+                originalBiometricPresent
             )
         } finally {
             preferenceCaptured = false
@@ -55,7 +58,6 @@ class BackupSettingsSmokeTest {
     fun manualBackupActionRemainsEnabledAndExplainsMissingFolder() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
-        resetRecoveryJournalForUiSmokeTest(context)
         assertTrue(
             "Could not disable biometric lock for the home-screen smoke test",
             context.getSharedPreferences("glafira_prefs", android.content.Context.MODE_PRIVATE)
