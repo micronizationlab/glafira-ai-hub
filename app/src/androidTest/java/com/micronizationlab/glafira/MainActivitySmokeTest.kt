@@ -128,7 +128,7 @@ class MainActivitySmokeTest {
         assertEquals("firstsecond", nodeExact)
         assertFalse(nodeExact.contains("hierarchy summary bounded"))
 
-        val notice = "<hierarchy summary bounded; nodes=2>\\n"
+        val notice = "<hierarchy summary bounded; nodes=2>\n"
         val characterExact = formatHierarchySummary(
             lines = listOf("ab", "cd"),
             maximumNodes = 2,
@@ -147,16 +147,16 @@ class MainActivitySmokeTest {
             maximumCharacters = 256,
             nodesOmitted = true
         )
-        assertTrue(nodeOmitted.endsWith("<hierarchy summary bounded; nodes=2>\\n"))
+        assertTrue(nodeOmitted.endsWith("<hierarchy summary bounded; nodes=2>\n"))
 
         val characterOmitted = formatHierarchySummary(
             lines = listOf("abc", "de"),
             maximumNodes = 2,
-            maximumCharacters = "<hierarchy summary bounded; nodes=2>\\n".length + 4,
+            maximumCharacters = "<hierarchy summary bounded; nodes=2>\n".length + 4,
             nodesOmitted = false
         )
-        assertTrue(characterOmitted.endsWith("<hierarchy summary bounded; nodes=2>\\n"))
-        assertEquals(4 + "<hierarchy summary bounded; nodes=2>\\n".length, characterOmitted.length)
+        assertTrue(characterOmitted.endsWith("<hierarchy summary bounded; nodes=2>\n"))
+        assertEquals(4 + "<hierarchy summary bounded; nodes=2>\n".length, characterOmitted.length)
     }
 
     @Test
