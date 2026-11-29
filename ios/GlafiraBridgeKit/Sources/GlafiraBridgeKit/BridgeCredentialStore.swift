@@ -317,12 +317,19 @@ public enum BridgeHubBindingPersistence {
         }
     }
 
+    private static func ownedSnapshot(_ input: Data) -> Data {
+        input.withUnsafeBytes { buffer in
+            buffer.isEmpty ? Data() : Data(bytes: buffer.baseAddress!, count: buffer.count)
+        }
+    }
+
     public static func decode(_ data: Data) throws -> BridgeHubBinding {
-        try decode(data, makeSnapshot: { input in
-            input.withUnsafeBytes { buffer in
-                buffer.isEmpty ? Data() : Data(bytes: buffer.baseAddress!, count: buffer.count)
-            }
-        })
+        try decode(data, makeSnapshot: ownedSnapshot)
+    }
+
+    // Test seam that retains the production byte-copy boundary while observing parser input.
+    static func decode(_ data: Data, parseJSON: (Data) throws -> Any) throws -> BridgeHubBinding {
+        try decode(data, makeSnapshot: ownedSnapshot, parseJSON: parseJSON)
     }
 
     /// Decode a legacy enclosing record whose binding fields used different JSON names.
