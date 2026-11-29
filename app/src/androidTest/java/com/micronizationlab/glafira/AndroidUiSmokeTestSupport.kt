@@ -4,17 +4,21 @@ import android.content.Context
 import java.io.File
 
 /**
- * UI smoke tests must start from the normal workspace, not inherit an interrupted
- * restore journal left by a recovery test or a reused emulator snapshot.
+ * UI smoke tests must never repair or erase recovery state: rollback evidence belongs
+ * to the recovery flow and must remain available for explicit recovery/owner inspection.
  *
- * Recovery behavior is covered by dedicated instrumentation tests.
+ * These UI tests require a clean fixture. If recovery evidence exists, fail before
+ * changing preferences or launching MainActivity (startup may otherwise consume it).
  */
 internal fun resetRecoveryJournalForUiSmokeTest(context: Context) {
     val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
-    if (journal.exists() && !journal.deleteRecursively()) {
-        error("Could not reset interrupted-restore journal for UI smoke test")
+    check(!journal.exists()) {
+        "Recovery journal exists; preserve it and run the dedicated recovery flow before UI smoke tests"
     }
-    check(!GlafiraCoreBackupCoordinator.hasInterruptedRestore(context)) {
-        "Interrupted-restore state leaked into UI smoke test"
+    val staleRollback = context.cacheDir.listFiles { file ->
+        file.name.startsWith("glafira-rollback-recovery-") && file.name.endsWith(".tmp")
+    }.orEmpty()
+    check(staleRollback.isEmpty()) {
+        "Decrypted rollback evidence exists; preserve it and run the dedicated recovery flow before UI smoke tests"
     }
 }
