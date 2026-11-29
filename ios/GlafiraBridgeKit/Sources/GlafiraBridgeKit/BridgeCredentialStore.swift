@@ -325,6 +325,70 @@ public enum BridgeHubBindingPersistence {
         })
     }
 
+    /// Decode a legacy enclosing record whose binding fields used different JSON names.
+    /// Duplicate-key and resource-limit validation runs against the original bytes before
+    /// JSONSerialization materializes or the field names are normalized.
+    public static func decode(
+        _ data: Data,
+        keyMapping: [String: String]
+    ) throws -> BridgeHubBinding {
+        let canonicalKeys: Set<String> = [
+            "desktopHubId", "endpoint", "certificateSHA256", "scopes",
+            "enrolledAtEpochMs", "expiresAtEpochMs"
+        ]
+        guard keyMapping.count == canonicalKeys.count,
+              Set(keyMapping.values) == canonicalKeys else {
+            throw BridgeHubBindingPersistenceError.invalidPayload
+        }
+        do {
+            try validatePayloadSize(data)
+            let ownedData = data.withUnsafeBytes { buffer in
+                buffer.isEmpty ? Data() : Data(bytes: buffer.baseAddress!, count: buffer.count)
+            }
+            try validatePayloadSize(ownedData)
+            try validateJSONStructure(ownedData)
+            guard var root = try JSONSerialization.jsonObject(with: ownedData) as? [String: Any] else {
+                throw BridgeHubBindingPersistenceError.invalidPayload
+            }
+            func remapFields(_ source: [String: Any]) throws -> [String: Any] {
+                let schemaVersion = source["schemaVersion"]
+                var fields = source
+                fields.removeValue(forKey: "schemaVersion")
+                guard Set(fields.keys) == Set(keyMapping.keys) else {
+                    throw BridgeHubBindingPersistenceError.invalidPayload
+                }
+                var mapped: [String: Any] = [:]
+                for (oldName, canonicalName) in keyMapping {
+                    guard let value = fields[oldName] else {
+                        throw BridgeHubBindingPersistenceError.invalidPayload
+                    }
+                    mapped[canonicalName] = value
+                }
+                if let schemaVersion { mapped["schemaVersion"] = schemaVersion }
+                return mapped
+            }
+            if Set(root.keys) == Set(["schemaVersion", "binding"]) {
+                guard let nested = root["binding"] as? [String: Any] else {
+                    throw BridgeHubBindingPersistenceError.invalidPayload
+                }
+                root["binding"] = try remapFields(nested)
+            } else {
+                root = try remapFields(root)
+            }
+            let normalized = try JSONSerialization.data(
+                withJSONObject: root,
+                options: [.sortedKeys, .withoutEscapingSlashes]
+            )
+            return try decode(normalized)
+        } catch let error as BridgeHubBindingError {
+            throw error
+        } catch let error as BridgeHubBindingPersistenceError {
+            throw error
+        } catch {
+            throw BridgeHubBindingPersistenceError.invalidPayload
+        }
+    }
+
     // Internal seams prove size/depth guards run before snapshot creation and JSON materialization.
     static func decode(_ data: Data, makeSnapshot: (Data) -> Data) throws -> BridgeHubBinding {
         try decode(data, makeSnapshot: makeSnapshot, parseJSON: { try JSONSerialization.jsonObject(with: $0) })
