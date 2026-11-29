@@ -121,22 +121,12 @@ final class BridgeHubBindingTests: XCTestCase {
     }
 
     func testPersistenceUsesCallerSuppliedBindingRatherThanFixedFixture() throws {
-        let distinct = try binding(
-            hubId: "desktop-hub-0002",
+        let distinct = try binding(hubId: "desktop-hub-0002",
             endpoint: "https://192.168.1.21:8443/bridge/v1",
-            pin: String(repeating: "b", count: 64),
-            scopes: ["project.read"],
-            enrolledAt: enrolledAt + 1_000,
-            expiresAt: enrolledAt + 1_000 + oneHour
-        )
+            pin: String(repeating: "b", count: 64), scopes: ["project.read"])
         let encoded = try BridgeHubBindingPersistence.encode(distinct)
         XCTAssertNotEqual(encoded, try BridgeHubBindingPersistence.encode(binding()))
-        let decoded = try BridgeHubBindingPersistence.decode(encoded)
-        XCTAssertEqual(decoded, distinct)
-        XCTAssertEqual(decoded.desktopHubId, "desktop-hub-0002")
-        XCTAssertEqual(decoded.endpoint, "https://192.168.1.21:8443/bridge/v1")
-        XCTAssertEqual(decoded.certificateSHA256, String(repeating: "b", count: 64))
-        XCTAssertEqual(decoded.scopes, ["project.read"])
+        XCTAssertEqual(try BridgeHubBindingPersistence.decode(encoded), distinct)
     }
 
     func testPersistenceRejectsInvalidBindingFields() throws {
