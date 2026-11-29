@@ -119,7 +119,7 @@ class MainActivitySmokeTest {
         assertSame(injectedFailure, failure.cause)
         assertTrue(failure.message.orEmpty().contains("recoveryArtifact=false"))
         assertTrue(failure.message.orEmpty().contains("biometricPreference=false"))
-        assertTrue(failure.message.orEmpty().contains("injected accessibility wait failure"))
+        assertFalse("Diagnostic output must not expose injected exception text", failure.message.orEmpty().contains("injected accessibility wait failure"))
     }
 
     @Test
@@ -197,8 +197,10 @@ class MainActivitySmokeTest {
         assertSame(accessibilityFailure, failure.cause)
         assertTrue("The idle failure must remain attached when both waits fail",
             failure.suppressed.any { it === idleFailure })
-        assertTrue(failure.message.orEmpty().contains("idle=error: IllegalStateException: injected idle timeout"))
+        assertTrue(failure.message.orEmpty().contains("idle=error: IllegalStateException"))
+        assertFalse("Diagnostic output must not expose the idle exception message", failure.message.orEmpty().contains("injected idle timeout"))
         assertTrue(failure.message.orEmpty().contains("accessibility=error: IllegalArgumentException"))
+        assertFalse("Diagnostic output must not expose the accessibility exception message", failure.message.orEmpty().contains("injected accessibility failure"))
     }
 
     @Test
@@ -215,7 +217,8 @@ class MainActivitySmokeTest {
             )
         }
         assertSame(idleFailure, failure.cause)
-        assertTrue(failure.message.orEmpty().contains("idle=error: TimeoutException: injected idle wait timeout"))
+        assertTrue(failure.message.orEmpty().contains("idle=error: TimeoutException"))
+        assertFalse("Diagnostic output must not expose the idle exception message", failure.message.orEmpty().contains("injected idle wait timeout"))
         assertTrue(failure.message.orEmpty().contains("accessibility=timed out"))
     }
 
@@ -504,7 +507,8 @@ class MainActivitySmokeTest {
         assertTrue("Biometric gate must reflect the changed fixture: $diagnostics",
             diagnostics.contains("biometricPreference=$diagnosticsBiometric"))
         assertTrue(diagnostics.contains("wait=idle=completed, accessibility=timed out"))
-        assertTrue(diagnostics.contains("hierarchy unavailable: IllegalStateException: injected hierarchy capture failure"))
+        assertTrue(diagnostics.contains("hierarchy unavailable: IllegalStateException"))
+        assertFalse("Diagnostic output must not expose exception text", diagnostics.contains("injected hierarchy capture failure"))
 
         // Exercise the exact JUnit teardown method: a skipped @After must fail this test.
         restoreBiometricPreference()
