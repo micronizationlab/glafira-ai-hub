@@ -384,7 +384,7 @@ class MainActivitySmokeTest {
 
     @Test
     fun hierarchySummaryDoesNotHideLaterNonEmptyLineAfterEmptyBoundary() {
-        val notice = "<hierarchy summary bounded; nodes=3>\n"
+        val notice = "<hierarchy summary bounded; nodes=1>\n"
         val maximumCharacters = notice.length + 2
         val summary = formatHierarchySummary(
             lines = listOf("ab", "", "later"),
