@@ -2089,7 +2089,6 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val safetyDatabase = File(journal, "database.db").apply { writeText("database-canary") }
         try {
             rollbackCipher.encrypt(source, encrypted)
-            registerFixtureKeyAlias(rollbackCipher.keyAlias, testRunId)
             Files.createSymbolicLink(pending.toPath(), pendingTarget.toPath())
 
             assertThrows(IllegalStateException::class.java) {
@@ -2161,7 +2160,6 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         File(plaintextSnapshotDirectory, "core-portable-v2.json").writeText("decrypted-sensitive-fixture")
         try {
             rollbackCipher.encrypt(source, encrypted)
-            registerFixtureKeyAlias(rollbackCipher.keyAlias, testRunId)
             assertTrue(rollbackCipher.keyExists())
             assertTrue("A committed journal can be cleaned without a passphrase",
                 GlafiraCoreBackupCoordinator.hasCommittedRestoreCleanup(context))
