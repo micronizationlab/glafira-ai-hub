@@ -2197,6 +2197,52 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
+    fun incompleteRollbackStagingIsNotPublishedAsRecoveryJournal() = runBlocking {
+        val coordinator = isolatedCoordinator()
+        val passphrase = "incomplete-rollback-staging-test".toCharArray()
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
+        val orphanStaging = File(
+            context.noBackupFilesDir,
+            ".glafira-restore-journal.staging-interrupted-$testRunId"
+        )
+        var primaryFailure: Throwable? = null
+        try {
+            check(orphanStaging.mkdir())
+            File(orphanStaging, "database.db").writeText("partial encrypted snapshot")
+
+            assertFalse("An unpublished staging directory is not an active restore journal",
+                GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
+            assertEquals(
+                GlafiraBackupRecoveryResult.NO_RECOVERY_NEEDED,
+                coordinator.recover(passphrase)
+            )
+
+            coordinator.prepareRollback(passphrase)
+            assertTrue("The live journal appears only after all staged files are complete",
+                File(journal, "restore.pending").isFile)
+            assertTrue(File(journal, "database.db").isFile && File(journal, "files.glb").isFile)
+            assertEquals(
+                GlafiraBackupRecoveryResult.ROLLBACK_COMPLETED,
+                coordinator.recover(passphrase)
+            )
+            assertFalse("Successful recovery removes the atomically published journal", journal.exists())
+        } catch (failure: Throwable) {
+            primaryFailure = failure
+            throw failure
+        } finally {
+            if (journal.exists()) {
+                try {
+                    coordinator.recover(passphrase)
+                } catch (cleanup: Throwable) {
+                    if (primaryFailure != null) primaryFailure!!.addSuppressed(cleanup) else throw cleanup
+                }
+            }
+            if (orphanStaging.exists()) deleteTreeWithoutFollowingLinks(orphanStaging.toPath())
+            passphrase.fill(0.toChar())
+        }
+    }
+
+    @Test
     fun firstCommittedMarkerDirectoryFsyncFailureIsReconfirmedBeforeRestoreSuccess() = runBlocking {
         store.enqueue(task("first-commit-fsync-baseline"))
         val coordinator = isolatedCoordinator()
