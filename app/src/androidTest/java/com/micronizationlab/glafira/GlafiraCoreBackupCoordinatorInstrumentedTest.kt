@@ -1864,6 +1864,41 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
+    fun stagingOrphanCleanupCannotDeleteKeyForFinalRootWithJournal() = runBlocking {
+        val orphanRunId = UUID.randomUUID().toString()
+        val alias = "glafira_test_rollback_" + orphanRunId.replace("-", "")
+        val cipher = GlafiraRollbackSnapshotCipher(alias)
+        val finalRoot = File(appContext.cacheDir, "glafira-backup-test-$orphanRunId")
+        val stagingRoot = File(appContext.cacheDir, ".glafira-backup-test-staging-$orphanRunId")
+        val journal = File(finalRoot, "no-backup/glafira-restore-journal")
+        val source = File(context.cacheDir, "staging-orphan-key-$orphanRunId").apply {
+            writeText("preserved rollback material")
+        }
+        try {
+            check(finalRoot.mkdirs())
+            check(stagingRoot.mkdir())
+            writeFixtureRootOwnerMarker(orphanRunId, finalRoot, alias)
+            writeFixtureRootOwnerMarker(orphanRunId, stagingRoot, alias)
+            registerFixtureKeyAlias(alias, orphanRunId)
+            cipher.encrypt(source, File(context.cacheDir, "staging-orphan-key-$orphanRunId.enc"))
+            check(journal.mkdirs())
+            File(journal, "rollback-evidence").writeText("must-remain")
+            withFixtureLocks { cleanupOwnedLeftoverRollbackFixture() }
+            assertTrue("The final fixture journal must remain", journal.isDirectory)
+            assertEquals("must-remain", File(journal, "rollback-evidence").readText())
+            assertTrue("Staging cleanup must not delete the final fixture's shared key", cipher.keyExists())
+            assertFalse("Only the unowned staging directory may be reclaimed", stagingRoot.exists())
+        } finally {
+            cipher.deleteKey()
+            clearFixtureKeyAliasOwner(alias, orphanRunId)
+            if (finalRoot.exists()) deleteTreeWithoutFollowingLinks(finalRoot.toPath())
+            if (stagingRoot.exists()) deleteTreeWithoutFollowingLinks(stagingRoot.toPath())
+            source.delete()
+            File(context.cacheDir, "staging-orphan-key-$orphanRunId.enc").delete()
+        }
+    }
+
+    @Test
     fun committedV2JournalCleanupNeverDeletesInjectedRollbackKey() = runBlocking {
         val source = File(context.cacheDir, "v2-key-preservation-$testRunId").apply {
             writeText("independent rollback key")
