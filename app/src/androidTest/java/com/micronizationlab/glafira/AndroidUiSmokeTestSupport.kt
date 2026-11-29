@@ -129,33 +129,37 @@ internal fun restoreBiometricPreferenceAndRelock(
 }
 
 /** Read recovery indicators without deleting a temp file that an active recovery may own. */
-internal fun recoveryPendingForDiagnostics(context: Context): Boolean {
-    val app = context.applicationContext
-    val journal = File(app.noBackupFilesDir, "glafira-restore-journal")
+internal fun recoveryPendingForDiagnostics(
+    context: Context,
+    journalDirectory: File = File(context.applicationContext.noBackupFilesDir, "glafira-restore-journal"),
+    snapshotDirectory: File = File(context.applicationContext.filesDir, ".glafira-core-snapshot"),
+    registryFile: File = File(context.applicationContext.noBackupFilesDir, ".glafira-restore-temp-registry.json"),
+    filesDirectory: File = context.applicationContext.filesDir,
+    cacheDirectory: File = context.applicationContext.cacheDir
+): Boolean {
     val markers = listOf(
-        File(journal, "restore.pending"),
-        File(journal, "restore.committed"),
-        File(app.filesDir, ".glafira-core-snapshot")
+        File(journalDirectory, "restore.pending"),
+        File(journalDirectory, "restore.committed"),
+        snapshotDirectory
     )
-    if (Files.isSymbolicLink(journal.toPath()) ||
+    if (Files.isSymbolicLink(journalDirectory.toPath()) ||
         markers.any { Files.exists(it.toPath(), LinkOption.NOFOLLOW_LINKS) } ||
-        Files.exists(
-            File(app.noBackupFilesDir, ".glafira-restore-temp-registry.json").toPath(),
-            LinkOption.NOFOLLOW_LINKS
-        )
+        Files.exists(registryFile.toPath(), LinkOption.NOFOLLOW_LINKS)
     ) return true
-    val replacementTemps = runCatching {
-        Files.walk(app.filesDir.toPath()).use { paths ->
-            paths.anyMatch { path ->
-                path.fileName?.toString()?.endsWith(".restore-tmp") == true &&
-                    Files.exists(path, LinkOption.NOFOLLOW_LINKS)
-            }
+    // Let inspection failures propagate to collectHomeScreenDiagnostics. An unreadable
+    // directory is not proof that a recovery artifact exists.
+    val replacementTemps = Files.walk(filesDirectory.toPath()).use { paths ->
+        paths.anyMatch { path ->
+            path.fileName?.toString()?.endsWith(".restore-tmp") == true &&
+                Files.exists(path, LinkOption.NOFOLLOW_LINKS)
         }
-    }.getOrDefault(true)
+    }
     if (replacementTemps) return true
-    val stale = app.cacheDir.listFiles { file ->
-        file.name.startsWith("glafira-rollback-recovery-") && file.name.endsWith(".tmp")
-    } ?: return true
+    val stale = cacheDirectory.listFiles { file ->
+        (file.name.startsWith("glafira-rollback-recovery-") ||
+            file.name.startsWith("glafira-committed-rollback-verify-") ||
+            file.name.startsWith("glafira-uncommitted-rollback-verify-")) && file.name.endsWith(".tmp")
+    } ?: throw java.io.IOException("Could not inspect rollback recovery cache directory.")
     return stale.any { Files.exists(it.toPath(), LinkOption.NOFOLLOW_LINKS) }
 }
 
@@ -186,7 +190,7 @@ internal fun formatHierarchySummary(
     var charactersOmitted = false
     for ((index, line) in retained.withIndex()) {
         if (output.length >= bodyLimit) {
-            if (line.isNotEmpty()) charactersOmitted = true
+            if (retained.drop(index).any { it.isNotEmpty() }) charactersOmitted = true
             break
         }
         visited++
@@ -254,12 +258,13 @@ internal fun collectHomeScreenDiagnostics(
     device: UiDevice,
     context: Context,
     waitStatus: String = "not recorded",
-    captureHierarchy: () -> String = ::captureSafeWindowHierarchy
+    captureHierarchy: () -> String = ::captureSafeWindowHierarchy,
+    recoveryState: () -> Boolean = { recoveryPendingForDiagnostics(context) }
 ): String {
     val hierarchy = runCatching(captureHierarchy).getOrElse {
         "<hierarchy unavailable: ${it.javaClass.simpleName}: ${it.message}>"
     }
-    val recoveryArtifactState = runCatching { recoveryPendingForDiagnostics(context).toString() }
+    val recoveryArtifactState = runCatching { recoveryState().toString() }
         .getOrElse { "error: ${it.javaClass.simpleName}: ${it.message}" }
     val biometricPreferenceState = runCatching { isBiometricEnabled(context).toString() }
         .getOrElse { "error: ${it.javaClass.simpleName}: ${it.message}" }
@@ -291,8 +296,14 @@ internal fun awaitHomeScreen(
     }.getOrElse {
         "recovery=unavailable, biometric=unavailable, wait=$waitStatus, hierarchy unavailable: ${it.javaClass.simpleName}: ${it.message}"
     }
-    throw IllegalStateException(
+    val accessibilityFailure = accessibilityWait.exceptionOrNull()
+    val idleFailure = idleWait.exceptionOrNull()
+    val failure = IllegalStateException(
         "Home workspace did not become accessible. $diagnostics",
-        accessibilityWait.exceptionOrNull() ?: idleWait.exceptionOrNull()
+        accessibilityFailure ?: idleFailure
     )
+    if (accessibilityFailure != null && idleFailure != null && accessibilityFailure !== idleFailure) {
+        failure.addSuppressed(idleFailure)
+    }
+    throw failure
 }
