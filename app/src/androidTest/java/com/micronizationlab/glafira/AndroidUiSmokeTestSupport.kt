@@ -91,8 +91,10 @@ internal fun restoreBiometricPreferenceAndRelock(
     originalBiometricPresent: Boolean = true,
     recoveryStoreName: String = UI_SMOKE_RECOVERY_PREFS,
     forceStop: () -> Unit = {
-        UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
-            .executeShellCommand("am force-stop ${context.packageName}")
+        // Do not shell out to "am force-stop" from instrumentation: the target app
+        // and test runner share the instrumented process, so force-stop kills the runner.
+        val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+        activityManager.appTasks.forEach { task -> task.finishAndRemoveTask() }
     }
 ) {
     var failure: Throwable? = null
