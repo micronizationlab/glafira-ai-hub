@@ -140,16 +140,13 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                         "Preserving fixture root because rollback ownership/recovery evidence remains."
                     }
                     checkFixtureRootOwnership(testRunId, testRoot)
-                    rollbackCipher.deleteKey()
+                    deleteFixtureKeyIfOwned(rollbackCipher.keyAlias, testRunId)
                     val secondaryAlias = rollbackCipher.keyAlias + "_second"
                     val tertiaryAlias = rollbackCipher.keyAlias + "_third"
-                    GlafiraRollbackSnapshotCipher(secondaryAlias).deleteKey()
-                    GlafiraRollbackSnapshotCipher(tertiaryAlias).deleteKey()
+                    deleteFixtureKeyIfOwned(secondaryAlias, testRunId)
+                    deleteFixtureKeyIfOwned(tertiaryAlias, testRunId)
                     deleteTreeWithoutFollowingLinks(testRoot.toPath())
                     syncMarkerDirectory(checkNotNull(testRoot.parentFile))
-                    clearFixtureKeyAliasOwner(rollbackCipher.keyAlias, testRunId)
-                    clearFixtureKeyAliasOwner(secondaryAlias, testRunId)
-                    clearFixtureKeyAliasOwner(tertiaryAlias, testRunId)
                 }
             } catch (cleanup: Throwable) {
                 if (failure != null) failure!!.addSuppressed(cleanup) else failure = cleanup
@@ -474,6 +471,17 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         }
     }
 
+    private fun deleteFixtureKeyIfOwned(alias: String, runId: String) {
+        val marker = fixtureKeyOwnerMarker(alias, runId)
+        if (!Files.exists(marker.toPath(), LinkOption.NOFOLLOW_LINKS)) return
+        check(Files.isRegularFile(marker.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+            !Files.isSymbolicLink(marker.toPath()) &&
+            marker.readText(Charsets.UTF_8) == alias
+        ) { "Refusing to delete a fixture key without its exact per-alias ownership marker." }
+        GlafiraRollbackSnapshotCipher(alias).deleteKey()
+        clearFixtureKeyAliasOwner(alias, runId)
+    }
+
     // Reclaim only aliases whose durable owner marker proves this test created them.
     // If a matching fixture journal remains, preserve its key and recovery evidence.
     private fun cleanupOwnedLeftoverRollbackFixture() {
@@ -531,7 +539,11 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 ) return@forEach
             }
             val journal = File(root, "no-backup/glafira-restore-journal")
-            if (journal.exists()) return@forEach
+            // A dangling link or a symlink in any parent component is recovery evidence,
+            // not proof that the journal is absent. Preserve the key and fixture.
+            if (!hasNoSymbolicLinkComponents(journal.toPath(), root.toPath()) ||
+                Files.exists(journal.toPath(), LinkOption.NOFOLLOW_LINKS)
+            ) return@forEach
             GlafiraRollbackSnapshotCipher(alias).deleteKey()
             if (root.exists()) {
                 deleteTreeWithoutFollowingLinks(root.toPath())
@@ -561,8 +573,12 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             if (!owner.isFile || Files.isSymbolicLink(owner.toPath()) ||
                 owner.readText(Charsets.UTF_8) != "$runId\n$alias"
             ) return@forEach
-            if (File(root, "no-backup/glafira-restore-journal").exists()) return@forEach
-            GlafiraRollbackSnapshotCipher(alias).deleteKey()
+            val journal = File(root, "no-backup/glafira-restore-journal")
+            if (!hasNoSymbolicLinkComponents(journal.toPath(), root.toPath()) ||
+                Files.exists(journal.toPath(), LinkOption.NOFOLLOW_LINKS)
+            ) return@forEach
+            // This directory-only pass has no independent Keystore alias claim. The
+            // per-alias owner-marker pass above is the sole authority to delete keys.
             deleteTreeWithoutFollowingLinks(root.toPath())
             syncMarkerDirectory(appContext.cacheDir)
         }
@@ -1560,7 +1576,11 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             writer.prepareRollback(passphrase)
             assertEquals(writerCipher.keyAlias, File(journal, "rollback-key-alias").readText(Charsets.UTF_8))
             assertTrue(writerCipher.keyExists())
-            assertFalse(readerCipher.keyExists())
+            val readerKeyCanary = File(context.cacheDir, "reader-key-canary-$testRunId").apply {
+                writeText("reader-key-must-survive")
+            }
+            readerCipher.encrypt(readerKeyCanary, File(context.cacheDir, "reader-key-canary-$testRunId.enc"))
+            assertTrue("The reader key exists before cross-coordinator recovery", readerCipher.keyExists())
             store.enqueue(task("writer-alias-after"))
 
             reader.recover(passphrase)
@@ -1571,7 +1591,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 store.getTask("writer-alias-after"))
             assertFalse("Recovery deletes the writer's key, not an unrelated reader key",
                 writerCipher.keyExists())
-            assertFalse(readerCipher.keyExists())
+            assertTrue("Recovery must preserve the unrelated reader key", readerCipher.keyExists())
             assertFalse(journal.exists())
         } finally {
             check(!journal.exists() || journal.deleteRecursively())
