@@ -71,7 +71,7 @@ internal fun resetRecoveryJournalForUiSmokeTest(context: Context) {
     check(!pathExistsNoFollowOrThrow(registry.toPath())) {
         "Unexpected restore-temp registry; UI smoke-test setup will not delete recovery evidence."
     }
-remove recursive scan from setup    val stale = app.cacheDir.listFiles { file ->
+    val stale = app.cacheDir.listFiles { file ->
         (file.name.startsWith("glafira-rollback-recovery-") ||
             file.name.startsWith("glafira-committed-rollback-verify-") ||
             file.name.startsWith("glafira-uncommitted-rollback-verify-")) && file.name.endsWith(".tmp")
