@@ -56,9 +56,12 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             return block()
         }
         val pauseContexts = mutableListOf<Context>()
+        val resolvedPreferenceFiles = mutableListOf<File>()
         override fun pauseForRestore(context: Context) { pauseContexts += context }
         override fun safePreferencesFile(context: Context): File =
-            File(File(context.applicationInfo.dataDir, "shared_prefs"), "glafira_prefs.xml")
+            File(File(context.applicationInfo.dataDir, "shared_prefs"), "glafira_prefs.xml").also {
+                resolvedPreferenceFiles += it
+            }
         override fun beforeCommittedJournalCleanup() {
             if (failCommittedCleanupOnce || failCommittedCleanupCount > 0) {
                 failCommittedCleanupOnce = false
@@ -1831,14 +1834,24 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
-    fun isolatedBackupContextRedirectsSharedPreferencesSyncIntoFixture() {
-        assertEquals(testRoot.absolutePath, context.applicationInfo.dataDir)
-        val preferencesDirectory = File(context.applicationInfo.dataDir, "shared_prefs")
-        assertEquals(File(testRoot, "shared_prefs").absolutePath, preferencesDirectory.absolutePath)
-        assertNotEquals(
-            File(appContext.applicationInfo.dataDir, "shared_prefs").absolutePath,
-            preferencesDirectory.absolutePath
-        )
+    fun isolatedBackupContextRedirectsCoordinatorPreferencesSyncIntoFixture() = runBlocking {
+        val passphrase = "isolated-preferences-sync-test".toCharArray()
+        val coordinator = isolatedCoordinator()
+        val archive = coordinator.create(passphrase)
+        try {
+            fixtureRuntimeHooks.resolvedPreferenceFiles.clear()
+            coordinator.restore(archive, passphrase)
+            val resolved = fixtureRuntimeHooks.resolvedPreferenceFiles.last()
+            val expected = File(File(testRoot, "shared_prefs"), "glafira_prefs.xml")
+            assertEquals(expected.absolutePath, resolved.absolutePath)
+            assertNotEquals(
+                File(appContext.applicationInfo.dataDir, "shared_prefs/glafira_prefs.xml").absolutePath,
+                resolved.absolutePath
+            )
+        } finally {
+            archive.delete()
+            passphrase.fill(0.toChar())
+        }
     }
 
     @Test
