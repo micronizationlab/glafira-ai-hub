@@ -247,7 +247,8 @@ class MainActivitySmokeTest {
             createdStaleFixture = stale.mkdir()
             assertTrue("The diagnostic fixture must be exclusively created", createdStaleFixture)
             sentinel.writeText("diagnostic fixture must remain unchanged")
-            assertTrue("Read-only diagnostics must report the outstanding rollback temp", recoveryPendingForDiagnostics(context))
+            assertTrue("Read-only diagnostics must report the outstanding rollback temp",
+                recoveryPendingForDiagnostics(context, cacheDirectory = fixtureCache))
             val formattedDiagnostics = collectHomeScreenDiagnostics(
                 device,
                 context,
@@ -401,7 +402,7 @@ class MainActivitySmokeTest {
         val notice = "<hierarchy summary bounded; nodes=1>\n"
         val maximumCharacters = notice.length + 2
         val summary = formatHierarchySummary(
-            lines = listOf("ab", "", "later"),
+            lines = listOf("ab", "", "later".repeat(maximumCharacters)),
             maximumNodes = 3,
             maximumCharacters = maximumCharacters,
             nodesOmitted = false
