@@ -57,6 +57,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         }
         val pauseContexts = mutableListOf<Context>()
         override fun pauseForRestore(context: Context) { pauseContexts += context }
+        override fun safePreferencesFile(context: Context): File =
+            File(File(context.applicationInfo.dataDir, "shared_prefs"), "glafira_prefs.xml")
         override fun beforeCommittedJournalCleanup() {
             if (failCommittedCleanupOnce || failCommittedCleanupCount > 0) {
                 failCommittedCleanupOnce = false
