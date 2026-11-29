@@ -46,6 +46,10 @@ internal fun resetRecoveryJournalForUiSmokeTest(context: Context) {
     val journal = File(app.noBackupFilesDir, "glafira-restore-journal")
     val snapshot = File(app.filesDir, ".glafira-core-snapshot")
     val registry = File(app.noBackupFilesDir, ".glafira-restore-temp-registry.json")
+    val cleanupPending = File(app.noBackupFilesDir, ".glafira-restore-cleanup.pending")
+    check(!pathExistsNoFollowOrThrow(cleanupPending.toPath())) {
+        "Unexpected markerless cleanup indicator; UI smoke-test setup will not delete recovery evidence."
+    }
     check(!pathExistsNoFollowOrThrow(journal.toPath())) {
         "Unexpected recovery journal; UI smoke-test setup will not delete recovery evidence."
     }
@@ -165,6 +169,7 @@ internal fun recoveryPendingForDiagnostics(
     val markers = listOf(
         File(journalDirectory, "restore.pending"),
         File(journalDirectory, "restore.committed"),
+        File(context.applicationContext.noBackupFilesDir, ".glafira-restore-cleanup.pending"),
         snapshotDirectory
     )
     if (pathExistsNoFollowOrThrow(journalDirectory.toPath()) ||
