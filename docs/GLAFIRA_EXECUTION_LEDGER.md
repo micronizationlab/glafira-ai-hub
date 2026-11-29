@@ -954,6 +954,12 @@ A subsequent independent review against head `edc6edf4692eda8de2e30db40c5faad24c
 - **Canonical status:** W10 remains **PROPOSED and inactive**. The merge SHA is recorded for provenance only; it does not authorize implementation, assignment, or edits to `PendingDelivery.kt` / `PendingDeliveryInstrumentedTest.kt`.
 - **Next gate:** perform and record the full two-pool priority scan against current protected Main, then obtain the required owner acceptance and append the valid lifecycle transition before implementation. Do not infer readiness from the documentation merge.
 
+### W12 registry extension (legacy registry rows and W10 history remain unchanged)
+
+| Work Item ID | Registered parent | Step / executable leaf | Owner | Scope | Status | Evidence / next action |
+|---|---|---|---|---|---|---|
+| GLAFIRA-S000-W12 | `1.5.1.1.1.1` | `1.5.1.1.1.1.1` | GLAFIRA | Android home-screen smoke-test isolation and bounded diagnostics; issue #782 | PROPOSED | PR #859; four Android instrumentation paths are reserved for implementation only after valid PROPOSED → READY → RESERVED lifecycle. Current Action Pool A snapshot is stale; complete fresh Action Pool A + Workstream 11 scan is still required. |
+
 ### 2026-11-29 — W12 Android smoke-test isolation (PROPOSED)
 
 - **Work Item:** `GLAFIRA-S000-W12`; executable leaf `1.5.1.1.1.1.1`; issue #782.
