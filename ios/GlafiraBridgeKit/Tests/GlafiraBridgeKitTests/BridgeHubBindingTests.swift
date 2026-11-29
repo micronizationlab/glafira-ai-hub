@@ -1,6 +1,15 @@
 import XCTest
 @testable import GlafiraBridgeKit
 
+private struct LegacyCodableBinding: Codable {
+    let desktopHubId: String
+    let endpoint: String
+    let certificateSHA256: String
+    let scopes: [String]
+    let enrolledAtEpochMs: Int64
+    let expiresAtEpochMs: Int64
+}
+
 final class BridgeHubBindingTests: XCTestCase {
     private let endpoint = "https://192.168.1.20:8443/bridge/v1"
     private let pin = String(repeating: "a", count: 64)
@@ -129,22 +138,20 @@ final class BridgeHubBindingTests: XCTestCase {
         XCTAssertThrowsError(try binding(expiresAt: enrolledAt + 365 * 24 * 60 * 60 * 1_000 + 1))
     }
 
-    func testPublicCodableCompatibilityUsesValidatedFields() throws {
-        let original = try binding()
-        let encoded = try JSONEncoder().encode(original)
-        XCTAssertEqual(try JSONDecoder().decode(BridgeHubBinding.self, from: encoded), original)
-        var root = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
-        root["desktopHubId"] = String(repeating: "x", count: 129)
-        let oversizedIdentifier = try JSONSerialization.data(withJSONObject: root)
-        XCTAssertThrowsError(try JSONDecoder().decode(BridgeHubBinding.self, from: oversizedIdentifier))
+    func testPublicSourceKeepsUntrustedDecodingBehindBoundedPersistenceAPI() throws {
+        let bindingType: Any.Type = BridgeHubBinding.self
+        XCTAssertFalse(bindingType is Encodable.Type)
+        XCTAssertFalse(bindingType is Decodable.Type)
+        let persisted = try BridgeHubBindingPersistence.encode(binding())
+        XCTAssertEqual(try BridgeHubBindingPersistence.decode(persisted), try binding())
     }
 
-    func testBoundedPersistenceAPIAndLegacyCodableAPIStayCompatible() throws {
-        let value = try binding()
-        let persisted = try BridgeHubBindingPersistence.encode(value)
-        XCTAssertEqual(try BridgeHubBindingPersistence.decode(persisted), value)
-        let legacyData = try JSONEncoder().encode(value)
-        XCTAssertEqual(try JSONDecoder().decode(BridgeHubBinding.self, from: legacyData), value)
+    func testBoundedPersistenceAPIIsTheOnlySupportedBindingCodec() throws {
+        let bindingType: Any.Type = BridgeHubBinding.self
+        XCTAssertFalse(bindingType is Encodable.Type)
+        XCTAssertFalse(bindingType is Decodable.Type)
+        let persisted = try BridgeHubBindingPersistence.encode(binding())
+        XCTAssertEqual(try BridgeHubBindingPersistence.decode(persisted), try binding())
     }
 
     func testPersistenceUsesCallerSuppliedBindingRatherThanFixedFixture() throws {
@@ -185,7 +192,13 @@ final class BridgeHubBindingTests: XCTestCase {
         XCTAssertEqual(rewrittenObject["schemaVersion"] as? Int, BridgeHubBindingPersistence.currentSchemaVersion)
         XCTAssertNotNil(rewrittenObject["desktopHubId"])
         XCTAssertNil(rewrittenObject["binding"])
-        XCTAssertEqual(try JSONDecoder().decode(BridgeHubBinding.self, from: rewritten), original)
+        let legacyClientValue = try JSONDecoder().decode(LegacyCodableBinding.self, from: rewritten)
+        XCTAssertEqual(legacyClientValue.desktopHubId, original.desktopHubId)
+        XCTAssertEqual(legacyClientValue.endpoint, original.endpoint)
+        XCTAssertEqual(legacyClientValue.certificateSHA256, original.certificateSHA256)
+        XCTAssertEqual(legacyClientValue.scopes, original.scopes)
+        XCTAssertEqual(legacyClientValue.enrolledAtEpochMs, original.enrolledAtEpochMs)
+        XCTAssertEqual(legacyClientValue.expiresAtEpochMs, original.expiresAtEpochMs)
     }
 
     func testPersistenceRejectsInvalidBindingFields() throws {
