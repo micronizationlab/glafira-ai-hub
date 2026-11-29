@@ -129,16 +129,14 @@ final class BridgeHubBindingTests: XCTestCase {
         XCTAssertThrowsError(try binding(expiresAt: enrolledAt + 365 * 24 * 60 * 60 * 1_000 + 1))
     }
 
-    func testPublicSourceDoesNotExposeAnUnboundedDecoderInitializer() throws {
-        let testDirectory = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-        let packageRoot = testDirectory.deletingLastPathComponent()
-            .deletingLastPathComponent()
-        let sourceURL = packageRoot.appendingPathComponent(
-            "Sources/GlafiraBridgeKit/BridgeCredentialStore.swift"
-        )
-        let source = try String(contentsOf: sourceURL, encoding: .utf8)
-        XCTAssertFalse(source.contains("public init(from decoder: Decoder)"))
-        XCTAssertFalse(source.contains("public init(from: Decoder)"))
+    func testPublicCodableCompatibilityUsesValidatedFields() throws {
+        let original = try binding()
+        let encoded = try JSONEncoder().encode(original)
+        XCTAssertEqual(try JSONDecoder().decode(BridgeHubBinding.self, from: encoded), original)
+        var root = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        root["desktopHubId"] = String(repeating: "x", count: 129)
+        let oversizedIdentifier = try JSONSerialization.data(withJSONObject: root)
+        XCTAssertThrowsError(try JSONDecoder().decode(BridgeHubBinding.self, from: oversizedIdentifier))
     }
 
     func testBoundedPersistenceAPIIsTheOnlySupportedBindingCodec() throws {
@@ -185,24 +183,21 @@ final class BridgeHubBindingTests: XCTestCase {
         let rewritten = try BridgeHubBindingPersistence.encode(BridgeHubBindingPersistence.decode(legacyData))
         let rewrittenObject = try XCTUnwrap(JSONSerialization.jsonObject(with: rewritten) as? [String: Any])
         XCTAssertEqual(rewrittenObject["schemaVersion"] as? Int, BridgeHubBindingPersistence.currentSchemaVersion)
-        XCTAssertNotNil(rewrittenObject["binding"])
+        XCTAssertNotNil(rewrittenObject["desktopHubId"])
+        XCTAssertNil(rewrittenObject["binding"])
+        XCTAssertEqual(try JSONDecoder().decode(BridgeHubBinding.self, from: rewritten), original)
     }
 
     func testPersistenceRejectsInvalidBindingFields() throws {
         let encoded = try BridgeHubBindingPersistence.encode(binding())
-        var envelope = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
-        var nested = try XCTUnwrap(envelope["binding"] as? [String: Any])
-        nested["endpoint"] = "https://8.8.8.8:8443/bridge/v1"
-        envelope["binding"] = nested
-        XCTAssertThrowsError(try BridgeHubBindingPersistence.decode(JSONSerialization.data(withJSONObject: envelope))) { error in
+        var root = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        root["endpoint"] = "https://8.8.8.8:8443/bridge/v1"
+        XCTAssertThrowsError(try BridgeHubBindingPersistence.decode(JSONSerialization.data(withJSONObject: root))) { error in
             XCTAssertEqual(error as? BridgeHubBindingError, .invalidBinding)
         }
-
-        nested["scopes"] = ["project.read", "unsupported.scope"]
-        envelope["binding"] = nested
-        XCTAssertThrowsError(
-            try BridgeHubBindingPersistence.decode(JSONSerialization.data(withJSONObject: envelope))
-        ) { error in
+        root["endpoint"] = endpoint
+        root["scopes"] = ["project.read", "unsupported.scope"]
+        XCTAssertThrowsError(try BridgeHubBindingPersistence.decode(JSONSerialization.data(withJSONObject: root))) { error in
             XCTAssertEqual(error as? BridgeHubBindingError, .invalidBinding)
         }
     }
@@ -214,23 +209,20 @@ final class BridgeHubBindingTests: XCTestCase {
         let decoded = try BridgeHubBindingPersistence.decode(encoded)
         XCTAssertEqual(decoded, original)
         XCTAssertEqual(decoded.endpoint, endpoint)
-        let expected = #"{"binding":{"certificateSHA256":"\#(pin)","desktopHubId":"desktop-hub-0001","endpoint":"\#(endpoint)","enrolledAtEpochMs":\#(enrolledAt),"expiresAtEpochMs":\#(enrolledAt + oneHour),"scopes":["ownership.read","project.read"]},"schemaVersion":1}"#
+        let expected = #"{"certificateSHA256":"\#(pin)","desktopHubId":"desktop-hub-0001","endpoint":"\#(endpoint)","enrolledAtEpochMs":\#(enrolledAt),"expiresAtEpochMs":\#(enrolledAt + oneHour),"schemaVersion":1,"scopes":["ownership.read","project.read"]}"#
         XCTAssertEqual(String(data: encoded, encoding: .utf8), expected)
     }
 
     func testPersistenceRejectsUnknownEnvelopeAndBindingFields() throws {
         let encoded = try BridgeHubBindingPersistence.encode(binding())
-        var envelope = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
-        envelope["unexpected"] = true
-        XCTAssertThrowsError(try BridgeHubBindingPersistence.decode(JSONSerialization.data(withJSONObject: envelope))) { error in
+        var root = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        root["unexpected"] = true
+        XCTAssertThrowsError(try BridgeHubBindingPersistence.decode(JSONSerialization.data(withJSONObject: root))) { error in
             XCTAssertEqual(error as? BridgeHubBindingPersistenceError, .invalidPayload)
         }
-
-        var nested = try XCTUnwrap(envelope["binding"] as? [String: Any])
-        nested["unexpectedBindingField"] = "must-not-be-ignored"
-        envelope.removeValue(forKey: "unexpected")
-        envelope["binding"] = nested
-        XCTAssertThrowsError(try BridgeHubBindingPersistence.decode(JSONSerialization.data(withJSONObject: envelope))) { error in
+        root.removeValue(forKey: "unexpected")
+        root["unexpectedBindingField"] = "must-not-be-ignored"
+        XCTAssertThrowsError(try BridgeHubBindingPersistence.decode(JSONSerialization.data(withJSONObject: root))) { error in
             XCTAssertEqual(error as? BridgeHubBindingPersistenceError, .invalidPayload)
         }
     }
