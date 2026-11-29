@@ -71,10 +71,14 @@ class GlafiraPortableSnapshotInstrumentedTest {
         override fun pauseForRestore(context: Context) {
             fixtureRestorePauseCalls++
         }
+        val syncedPreferenceFiles = mutableListOf<File>()
         override fun beforeCommittedJournalCleanup() = Unit
         override fun safePreferencesFile(context: Context): File =
             (context as? IsolatedSnapshotContext)?.fixturePreferenceFile("glafira_prefs")
                 ?: error("Portable snapshot recovery must resolve preferences inside its isolated fixture context.")
+        override fun afterPreferencesFileSync(file: File) {
+            syncedPreferenceFiles += file.canonicalFile
+        }
     }
 
     private fun coordinator() = GlafiraCoreBackupCoordinator(context, store, rollbackCipher, fixtureHooks)
@@ -110,20 +114,32 @@ class GlafiraPortableSnapshotInstrumentedTest {
         taskType = "project.read", payload = "payload-$id", origin = "owner",
         createdAtMillis = 1000, updatedAtMillis = 1000, idempotencyKey = "portable-$id")
 
-    @Test fun preferenceWriteAndRecoveryFsyncResolveTheSameIsolatedFile() {
+    @Test fun preferenceWriteAndRecoveryFsyncResolveTheSameIsolatedFile() = runBlocking {
         val preferences = context.getSharedPreferences("glafira_prefs", Context.MODE_PRIVATE)
         val written = preferences.edit().putString("fixture-probe", "written").commit()
         assertTrue(written)
         val writtenFile = fixtureHooks.safePreferencesFile(context)
-        val recoveryFsyncFile = fixtureHooks.safePreferencesFile(context.applicationContext)
         val installedFile = File(File(appContext.dataDir, "shared_prefs"), "glafira_prefs.xml")
-        assertEquals("Preference writes and recovery fsync must target the same file",
-            writtenFile.canonicalFile, recoveryFsyncFile.canonicalFile)
-        assertTrue("The exact Android SharedPreferences XML must exist", recoveryFsyncFile.isFile)
-        assertTrue(recoveryFsyncFile.readText().contains("fixture-probe"))
+        assertTrue("The exact Android SharedPreferences XML must exist", writtenFile.isFile)
+        assertTrue(writtenFile.readText().contains("fixture-probe"))
         assertNotEquals("Fixture preferences must not alias the installed app preferences",
-            installedFile.canonicalFile, recoveryFsyncFile.canonicalFile)
-        assertNotEquals(testRoot.canonicalFile, recoveryFsyncFile.canonicalFile)
+            installedFile.canonicalFile, writtenFile.canonicalFile)
+        assertNotEquals(testRoot.canonicalFile, writtenFile.canonicalFile)
+
+        val passphrase = "fixture-preferences-fsync".toCharArray()
+        val archive = coordinator().create(passphrase)
+        try {
+            fixtureHooks.syncedPreferenceFiles.clear()
+            coordinator().restore(archive, passphrase)
+            val actualSyncTargets = fixtureHooks.syncedPreferenceFiles.toSet()
+            assertTrue("Restore must fsync the actual fixture-owned preferences XML",
+                writtenFile.canonicalFile in actualSyncTargets)
+            assertFalse("Restore must never fsync the installed app preferences XML",
+                installedFile.canonicalFile in actualSyncTargets)
+        } finally {
+            archive.delete()
+            passphrase.fill(0.toChar())
+        }
     }
 
     @Test fun fixtureRootCollisionDoesNotDeletePreexistingCanary() {
