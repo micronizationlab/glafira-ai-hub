@@ -31,14 +31,19 @@ internal fun resetRecoveryJournalForUiSmokeTest(context: Context) {
     check(!Files.exists(registry.toPath(), LinkOption.NOFOLLOW_LINKS)) {
         "Unexpected restore-temp registry; UI smoke-test setup will not delete recovery evidence."
     }
-    val replacementTemps = runCatching {
+    val replacementTemps = try {
         Files.walk(app.filesDir.toPath()).use { paths ->
             paths.anyMatch { path ->
                 path.fileName?.toString()?.endsWith(".restore-tmp") == true &&
                     Files.exists(path, LinkOption.NOFOLLOW_LINKS)
             }
         }
-    }.getOrDefault(true)
+    } catch (error: Exception) {
+        throw IllegalStateException(
+            "Could not inspect restore replacement temp files for UI smoke-test setup.",
+            error
+        )
+    }
     check(!replacementTemps) { "Unexpected restore replacement temp; UI smoke-test setup will not delete it." }
     val stale = app.cacheDir.listFiles { file ->
         file.name.startsWith("glafira-rollback-recovery-") && file.name.endsWith(".tmp")
@@ -117,7 +122,12 @@ internal fun awaitHomeScreen(
         device.wait(Until.hasObject(By.descContains("Открыть очередь задач")), timeoutMillis)
     }
 ) {
-    waitForIdle()
+    try {
+        waitForIdle()
+    } catch (_: android.os.TimeoutException) {
+        // An idle timeout is not proof that the home screen is unavailable.
+        // Continue with the bounded accessibility check below.
+    }
     if (!waitForWorkspace()) {
         throw IllegalStateException("Home workspace did not become accessible.")
     }
