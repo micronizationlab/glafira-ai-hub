@@ -154,7 +154,9 @@ class GlafiraCoreBackupCoordinator internal constructor(
                     }
                 } finally {
                     selected.delete()
-                    File(app.filesDir, ".glafira-core-snapshot").deleteRecursively()
+                    // Never recursively delete staging data that this restore did not create.
+                    // The committed journal remains available if cleanup cannot be completed.
+                    runCatching { cleanupPortableSnapshotPreservingUnexpected() }
                 }
             } }
         }
@@ -448,16 +450,9 @@ class GlafiraCoreBackupCoordinator internal constructor(
         // A process can die after COMMITTED is durable but before restore's finally block.
         // The portable Core JSON contains decrypted task/result fields, so committed recovery
         // must remove it before deleting the marker that authorizes this retry.
-        val snapshotDirectory = File(app.filesDir, ".glafira-core-snapshot")
-        if (Files.exists(snapshotDirectory.toPath(), LinkOption.NOFOLLOW_LINKS)) {
-            check(!Files.isSymbolicLink(snapshotDirectory.toPath()) &&
-                Files.isDirectory(snapshotDirectory.toPath(), LinkOption.NOFOLLOW_LINKS)
-            ) { "Небезопасный каталог открытого снимка Core; журнал завершения сохранён." }
-            deleteTreeWithoutFollowingLinks(snapshotDirectory.toPath())
-        }
-        // Also fsync on retries where the directory is already absent: a previous process
-        // may have died after unlinking it but before making that removal durable.
-        syncDirectory(app.filesDir)
+        // Remove only the known decrypted export. Unknown siblings and unsafe replacements
+        // must keep the committed journal in place for a later owner recovery.
+        deleteCommittedPortableSnapshot()
         check(!safetyArchive.exists() || safetyArchive.delete()) {
             "Не удалось удалить архив отката; журнал завершения сохранён."
         }
@@ -481,6 +476,69 @@ class GlafiraCoreBackupCoordinator internal constructor(
         // removal and its parent fsync remain. The restore caller already recorded its commit.
         deleteTreeWithoutFollowingLinks(journal.toPath())
         syncDirectory(app.noBackupFilesDir)
+    }
+
+    /**
+     * Best-effort restore-finally cleanup. Remove only the known regular plaintext export;
+     * preserve unexpected siblings and never follow a symlink or recursively erase staging.
+     */
+    private fun cleanupPortableSnapshotPreservingUnexpected() {
+        val directory = File(app.filesDir, ".glafira-core-snapshot").toPath().toAbsolutePath().normalize()
+        val export = File(app.filesDir, GlafiraPortableCoreSnapshot.PATH).toPath().toAbsolutePath().normalize()
+        if (export.parent != directory) throw IOException("Некорректный путь переносимого снимка Core.")
+        if (Files.notExists(directory, LinkOption.NOFOLLOW_LINKS)) return
+        if (!Files.exists(directory, LinkOption.NOFOLLOW_LINKS)) {
+            throw IOException("Не удалось определить состояние каталога переносимого снимка Core.")
+        }
+        if (Files.isSymbolicLink(directory) || !Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
+            throw IOException("Каталог переносимого снимка Core заменён ссылкой или файлом.")
+        }
+        if (Files.exists(export, LinkOption.NOFOLLOW_LINKS)) {
+            if (Files.isSymbolicLink(export) || !Files.isRegularFile(export, LinkOption.NOFOLLOW_LINKS)) {
+                throw IOException("Файл переносимого снимка Core заменён ссылкой или каталогом.")
+            }
+            Files.delete(export)
+            syncDirectory(directory.toFile())
+        } else if (!Files.notExists(export, LinkOption.NOFOLLOW_LINKS)) {
+            throw IOException("Не удалось определить состояние файла снимка Core.")
+        }
+        val empty = Files.newDirectoryStream(directory).use { entries -> !entries.iterator().hasNext() }
+        if (empty) {
+            Files.delete(directory)
+            syncDirectory(app.filesDir)
+        }
+    }
+
+    /** Committed cleanup is stricter: unknown siblings keep rollback evidence and Core blocked. */
+    private fun deleteCommittedPortableSnapshot() {
+        val directory = File(app.filesDir, ".glafira-core-snapshot").toPath().toAbsolutePath().normalize()
+        val export = File(app.filesDir, GlafiraPortableCoreSnapshot.PATH).toPath().toAbsolutePath().normalize()
+        if (export.parent != directory) throw IOException("Некорректный путь переносимого снимка Core.")
+        if (Files.notExists(directory, LinkOption.NOFOLLOW_LINKS)) {
+            syncDirectory(app.filesDir)
+            return
+        }
+        if (!Files.exists(directory, LinkOption.NOFOLLOW_LINKS)) {
+            throw IOException("Не удалось определить состояние каталога незашифрованного снимка Core.")
+        }
+        if (Files.isSymbolicLink(directory) || !Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
+            throw IOException("Каталог переносимого снимка Core заменён ссылкой или файлом.")
+        }
+        if (Files.exists(export, LinkOption.NOFOLLOW_LINKS)) {
+            if (Files.isSymbolicLink(export) || !Files.isRegularFile(export, LinkOption.NOFOLLOW_LINKS)) {
+                throw IOException("Файл переносимого снимка Core заменён ссылкой или каталогом.")
+            }
+            Files.delete(export)
+            syncDirectory(directory.toFile())
+        } else if (!Files.notExists(export, LinkOption.NOFOLLOW_LINKS)) {
+            throw IOException("Не удалось определить состояние файла снимка Core.")
+        }
+        val empty = Files.newDirectoryStream(directory).use { entries -> !entries.iterator().hasNext() }
+        if (!empty) {
+            throw IOException("В каталоге переносимого снимка Core обнаружены посторонние данные; журнал завершения сохранён.")
+        }
+        Files.delete(directory)
+        syncDirectory(app.filesDir)
     }
 
     /** Make only the archive-mutated payload and its directory entries durable. */
