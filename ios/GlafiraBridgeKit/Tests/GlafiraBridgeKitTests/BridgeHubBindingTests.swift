@@ -281,6 +281,13 @@ final class BridgeHubBindingTests: XCTestCase {
         XCTAssertThrowsError(try BridgeHubBindingPersistence.decode(Data(payload.utf8))) { error in
             XCTAssertEqual(error as? BridgeHubBindingError, .invalidBinding)
         }
+        let negativeTimestamp = validJSON.replacingOccurrences(
+            of: "\"enrolledAtEpochMs\":\\(enrolledAt)",
+            with: "\"enrolledAtEpochMs\":\\(Int64.min)"
+        )
+        XCTAssertThrowsError(try BridgeHubBindingPersistence.decode(Data(negativeTimestamp.utf8))) { error in
+            XCTAssertEqual(error as? BridgeHubBindingError, .invalidBinding)
+        }
     }
 
     func testPersistenceRejectsNonIntegerNumericTokens() throws {
@@ -374,6 +381,15 @@ final class BridgeHubBindingTests: XCTestCase {
         XCTAssertThrowsError(try BridgeHubBindingPersistence.decode(Data(decoderOverLimit.utf8))) { error in
             XCTAssertEqual(error as? BridgeHubBindingPersistenceError, .payloadTooDeep)
         }
+        var parserCalled = false
+        XCTAssertThrowsError(try BridgeHubBindingPersistence.decode(
+            Data(decoderOverLimit.utf8),
+            makeSnapshot: { $0 },
+            parseJSON: { _ in parserCalled = true; return [String: Any]() }
+        )) { error in
+            XCTAssertEqual(error as? BridgeHubBindingPersistenceError, .payloadTooDeep)
+        }
+        XCTAssertFalse(parserCalled, "Over-depth input must be rejected before JSON materialization")
     }
 
     func testPersistenceDetectsEscapedDuplicateKeysAndPrefersSyntaxErrors() throws {
@@ -407,6 +423,10 @@ final class BridgeHubBindingTests: XCTestCase {
             with: #""desktopHubId":"desktop-hub-0001","desktopHubId":tru"#
         )
         XCTAssertThrowsError(try BridgeHubBindingPersistence.decode(Data(invalidPrimitiveDuplicate.utf8))) { error in
+            XCTAssertEqual(error as? BridgeHubBindingPersistenceError, .invalidPayload)
+        }
+        let duplicateWithTrailingSyntax = escapedDuplicate + " trailing"
+        XCTAssertThrowsError(try BridgeHubBindingPersistence.decode(Data(duplicateWithTrailingSyntax.utf8))) { error in
             XCTAssertEqual(error as? BridgeHubBindingPersistenceError, .invalidPayload)
         }
 
