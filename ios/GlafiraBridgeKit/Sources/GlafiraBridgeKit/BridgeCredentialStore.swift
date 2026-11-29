@@ -7,7 +7,7 @@ import Darwin
 /// Non-secret lifecycle identity of the authoritative Windows Hub enrollment.
 /// Validated in-memory Hub binding. Persisted values must use BridgeHubBindingPersistence;
 /// this model intentionally does not expose an unbounded Codable decoding path.
-public struct BridgeHubBinding: Equatable, Sendable {
+public struct BridgeHubBinding: Codable, Equatable, Sendable {
     public let desktopHubId: String
     /// Canonical HTTPS endpoint including the Windows Hub API base path.
     public let endpoint: String
@@ -15,6 +15,52 @@ public struct BridgeHubBinding: Equatable, Sendable {
     public let scopes: [String]
     public let enrolledAtEpochMs: Int64
     public let expiresAtEpochMs: Int64
+
+    private enum CodingKeys: String, CodingKey {
+        case desktopHubId, endpoint, certificateSHA256, scopes, enrolledAtEpochMs, expiresAtEpochMs
+    }
+
+    /// Compatibility decoder for existing Codable clients. Each field is bounded and
+    /// validated; untrusted persisted bytes must use BridgeHubBindingPersistence.decode(_:).
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let desktopHubId = try container.decode(String.self, forKey: .desktopHubId)
+        let endpoint = try container.decode(String.self, forKey: .endpoint)
+        let certificateSHA256 = try container.decode(String.self, forKey: .certificateSHA256)
+        guard desktopHubId.utf8.count <= 128, endpoint.utf8.count <= 512, certificateSHA256.utf8.count == 64 else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Hub binding field exceeds its limit."))
+        }
+        var scopeContainer = try container.nestedUnkeyedContainer(forKey: .scopes)
+        var scopes: [String] = []
+        while !scopeContainer.isAtEnd {
+            guard scopes.count < 32 else {
+                throw DecodingError.dataCorruptedError(in: scopeContainer, debugDescription: "Hub binding contains too many scopes.")
+            }
+            let scope = try scopeContainer.decode(String.self)
+            guard scope.utf8.count <= 64 else {
+                throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Hub binding scope exceeds its limit."))
+            }
+            scopes.append(scope)
+        }
+        let enrolledAtEpochMs = try container.decode(Int64.self, forKey: .enrolledAtEpochMs)
+        let expiresAtEpochMs = try container.decode(Int64.self, forKey: .expiresAtEpochMs)
+        do {
+            try self.init(desktopHubId: desktopHubId, endpoint: endpoint, certificateSHA256: certificateSHA256, scopes: scopes, enrolledAtEpochMs: enrolledAtEpochMs, expiresAtEpochMs: expiresAtEpochMs)
+        } catch {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Hub binding failed validation."))
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        try validate()
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(desktopHubId, forKey: .desktopHubId)
+        try container.encode(endpoint, forKey: .endpoint)
+        try container.encode(certificateSHA256, forKey: .certificateSHA256)
+        try container.encode(scopes, forKey: .scopes)
+        try container.encode(enrolledAtEpochMs, forKey: .enrolledAtEpochMs)
+        try container.encode(expiresAtEpochMs, forKey: .expiresAtEpochMs)
+    }
 
     /// Origin accepted by PinnedBridgeHTTPSClient; endpoint retains /bridge/v1.
     public var transportOrigin: String {
@@ -90,7 +136,7 @@ private enum BridgeHubBindingValidation {
     }
 
     static func canonicalEndpoint(_ value: String) -> String? {
-        guard var components = URLComponents(string: value),
+        guard value.utf8.count <= 512, var components = URLComponents(string: value),
               components.scheme?.lowercased() == "https",
               let rawHost = components.host else {
             return nil
