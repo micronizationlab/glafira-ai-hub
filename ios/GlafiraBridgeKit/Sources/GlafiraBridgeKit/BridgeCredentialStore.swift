@@ -254,7 +254,7 @@ public enum BridgeHubBindingPersistence {
     }
 
     public static func decode(_ data: Data) throws -> BridgeHubBinding {
-        try decode(_data: data, makeSnapshot: { input in
+        try decode(data, makeSnapshot: { input in
             input.withUnsafeBytes { buffer in
                 buffer.isEmpty ? Data() : Data(bytes: buffer.baseAddress!, count: buffer.count)
             }
@@ -262,7 +262,7 @@ public enum BridgeHubBindingPersistence {
     }
 
     // Internal seam proves the size guard runs before any owned snapshot is created.
-    static func decode(_data data: Data, makeSnapshot: (Data) -> Data) throws -> BridgeHubBinding {
+    static func decode(_ data: Data, makeSnapshot: (Data) -> Data) throws -> BridgeHubBinding {
         do {
             try validatePayloadSize(data)
             let ownedData = makeSnapshot(data)
