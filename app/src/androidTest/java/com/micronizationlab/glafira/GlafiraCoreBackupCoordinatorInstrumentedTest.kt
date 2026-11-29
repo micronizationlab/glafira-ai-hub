@@ -2017,6 +2017,9 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val encrypted = File(context.cacheDir, "pending-marker-key-$testRunId.enc")
         val safetyArchive = File(journal, "files.glb").apply { writeText("must-remain") }
         val safetyDatabase = File(journal, "database.db").apply { writeText("must-remain") }
+        val aliasMarker = File(journal, "rollback-key-alias").apply {
+            writeText(rollbackCipher.keyAlias, Charsets.UTF_8)
+        }
         try {
             rollbackCipher.encrypt(source, encrypted)
             Files.createSymbolicLink(pending.toPath(), missingTarget.toPath())
@@ -2025,6 +2028,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             }
             assertTrue("Cleanup must not delete a key when the pending marker is redirected", rollbackCipher.keyExists())
             assertTrue(safetyArchive.isFile && safetyDatabase.isFile)
+            assertTrue(aliasMarker.isFile && aliasMarker.readText(Charsets.UTF_8) == rollbackCipher.keyAlias)
             assertTrue(committed.isFile && Files.isSymbolicLink(pending.toPath()))
         } finally {
             if (Files.isSymbolicLink(pending.toPath())) Files.delete(pending.toPath())
