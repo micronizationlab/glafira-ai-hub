@@ -2105,6 +2105,39 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
+    fun committedCleanupRejectsJournalAliasNotOwnedByCurrentCore() = runBlocking {
+        val unrelatedAlias = rollbackCipher.keyAlias + "_unrelated"
+        val unrelatedCipher = GlafiraRollbackSnapshotCipher(unrelatedAlias)
+        val source = File(context.cacheDir, "unrelated-rollback-key-$testRunId").apply {
+            writeText("must-not-be-deleted")
+        }
+        val encrypted = File(context.cacheDir, "unrelated-rollback-key-$testRunId.enc")
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal").apply { check(mkdirs()) }
+        val pending = File(journal, "restore.pending").apply { writeText("GLAFIRA_RESTORE_ROLLBACK_V3") }
+        val committed = File(journal, "restore.committed").apply { writeText("GLAFIRA_RESTORE_COMMITTED_V1") }
+        val aliasMarker = File(journal, "rollback-key-alias").apply { writeText(unrelatedAlias) }
+        val safetyArchive = File(journal, "files.glb").apply { writeText("archive-canary") }
+        val safetyDatabase = File(journal, "database.db").apply { writeText("database-canary") }
+        try {
+            unrelatedCipher.encrypt(source, encrypted)
+            registerFixtureKeyAlias(unrelatedAlias, testRunId)
+
+            assertThrows(IOException::class.java) {
+                isolatedCoordinator().recover(charArrayOf())
+            }
+            assertTrue("An alias outside the active Core identity must not be deleted", unrelatedCipher.keyExists())
+            assertTrue(pending.isFile && committed.isFile && aliasMarker.isFile)
+            assertTrue(safetyArchive.isFile && safetyDatabase.isFile)
+        } finally {
+            if (journal.exists()) deleteTreeWithoutFollowingLinks(journal.toPath())
+            unrelatedCipher.deleteKey()
+            clearFixtureKeyAliasOwner(unrelatedAlias, testRunId)
+            source.delete()
+            encrypted.delete()
+        }
+    }
+
+    @Test
     fun committedV2JournalCleanupNeverDeletesInjectedRollbackKey() = runBlocking {
         val source = File(context.cacheDir, "v2-key-preservation-$testRunId").apply {
             writeText("independent rollback key")
