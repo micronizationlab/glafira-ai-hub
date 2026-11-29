@@ -231,6 +231,15 @@ class MainActivitySmokeTest {
             assertTrue(stale.mkdir())
             sentinel.writeText("diagnostic fixture must remain unchanged")
             assertTrue("Read-only diagnostics must report the outstanding rollback temp", recoveryPendingForDiagnostics(context))
+            val formattedDiagnostics = collectHomeScreenDiagnostics(
+                device,
+                context,
+                captureHierarchy = { "safe structural fixture" }
+            )
+            assertTrue(
+                "Formatted startup diagnostics must report actual pending recovery, not a hard-coded false",
+                formattedDiagnostics.contains("recovery=true")
+            )
             assertTrue("A non-empty recovery temp directory cannot be deleted by the shared guard", stale.isDirectory)
             assertEquals("diagnostic fixture must remain unchanged", sentinel.readText())
             val hierarchy = captureSafeWindowHierarchy()
