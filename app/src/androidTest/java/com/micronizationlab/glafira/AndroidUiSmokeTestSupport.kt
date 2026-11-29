@@ -144,7 +144,7 @@ internal fun recoveryPendingForDiagnostics(
         File(journalDirectory, "restore.committed"),
         snapshotDirectory
     )
-    if (Files.isSymbolicLink(journalDirectory.toPath()) ||
+    if (Files.exists(journalDirectory.toPath(), LinkOption.NOFOLLOW_LINKS) ||
         markers.any { Files.exists(it.toPath(), LinkOption.NOFOLLOW_LINKS) } ||
         Files.exists(registryFile.toPath(), LinkOption.NOFOLLOW_LINKS)
     ) return true
@@ -252,8 +252,12 @@ internal fun captureSafeWindowHierarchy(maximumNodes: Int = 300, maximumCharacte
             if (nodesOmitted) break
         }
     }
-    visit(root, 0)
-    return formatHierarchySummary(lines, maximumNodes, maximumCharacters, nodesOmitted)
+    try {
+        visit(root, 0)
+        return formatHierarchySummary(lines, maximumNodes, maximumCharacters, nodesOmitted)
+    } finally {
+        root.recycle()
+    }
 }
 
 internal fun collectHomeScreenDiagnostics(
@@ -264,12 +268,12 @@ internal fun collectHomeScreenDiagnostics(
     recoveryState: () -> Boolean = { recoveryPendingForDiagnostics(context) }
 ): String {
     val hierarchy = runCatching(captureHierarchy).getOrElse {
-        "<hierarchy unavailable: ${it.javaClass.simpleName}: ${it.message}>"
+        "<hierarchy unavailable: ${it.javaClass.simpleName}>"
     }
     val recoveryArtifactState = runCatching { recoveryState().toString() }
-        .getOrElse { "error: ${it.javaClass.simpleName}: ${it.message}" }
+        .getOrElse { "error: ${it.javaClass.simpleName}" }
     val biometricPreferenceState = runCatching { isBiometricEnabled(context).toString() }
-        .getOrElse { "error: ${it.javaClass.simpleName}: ${it.message}" }
+        .getOrElse { "error: ${it.javaClass.simpleName}" }
     // Persisted settings are not proof that a gate is currently blocking this Activity.
     // The helper cannot observe the private in-memory authentication state, so report unknown.
     return "recoveryArtifact=$recoveryArtifactState, biometricPreference=$biometricPreferenceState, workspaceGate=unknown, wait=$waitStatus. Safe window structure: $hierarchy"
@@ -290,13 +294,13 @@ internal fun awaitHomeScreen(
     val accessibilityWait = runCatching(waitForWorkspace)
     if (accessibilityWait.getOrNull() == true) return
 
-    val idleStatus = idleWait.exceptionOrNull()?.let { "error: ${it.javaClass.simpleName}: ${it.message}" } ?: "completed"
-    val accessibilityStatus = accessibilityWait.exceptionOrNull()?.let { "error: ${it.javaClass.simpleName}: ${it.message}" } ?: "timed out"
+    val idleStatus = idleWait.exceptionOrNull()?.let { "error: ${it.javaClass.simpleName}" } ?: "completed"
+    val accessibilityStatus = accessibilityWait.exceptionOrNull()?.let { "error: ${it.javaClass.simpleName}" } ?: "timed out"
     val waitStatus = "idle=$idleStatus, accessibility=$accessibilityStatus"
     val diagnostics = runCatching {
         collectHomeScreenDiagnostics(device, context, waitStatus)
     }.getOrElse {
-        "recovery=unavailable, biometric=unavailable, wait=$waitStatus, hierarchy unavailable: ${it.javaClass.simpleName}: ${it.message}"
+        "recovery=unavailable, biometric=unavailable, wait=$waitStatus, hierarchy unavailable: ${it.javaClass.simpleName}"
     }
     val accessibilityFailure = accessibilityWait.exceptionOrNull()
     val idleFailure = idleWait.exceptionOrNull()
