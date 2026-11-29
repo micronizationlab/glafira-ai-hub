@@ -125,6 +125,7 @@ At the end of each work cycle publish one **11-lane matrix**. Every row is manda
 - artifact/issue/branch/PR and state (`PLANNED`, `QUEUED_PRIORITY`, `ACTIVE`, `BLOCKED`, `BLOCKED_DEPENDENCY`, `IN_REVIEW`, `CI_PASSED`, `MERGED`, `POST_MERGE_VERIFIED`, `DONE`);
 - numeric counts for planned, started, DONE, blocked, in-review, CI-passed, merged and post-merge-verified leaves;
 - what was already present (so it was not repeated), changes made, exact tests/run IDs/results/log diagnosis, merge SHA/post-merge CI if applicable, ledger update, next action and blocker owner.
+- For every platform and test family, record `PASS`, `FAIL`, `SKIPPED` or `NOT RUN` separately; a skipped or unrun check is never counted as platform acceptance.
 
 Do not omit a lane. Distinguish a registered/queued DESIGN fallback from active execution and from deferred runtime implementation. An issue, reservation commit, comment, PR creation or status check is not substantive implementation progress.
 No vague “done”, no hidden progress, no repeated work, no second build without a reason.
