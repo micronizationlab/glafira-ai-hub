@@ -2013,7 +2013,12 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         }
         val safetyArchive = File(target, "files.glb").apply { writeText("archive-canary") }
         val safetyDatabase = File(target, "database.db").apply { writeText("database-canary") }
+        val aliasMarker = File(target, "rollback-key-alias").apply { writeText(rollbackCipher.keyAlias) }
+        val keySource = File(context.cacheDir, "journal-root-key-$testRunId").apply { writeText("fixture key canary") }
+        val encryptedKey = File(context.cacheDir, "journal-root-key-$testRunId.enc")
         try {
+            rollbackCipher.encrypt(keySource, encryptedKey)
+            registerFixtureKeyAlias(rollbackCipher.keyAlias, testRunId)
             Files.createSymbolicLink(journal.toPath(), target.toPath())
             assertTrue("A symlinked journal root must keep Core blocked",
                 GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
@@ -2024,10 +2029,15 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             }
             assertEquals("archive-canary", safetyArchive.readText())
             assertEquals("database-canary", safetyDatabase.readText())
-            assertTrue(committed.isFile && pending.isFile)
+            assertTrue(committed.isFile && pending.isFile && aliasMarker.isFile)
+            assertTrue("Root symlink rejection must preserve the journal-owned rollback key", rollbackCipher.keyExists())
         } finally {
             if (Files.isSymbolicLink(journal.toPath())) Files.delete(journal.toPath())
             check(target.deleteRecursively())
+            rollbackCipher.deleteKey()
+            clearFixtureKeyAliasOwner(rollbackCipher.keyAlias, testRunId)
+            keySource.delete()
+            encryptedKey.delete()
         }
     }
 
