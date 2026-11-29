@@ -139,12 +139,12 @@ final class BridgeHubBindingTests: XCTestCase {
         XCTAssertThrowsError(try JSONDecoder().decode(BridgeHubBinding.self, from: oversizedIdentifier))
     }
 
-    func testBoundedPersistenceAPIIsTheOnlySupportedBindingCodec() throws {
-        let bindingType: Any.Type = BridgeHubBinding.self
-        XCTAssertFalse(bindingType is Encodable.Type)
-        XCTAssertFalse(bindingType is Decodable.Type)
-        let persisted = try BridgeHubBindingPersistence.encode(binding())
-        XCTAssertEqual(try BridgeHubBindingPersistence.decode(persisted), try binding())
+    func testBoundedPersistenceAPIAndLegacyCodableAPIStayCompatible() throws {
+        let value = try binding()
+        let persisted = try BridgeHubBindingPersistence.encode(value)
+        XCTAssertEqual(try BridgeHubBindingPersistence.decode(persisted), value)
+        let legacyData = try JSONEncoder().encode(value)
+        XCTAssertEqual(try JSONDecoder().decode(BridgeHubBinding.self, from: legacyData), value)
     }
 
     func testPersistenceUsesCallerSuppliedBindingRatherThanFixedFixture() throws {
@@ -282,8 +282,8 @@ final class BridgeHubBindingTests: XCTestCase {
             XCTAssertEqual(error as? BridgeHubBindingError, .invalidBinding)
         }
         let negativeTimestamp = validJSON.replacingOccurrences(
-            of: "\"enrolledAtEpochMs\":\\(enrolledAt)",
-            with: "\"enrolledAtEpochMs\":\\(Int64.min)"
+            of: "\"enrolledAtEpochMs\":\(enrolledAt)",
+            with: "\"enrolledAtEpochMs\":\(Int64.min)"
         )
         XCTAssertThrowsError(try BridgeHubBindingPersistence.decode(Data(negativeTimestamp.utf8))) { error in
             XCTAssertEqual(error as? BridgeHubBindingError, .invalidBinding)
