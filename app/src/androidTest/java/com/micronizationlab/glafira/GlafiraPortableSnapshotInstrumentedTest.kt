@@ -24,6 +24,7 @@ class GlafiraPortableSnapshotInstrumentedTest {
     private val appContext: Context = ApplicationProvider.getApplicationContext()
     private lateinit var context: Context
     private lateinit var testRoot: File
+    private var ownsTestRoot = false
     private lateinit var store: GlafiraTaskStore
     private lateinit var snapshot: File
     private lateinit var rollbackCipher: GlafiraRollbackSnapshotCipher
@@ -68,10 +69,19 @@ class GlafiraPortableSnapshotInstrumentedTest {
 
     private fun coordinator() = GlafiraCoreBackupCoordinator(context, store, rollbackCipher, fixtureHooks)
 
+    private fun createFixtureRoot(runId: String): File {
+        val root = File(appContext.cacheDir, "glafira-portable-snapshot-$runId")
+        check(!root.exists() && !java.nio.file.Files.isSymbolicLink(root.toPath())) {
+            "Refusing to claim an existing portable snapshot fixture."
+        }
+        check(root.mkdir()) { "Could not create isolated portable snapshot fixture." }
+        return root
+    }
+
     @Before fun prepare() {
         val runId = java.util.UUID.randomUUID().toString()
-        testRoot = File(appContext.cacheDir, "glafira-portable-snapshot-$runId")
-        check(testRoot.mkdir()) { "Could not create isolated portable snapshot fixture." }
+        testRoot = createFixtureRoot(runId)
+        ownsTestRoot = true
         context = IsolatedSnapshotContext(appContext, testRoot)
         rollbackCipher = GlafiraRollbackSnapshotCipher("glafira_test_portable_rollback_" + runId.replace("-", ""))
         store = GlafiraTaskStore(context)
@@ -81,11 +91,27 @@ class GlafiraPortableSnapshotInstrumentedTest {
         if (::store.isInitialized) store.close()
         if (::context.isInitialized) context.deleteSharedPreferences("glafira_prefs")
         if (::rollbackCipher.isInitialized) rollbackCipher.deleteKey()
-        if (::testRoot.isInitialized && testRoot.exists()) check(testRoot.deleteRecursively())
+        if (ownsTestRoot && ::testRoot.isInitialized && testRoot.exists()) {
+            check(!java.nio.file.Files.isSymbolicLink(testRoot.toPath()))
+            check(testRoot.deleteRecursively())
+        }
     }
     private fun task(id: String) = GlafiraTask(taskId = id, projectId = "portable-project",
         taskType = "project.read", payload = "payload-$id", origin = "owner",
         createdAtMillis = 1000, updatedAtMillis = 1000, idempotencyKey = "portable-$id")
+
+    @Test fun fixtureRootCollisionDoesNotDeletePreexistingCanary() {
+        val collisionRunId = "11111111-2222-4333-8444-555555555555"
+        val collisionRoot = File(appContext.cacheDir, "glafira-portable-snapshot-$collisionRunId")
+        check(collisionRoot.mkdir())
+        val canary = File(collisionRoot, "must-survive.txt").apply { writeText("preexisting") }
+        try {
+            assertThrows(IllegalStateException::class.java) { createFixtureRoot(collisionRunId) }
+            assertEquals("preexisting", canary.readText())
+        } finally {
+            check(collisionRoot.deleteRecursively())
+        }
+    }
 
     @Test fun importedPayloadAndResultAreReencryptedWithRecipientKey() {
         store.enqueue(task("completed"))
