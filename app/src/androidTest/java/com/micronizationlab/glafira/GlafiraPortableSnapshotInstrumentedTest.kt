@@ -3,7 +3,6 @@ package com.micronizationlab.glafira
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.SharedPreferences
-import android.content.pm.ApplicationInfo
 import android.database.DatabaseErrorHandler
 import android.database.sqlite.SQLiteDatabase
 import android.util.Base64
@@ -33,17 +32,12 @@ class GlafiraPortableSnapshotInstrumentedTest {
     private val journal get() = File(context.noBackupFilesDir, "glafira-restore-journal")
 
     private class IsolatedSnapshotContext(base: Context, root: File) : ContextWrapper(base) {
-        private val fixtureRoot = root
         private val databases = File(root, "databases").apply { mkdirs() }
         private val files = File(root, "files").apply { mkdirs() }
         private val noBackup = File(root, "no-backup").apply { mkdirs() }
         private val cache = File(root, "cache").apply { mkdirs() }
         private val fixturePreferencePrefix = "glafira_fixture_${root.name}_"
         override fun getApplicationContext(): Context = this
-        override fun getApplicationInfo(): ApplicationInfo =
-            ApplicationInfo(super.getApplicationInfo()).apply {
-                dataDir = fixtureRoot.absolutePath
-            }
         override fun getDatabasePath(name: String): File = File(databases, name)
         override fun openOrCreateDatabase(name: String, mode: Int, factory: SQLiteDatabase.CursorFactory?, errorHandler: DatabaseErrorHandler?): SQLiteDatabase =
             SQLiteDatabase.openDatabase(getDatabasePath(name).absolutePath, factory, SQLiteDatabase.CREATE_IF_NECESSARY, errorHandler)
@@ -52,46 +46,18 @@ class GlafiraPortableSnapshotInstrumentedTest {
         override fun getFilesDir(): File = files
         override fun getNoBackupFilesDir(): File = noBackup
         override fun getCacheDir(): File = cache
-        // Keep the delegate's real SharedPreferences namespace isolated per fixture, and
-        // mirror its committed values to the exact fixture dataDir path that recovery fsyncs.
+        // Keep preferences isolated under a per-fixture name, and make the coordinator
+        // resolve the exact same file that Android writes for that name.
         private fun fixturePreferenceName(name: String) = fixturePreferencePrefix + name
-        private fun fixturePreferencesFile(name: String) =
-            File(fixtureRoot, "shared_prefs/$name.xml")
 
-        private fun mirrorPreferences(name: String, preferences: SharedPreferences) {
-            val file = fixturePreferencesFile(name)
-            check(file.parentFile?.mkdirs() == true || file.parentFile?.isDirectory == true)
-            file.writeText(preferences.all.entries.joinToString("\n") { (key, value) ->
-                "$key=$value"
-            })
-        }
+        override fun getSharedPreferences(name: String, mode: Int): SharedPreferences =
+            baseContext.getSharedPreferences(fixturePreferenceName(name), mode)
 
-        override fun getSharedPreferences(name: String, mode: Int): SharedPreferences {
-            val delegate = baseContext.getSharedPreferences(fixturePreferenceName(name), mode)
-            return object : SharedPreferences by delegate {
-                override fun edit(): SharedPreferences.Editor {
-                    val editor = delegate.edit()
-                    return object : SharedPreferences.Editor by editor {
-                        override fun commit(): Boolean {
-                            val committed = editor.commit()
-                            if (committed) mirrorPreferences(name, delegate)
-                            return committed
-                        }
+        override fun getSharedPreferencesPath(name: String): File =
+            baseContext.getSharedPreferencesPath(fixturePreferenceName(name))
 
-                        override fun apply() {
-                            editor.apply()
-                            mirrorPreferences(name, delegate)
-                        }
-                    }
-                }
-            }
-        }
-
-        override fun deleteSharedPreferences(name: String): Boolean {
-            val removed = baseContext.deleteSharedPreferences(fixturePreferenceName(name))
-            val mirror = fixturePreferencesFile(name)
-            return (removed || !mirror.exists()) && (!mirror.exists() || mirror.delete())
-        }
+        override fun deleteSharedPreferences(name: String): Boolean =
+            baseContext.deleteSharedPreferences(fixturePreferenceName(name))
     }
 
     private var fixturePauseCalls = 0
@@ -140,17 +106,20 @@ class GlafiraPortableSnapshotInstrumentedTest {
         taskType = "project.read", payload = "payload-$id", origin = "owner",
         createdAtMillis = 1000, updatedAtMillis = 1000, idempotencyKey = "portable-$id")
 
-    @Test fun directPreferenceFsyncPathIsIsolatedFromInstalledApplication() {
-        assertEquals(testRoot.absolutePath, context.applicationInfo.dataDir)
-        val fixturePreferences = File(context.applicationInfo.dataDir, "shared_prefs/glafira_prefs.xml")
-        val installedPreferences = File(appContext.applicationInfo.dataDir, "shared_prefs/glafira_prefs.xml")
+    @Test fun preferenceWriteAndRecoveryFsyncResolveTheSameIsolatedFile() {
         val preferences = context.getSharedPreferences("glafira_prefs", Context.MODE_PRIVATE)
-        assertTrue(preferences.edit().putString("fixture-probe", "written").commit())
-        assertTrue("The isolated preferences file used by coordinator fsync must exist", fixturePreferences.isFile)
-        assertTrue(fixturePreferences.readText().contains("fixture-probe"))
-        assertNotEquals(installedPreferences.absolutePath, fixturePreferences.absolutePath)
-        assertTrue("Fixture preferences retain their isolated namespace",
-            preferences !== appContext.getSharedPreferences("glafira_prefs", Context.MODE_PRIVATE))
+        val written = preferences.edit().putString("fixture-probe", "written").commit()
+        assertTrue(written)
+        val writtenFile = context.getSharedPreferencesPath("glafira_prefs")
+        val recoveryFsyncFile = context.applicationContext.getSharedPreferencesPath("glafira_prefs")
+        val installedFile = appContext.getSharedPreferencesPath("glafira_prefs")
+        assertEquals("Preference writes and recovery fsync must target the same file",
+            writtenFile.canonicalFile, recoveryFsyncFile.canonicalFile)
+        assertTrue("The exact Android SharedPreferences XML must exist", recoveryFsyncFile.isFile)
+        assertTrue(recoveryFsyncFile.readText().contains("fixture-probe"))
+        assertNotEquals("Fixture preferences must not alias the installed app preferences",
+            installedFile.canonicalFile, recoveryFsyncFile.canonicalFile)
+        assertNotEquals(testRoot.canonicalFile, recoveryFsyncFile.canonicalFile)
     }
 
     @Test fun fixtureRootCollisionDoesNotDeletePreexistingCanary() {
