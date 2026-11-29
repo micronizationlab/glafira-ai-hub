@@ -177,7 +177,6 @@ final class BridgeHubBindingTests: XCTestCase {
         XCTAssertThrowsError(try BridgeHubBindingPersistence.decode(Data(duplicateEnvelope.utf8))) { error in
             XCTAssertEqual(error as? BridgeHubBindingPersistenceError, .duplicateJSONKey)
         }
-
     }
 
     func testPersistenceMapsMalformedJSONAndUnsupportedVersionToSpecificErrors() throws {
