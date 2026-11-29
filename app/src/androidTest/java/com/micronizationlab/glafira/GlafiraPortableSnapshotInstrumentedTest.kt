@@ -304,11 +304,16 @@ class GlafiraPortableSnapshotInstrumentedTest {
         }
     }
 
-    @Test fun hasInterruptedRestoreCleansOrphanedDecryptedRollbackTemporary() {
+    @Test fun hasInterruptedRestoreReportsOrphanedDecryptedRollbackTemporaryWithoutDeletingIt() {
         val stale = File(context.cacheDir, "glafira-rollback-recovery-orphan.tmp")
         stale.writeText("sensitive plaintext")
-        assertFalse(GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
-        assertFalse(stale.exists())
+        try {
+            assertTrue(GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
+            assertTrue("Status inspection must preserve rollback evidence", stale.isFile)
+            assertEquals("sensitive plaintext", stale.readText())
+        } finally {
+            stale.delete()
+        }
     }
 
     @Test fun missingTablesAreRejectedBeforeAnyReplacement() {
