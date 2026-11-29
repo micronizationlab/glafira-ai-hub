@@ -364,8 +364,8 @@ final class BridgeHubBindingTests: XCTestCase {
         }
 
         let pairedSurrogateDuplicate = validJSON.replacingOccurrences(
-            of: #"\"desktopHubId\":\"desktop-hub-0001\""#,
-            with: #"\"desktopHubId\":\"desktop-hub-0001\",\"😀\":\"first\",\"\\uD83D\\uDE00\":\"second\""# 
+            of: #""desktopHubId":"desktop-hub-0001""#,
+            with: #""desktopHubId":"desktop-hub-0001","😀":"first","\uD83D\uDE00":"second""#
         )
         XCTAssertThrowsError(try BridgeHubBindingPersistence.decode(Data(pairedSurrogateDuplicate.utf8))) { error in
             XCTAssertEqual(error as? BridgeHubBindingPersistenceError, .duplicateJSONKey)
