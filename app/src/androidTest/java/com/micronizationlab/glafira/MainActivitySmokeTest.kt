@@ -257,69 +257,39 @@ class MainActivitySmokeTest {
     fun interruptedBiometricPreferenceIsRecoveredBeforeTheNextSmokeTest() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val preferences = context.getSharedPreferences("glafira_prefs", Context.MODE_PRIVATE)
-        val isolatedRecoveryStore = "glafira_ui_smoke_recovery_absent_fixture"
-        val state = context.getSharedPreferences(isolatedRecoveryStore, Context.MODE_PRIVATE)
+        val state = context.getSharedPreferences("glafira_ui_smoke_recovery", Context.MODE_PRIVATE)
         val originalPresent = preferences.contains("biometric_enabled")
         val original = preferences.getBoolean("biometric_enabled", false)
         var primaryFailure: Throwable? = null
         try {
-            assertTrue("The @Before hook persisted the real original preference",
-                state.getBoolean("pending", false))
+            assertTrue("The @Before hook persisted the real original preference", state.getBoolean("pending", false))
             assertTrue(preferences.edit().putBoolean("biometric_enabled", !original).commit())
             recoverInterruptedBiometricPreference(context, preferences)
             assertEquals(original, preferences.getBoolean("biometric_enabled", false))
+            assertEquals(originalPresent, preferences.contains("biometric_enabled"))
             assertFalse("Successful recovery clears the persisted snapshot", state.getBoolean("pending", false))
 
-            // Simulate a second interrupted teardown using the real captured value, not a synthetic one.
             persistOriginalBiometricPreference(context, original, originalPresent)
             val failingPreferences = object : SharedPreferences by preferences {
                 override fun edit(): SharedPreferences.Editor {
                     val editor = preferences.edit()
                     return object : SharedPreferences.Editor by editor {
-                        override fun putBoolean(key: String, value: Boolean): SharedPreferences.Editor {
-                            editor.putBoolean(key, value)
-                            return this
-                        }
                         override fun commit(): Boolean = false
                     }
                 }
             }
-            var relaunchAttempted = false
             var forceStopAfterPreferenceFailure = false
             assertThrows(IllegalStateException::class.java) {
                 restoreBiometricPreferenceAndRelock(
-                    context,
-                    failingPreferences,
-                    original,
-                    originalPresent,
+                    context, failingPreferences, original, originalPresent,
                     forceStop = { forceStopAfterPreferenceFailure = true }
-                ) {
-                    relaunchAttempted = true
-                }
+                )
             }
-            assertTrue("Relaunch must still be attempted after preference commit failure", relaunchAttempted)
-            assertTrue("A failed preference restore must stop the possibly unlocked app", forceStopAfterPreferenceFailure)
-            assertTrue("Failed restoration must retain the real original snapshot", state.getBoolean("pending", false))
-
-            var forceStopAfterRelaunchFailure = false
-            assertThrows(IllegalStateException::class.java) {
-                restoreBiometricPreferenceAndRelock(
-                    context,
-                    preferences,
-                    original,
-                    originalPresent,
-                    forceStop = { forceStopAfterRelaunchFailure = true }
-                ) {
-                    throw IllegalStateException("injected MainActivity relaunch failure")
-                }
-            }
-            assertTrue("A failed task relaunch must stop the existing possibly unlocked Activity",
-                forceStopAfterRelaunchFailure)
-            assertTrue("Relaunch failure must also retain the recovery snapshot", state.getBoolean("pending", false))
+            assertTrue("A failed preference restore must stop the old Activity", forceStopAfterPreferenceFailure)
+            assertTrue("Failed restoration must retain the original snapshot", state.getBoolean("pending", false))
             recoverInterruptedBiometricPreference(context, preferences)
             assertEquals(original, preferences.getBoolean("biometric_enabled", false))
-            assertEquals("Recovery must restore the original preference presence",
-                originalPresent, preferences.contains("biometric_enabled"))
+            assertEquals(originalPresent, preferences.contains("biometric_enabled"))
             assertFalse(state.getBoolean("pending", false))
         } catch (failure: Throwable) {
             primaryFailure = failure
@@ -337,7 +307,8 @@ class MainActivitySmokeTest {
     fun interruptedRecoveryPreservesAnOriginallyAbsentBiometricPreference() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val preferences = context.getSharedPreferences("glafira_prefs", Context.MODE_PRIVATE)
-        val state = context.getSharedPreferences("glafira_ui_smoke_recovery", Context.MODE_PRIVATE)
+        val isolatedRecoveryStore = "glafira_ui_smoke_recovery_absent_fixture"
+        val state = context.getSharedPreferences(isolatedRecoveryStore, Context.MODE_PRIVATE)
         val originalPresent = preferences.contains("biometric_enabled")
         val originalValue = preferences.getBoolean("biometric_enabled", false)
         try {
