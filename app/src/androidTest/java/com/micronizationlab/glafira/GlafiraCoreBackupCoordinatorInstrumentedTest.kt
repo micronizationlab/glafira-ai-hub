@@ -50,6 +50,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     private class FixtureBackupRuntimeHooks : GlafiraBackupRuntimeHooks {
         var failCommittedCleanupOnce = false
         var failCommittedCleanupCount = 0
+        var failCommitMarkerDirectorySyncOnce = false
+        var commitMarkerDirectorySyncAttempts = 0
         var pauseCount = 0
         override suspend fun <T> withPaused(block: () -> T): T {
             pauseCount++
@@ -67,6 +69,13 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 failCommittedCleanupOnce = false
                 if (failCommittedCleanupCount > 0) failCommittedCleanupCount--
                 throw IOException("injected interruption before committed journal cleanup")
+            }
+        }
+        override fun beforeCommittedMarkerDirectorySync() {
+            commitMarkerDirectorySyncAttempts++
+            if (failCommitMarkerDirectorySyncOnce) {
+                failCommitMarkerDirectorySyncOnce = false
+                throw IOException("injected failure on first committed-marker directory fsync")
             }
         }
     }
@@ -2171,6 +2180,30 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             clearFixtureKeyAliasOwner(rollbackCipher.keyAlias, testRunId)
             source.delete()
             encrypted.delete()
+        }
+    }
+
+    @Test
+    fun firstCommittedMarkerDirectoryFsyncFailureIsReconfirmedBeforeRestoreSuccess() = runBlocking {
+        store.enqueue(task("first-commit-fsync-baseline"))
+        val coordinator = isolatedCoordinator()
+        val passphrase = "first-commit-fsync-test".toCharArray()
+        val archive = coordinator.create(passphrase)
+        try {
+            fixtureRuntimeHooks.commitMarkerDirectorySyncAttempts = 0
+            fixtureRuntimeHooks.failCommitMarkerDirectorySyncOnce = true
+
+            val verification = coordinator.restore(archive, passphrase)
+
+            assertNotNull(verification)
+            assertEquals(1, fixtureRuntimeHooks.commitMarkerDirectorySyncAttempts)
+            assertFalse("Recovery must re-fsync and remove the committed marker before success",
+                GlafiraCoreBackupCoordinator.hasCommittedRestoreCleanup(context))
+            assertFalse("No interrupted restore may remain after the re-confirmed commit",
+                GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
+        } finally {
+            archive.delete()
+            passphrase.fill(0.toChar())
         }
     }
 
