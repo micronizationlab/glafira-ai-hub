@@ -105,7 +105,6 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             syncMarkerDirectory(appContext.cacheDir)
             ownsFixture = true
             context = IsolatedBackupTestContext(appContext, testRoot)
-            registerFixtureKeyAlias(rollbackCipher.keyAlias, testRunId)
             store = GlafiraTaskStore(context)
             assertEquals(File(testRoot, "databases/glafira_core_tasks.db").absolutePath, store.writableDatabase.path)
         } catch (error: Throwable) {
@@ -2030,7 +2029,6 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val encryptedKey = File(context.cacheDir, "journal-root-key-$testRunId.enc")
         try {
             rollbackCipher.encrypt(keySource, encryptedKey)
-            registerFixtureKeyAlias(rollbackCipher.keyAlias, testRunId)
             Files.createSymbolicLink(journal.toPath(), target.toPath())
             assertTrue("A symlinked journal root must keep Core blocked",
                 GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
@@ -2115,7 +2113,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
 
     @Test
     fun committedCleanupRejectsJournalAliasNotOwnedByCurrentCore() = runBlocking {
-        val unrelatedAlias = rollbackCipher.keyAlias + "_unrelated"
+        val unrelatedRunId = UUID.randomUUID().toString()
+        val unrelatedAlias = "glafira_test_rollback_" + unrelatedRunId.replace("-", "")
         val unrelatedCipher = GlafiraRollbackSnapshotCipher(unrelatedAlias)
         val source = File(context.cacheDir, "unrelated-rollback-key-$testRunId").apply {
             writeText("must-not-be-deleted")
@@ -2129,7 +2128,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val safetyDatabase = File(journal, "database.db").apply { writeText("database-canary") }
         try {
             unrelatedCipher.encrypt(source, encrypted)
-            registerFixtureKeyAlias(unrelatedAlias, testRunId)
+            registerFixtureKeyAlias(unrelatedAlias, unrelatedRunId)
 
             assertThrows(IOException::class.java) {
                 runBlocking { isolatedCoordinator().recover(charArrayOf()) }
@@ -2140,7 +2139,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         } finally {
             if (journal.exists()) deleteTreeWithoutFollowingLinks(journal.toPath())
             unrelatedCipher.deleteKey()
-            clearFixtureKeyAliasOwner(unrelatedAlias, testRunId)
+            clearFixtureKeyAliasOwner(unrelatedAlias, unrelatedRunId)
             source.delete()
             encrypted.delete()
         }
