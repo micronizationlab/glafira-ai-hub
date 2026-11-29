@@ -207,40 +207,34 @@ internal fun formatHierarchySummary(
     require(maximumNodes > 0) { "Hierarchy node limit must be positive." }
     require(maximumCharacters > 0) { "Hierarchy character limit must be positive." }
     val retained = lines.take(maximumNodes)
-    val retainedLength = retained.fold(0L) { total, line ->
-        (total + line.length).coerceAtMost(maximumCharacters.toLong() + 1L)
-    }
-    val noticePrefix = "<hierarchy summary bounded; nodes="
-    val noticeSuffix = ">\n"
-    val noticeReserve = noticePrefix.length + maximumNodes.toString().length + noticeSuffix.length
-    val bodyLimit = maximumCharacters - noticeReserve
-    // Do not reserve notice space unless the complete retained hierarchy exceeds the real output cap.
-    val needsNotice = nodesOmitted || lines.size > maximumNodes || retainedLength > maximumCharacters
-    if (!needsNotice) return retained.joinToString("")
-    require(maximumCharacters >= noticeReserve + 1) {
-        "Hierarchy character limit must leave room for content and the truncation notice."
-    }
+    val complete = retained.joinToString("")
+    val truncated = nodesOmitted || lines.size > maximumNodes || complete.length > maximumCharacters
+    if (!truncated) return complete
+
     val output = StringBuilder()
     var visited = 0
-    var charactersOmitted = false
-    for ((index, line) in retained.withIndex()) {
-        if (output.length >= bodyLimit) {
-            if (retained.drop(index).any { it.isNotEmpty() }) charactersOmitted = true
+    for (line in retained) {
+        val nextVisited = visited + 1
+        val notice = "<hierarchy summary bounded; nodes=$nextVisited>"
+        val available = maximumCharacters - output.length - notice.length - 1
+        if (available <= 0) break
+        if (line.length <= available) {
+            output.append(line)
+            visited = nextVisited
+        } else {
+            if (available > 0) {
+                output.append(line.take(available))
+                visited = nextVisited
+            }
             break
         }
-        visited++
-        val remaining = bodyLimit - output.length
-        if (line.length > remaining) {
-            output.append(line.take(remaining))
-            charactersOmitted = true
-            break
-        }
-        output.append(line)
     }
-    val truncated = nodesOmitted || lines.size > maximumNodes || charactersOmitted
-    return if (truncated) output.toString() + noticePrefix + visited + noticeSuffix else output.toString()
+    val notice = "<hierarchy summary bounded; nodes=$visited>"
+    if (output.length + notice.length <= maximumCharacters) {
+        return output.append(notice).toString()
+    }
+    return "<truncated>".take(maximumCharacters)
 }
-
 internal fun noActiveAccessibilityRootSummary(maximumCharacters: Int): String {
     require(maximumCharacters > 0) { "Hierarchy character limit must be positive." }
     return "<no active accessibility root>".take(maximumCharacters)
@@ -276,18 +270,20 @@ internal fun captureSafeWindowHierarchy(maximumNodes: Int = 300, maximumCharacte
             return
         }
         for (index in 0 until node.childCount) {
-            val child = node.getChild(index) ?: continue
             if (lines.size >= maximumNodes) {
                 nodesOmitted = true
-                child.recycle()
                 break
             }
+            val child = node.getChild(index) ?: continue
             try {
                 visit(child, depth + 1)
             } finally {
                 child.recycle()
             }
-            if (nodesOmitted) break
+            if (lines.size >= maximumNodes) {
+                if (index + 1 < node.childCount) nodesOmitted = true
+                break
+            }
         }
     }
     try {
@@ -331,7 +327,14 @@ internal fun awaitHomeScreen(
 ) {
     val idleWait = runCatching(waitForIdle)
     val accessibilityWait = runCatching(waitForWorkspace)
-    if (accessibilityWait.getOrNull() == true) return
+    if (accessibilityWait.getOrNull() == true) {
+        val idleFailure = idleWait.exceptionOrNull()
+        if (idleFailure == null || idleFailure is java.util.concurrent.TimeoutException) return
+        throw IllegalStateException(
+            "Home workspace became accessible, but the idle wait failed unexpectedly: ${idleFailure.javaClass.simpleName}",
+            idleFailure
+        )
+    }
 
     val idleStatus = idleWait.exceptionOrNull()?.let { "error: ${it.javaClass.simpleName}" } ?: "completed"
     val accessibilityStatus = accessibilityWait.exceptionOrNull()?.let { "error: ${it.javaClass.simpleName}" } ?: "timed out"
