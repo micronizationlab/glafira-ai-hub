@@ -25,6 +25,7 @@ class BackupSettingsSmokeTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         UiSmokeTestPreferenceLock.acquire()
         try {
+            resetRecoveryJournalForUiSmokeTest(context)
             preferences = context.getSharedPreferences("glafira_prefs", android.content.Context.MODE_PRIVATE)
             recoverInterruptedBiometricPreference(context, preferences)
             originalBiometric = preferences.getBoolean("biometric_enabled", false)
