@@ -28,6 +28,7 @@ import org.junit.runner.RunWith
 class MainActivitySmokeTest {
     private lateinit var preferences: android.content.SharedPreferences
     private var originalBiometric = false
+    private var originalBiometricPresent = false
     private var preferenceCaptured = false
 
     @Before
@@ -38,8 +39,9 @@ class MainActivitySmokeTest {
             resetRecoveryJournalForUiSmokeTest(context)
             preferences = context.getSharedPreferences("glafira_prefs", Context.MODE_PRIVATE)
             recoverInterruptedBiometricPreference(context, preferences)
+            originalBiometricPresent = preferences.contains("biometric_enabled")
             originalBiometric = preferences.getBoolean("biometric_enabled", false)
-            persistOriginalBiometricPreference(context, originalBiometric)
+            persistOriginalBiometricPreference(context, originalBiometric, originalBiometricPresent)
             preferenceCaptured = true
         } catch (failure: Throwable) {
             UiSmokeTestPreferenceLock.release()
@@ -54,7 +56,8 @@ class MainActivitySmokeTest {
             restoreBiometricPreferenceAndRelock(
                 InstrumentationRegistry.getInstrumentation().targetContext,
                 preferences,
-                originalBiometric
+                originalBiometric,
+                originalBiometricPresent
             )
         } finally {
             preferenceCaptured = false
@@ -127,6 +130,15 @@ class MainActivitySmokeTest {
         )
         assertEquals("firstsecond", nodeExact)
         assertFalse(nodeExact.contains("hierarchy summary bounded"))
+        val contentThatFitsWithoutNotice = formatHierarchySummary(
+            lines = listOf("x".repeat(170)),
+            maximumNodes = 2,
+            maximumCharacters = 200,
+            nodesOmitted = false
+        )
+        assertEquals(170, contentThatFitsWithoutNotice.length)
+        assertFalse("Notice space must not be reserved when the full hierarchy fits",
+            contentThatFitsWithoutNotice.contains("hierarchy summary bounded"))
 
         val notice = "<hierarchy summary bounded; nodes=2>\n"
         val characterExact = formatHierarchySummary(
@@ -142,11 +154,13 @@ class MainActivitySmokeTest {
     @Test
     fun hierarchySummaryMarksOnlyActualNodeOrCharacterOmission() {
         val nodeOmitted = formatHierarchySummary(
-            lines = listOf("first", "second"),
+            lines = listOf("first", "second", "third"),
             maximumNodes = 2,
             maximumCharacters = 256,
-            nodesOmitted = true
+            nodesOmitted = false
         )
+        assertTrue("Node cap must preserve the retained structural details", nodeOmitted.startsWith("firstsecond"))
+        assertFalse("Nodes beyond the cap must not be emitted", nodeOmitted.contains("third"))
         assertTrue(nodeOmitted.endsWith("<hierarchy summary bounded; nodes=2>\n"))
 
         val characterOmitted = formatHierarchySummary(
@@ -183,6 +197,24 @@ class MainActivitySmokeTest {
     }
 
     @Test
+    fun idleTimeoutRemainsTheCauseWhenWorkspaceSelectorTimesOut() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        prepareUnlockedHome(context)
+        val idleFailure = java.util.concurrent.TimeoutException("injected idle wait timeout")
+        val failure = assertThrows(IllegalStateException::class.java) {
+            awaitHomeScreen(
+                UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()),
+                context,
+                waitForIdle = { throw idleFailure },
+                waitForWorkspace = { false }
+            )
+        }
+        assertSame(idleFailure, failure.cause)
+        assertTrue(failure.message.orEmpty().contains("idle=error: TimeoutException: injected idle wait timeout"))
+        assertTrue(failure.message.orEmpty().contains("accessibility=timed out"))
+    }
+
+    @Test
     fun recoveryDiagnosticsRemainReadOnlyAndSafeHierarchyOmitsKnownWindowText() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val device = launch()
@@ -215,6 +247,7 @@ class MainActivitySmokeTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val preferences = context.getSharedPreferences("glafira_prefs", Context.MODE_PRIVATE)
         val state = context.getSharedPreferences("glafira_ui_smoke_recovery", Context.MODE_PRIVATE)
+        val originalPresent = preferences.contains("biometric_enabled")
         val original = preferences.getBoolean("biometric_enabled", false)
         try {
             assertTrue("The @Before hook persisted the real original preference",
@@ -225,7 +258,7 @@ class MainActivitySmokeTest {
             assertFalse("Successful recovery clears the persisted snapshot", state.getBoolean("pending", false))
 
             // Simulate a second interrupted teardown using the real captured value, not a synthetic one.
-            persistOriginalBiometricPreference(context, original)
+            persistOriginalBiometricPreference(context, original, originalPresent)
             val failingPreferences = object : SharedPreferences by preferences {
                 override fun edit(): SharedPreferences.Editor {
                     val editor = preferences.edit()
@@ -240,7 +273,7 @@ class MainActivitySmokeTest {
             }
             var relaunchAttempted = false
             assertThrows(IllegalStateException::class.java) {
-                restoreBiometricPreferenceAndRelock(context, failingPreferences, original) {
+                restoreBiometricPreferenceAndRelock(context, failingPreferences, original, originalPresent) {
                     relaunchAttempted = true
                 }
             }
@@ -248,7 +281,7 @@ class MainActivitySmokeTest {
             assertTrue("Failed restoration must retain the real original snapshot", state.getBoolean("pending", false))
 
             assertThrows(IllegalStateException::class.java) {
-                restoreBiometricPreferenceAndRelock(context, preferences, original) {
+                restoreBiometricPreferenceAndRelock(context, preferences, original, originalPresent) {
                     throw IllegalStateException("injected MainActivity relaunch failure")
                 }
             }
@@ -257,7 +290,33 @@ class MainActivitySmokeTest {
             assertEquals(original, preferences.getBoolean("biometric_enabled", false))
             assertFalse(state.getBoolean("pending", false))
         } finally {
-            restoreBiometricPreferenceAndRelock(context, preferences, original)
+            restoreBiometricPreferenceAndRelock(context, preferences, original, originalPresent)
+        }
+    }
+
+    @Test
+    fun interruptedRecoveryPreservesAnOriginallyAbsentBiometricPreference() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val preferences = context.getSharedPreferences("glafira_prefs", Context.MODE_PRIVATE)
+        val state = context.getSharedPreferences("glafira_ui_smoke_recovery", Context.MODE_PRIVATE)
+        val originalPresent = preferences.contains("biometric_enabled")
+        val originalValue = preferences.getBoolean("biometric_enabled", false)
+        try {
+            assertTrue(preferences.edit().remove("biometric_enabled").commit())
+            persistOriginalBiometricPreference(context, false, originalBiometricPresent = false)
+            assertTrue(preferences.edit().putBoolean("biometric_enabled", true).commit())
+
+            recoverInterruptedBiometricPreference(context, preferences) { /* no Activity relaunch in this unit fixture */ }
+
+            assertFalse("Recovery must remove a key that was absent before the test",
+                preferences.contains("biometric_enabled"))
+            assertFalse("Successful recovery clears its persisted snapshot", state.getBoolean("pending", false))
+        } finally {
+            val editor = preferences.edit()
+            if (originalPresent) editor.putBoolean("biometric_enabled", originalValue)
+            else editor.remove("biometric_enabled")
+            check(editor.commit())
+            check(state.edit().clear().commit())
         }
     }
 
@@ -278,6 +337,28 @@ class MainActivitySmokeTest {
             hierarchy.contains("nodes=nodes="))
         assertTrue("Hierarchy output must respect its configured character bound",
             hierarchy.length <= maximumCharacters)
+    }
+
+    @Test
+    fun startupDiagnosticsReportPendingRecoveryInsteadOfAlwaysReportingFalse() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
+        val marker = File(journal, "restore.pending")
+        try {
+            assertTrue(journal.mkdir())
+            marker.writeText("GLAFIRA_RESTORE_ROLLBACK_V3")
+            val diagnostics = collectHomeScreenDiagnostics(
+                UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()),
+                context,
+                waitStatus = "idle=completed, accessibility=timed out",
+                captureHierarchy = { "safe-hierarchy-fixture" }
+            )
+            assertTrue("Pending restore must be reflected in startup diagnostics: $diagnostics",
+                diagnostics.contains("recovery=true"))
+        } finally {
+            if (marker.exists()) check(marker.delete())
+            if (journal.exists()) check(journal.delete())
+        }
     }
 
     @Test
