@@ -392,7 +392,17 @@ fun BackupSettingsSection() {
                                     }
                                 }
                             }
-                            status = result.getOrElse { "Ошибка восстановления: ${it.message ?: "неизвестная ошибка"}" }
+                            status = result.fold(
+                                onSuccess = { it },
+                                onFailure = { error ->
+                                    val committed = error as? CommittedRestoreCleanupPendingException
+                                    if (committed != null) {
+                                        "Данные восстановлены: ${committed.verification.fileCount} файлов из копии от ${committed.verification.createdAt}. Очистка журнала ожидает recovery; заверши очистку отдельно, не запускай восстановление повторно."
+                                    } else {
+                                        "Ошибка восстановления: ${error.message ?: "неизвестная ошибка"}"
+                                    }
+                                }
+                            )
                             busy = false
                         }
                     }
