@@ -53,8 +53,6 @@ class GlafiraPortableSnapshotInstrumentedTest {
         override fun getSharedPreferences(name: String, mode: Int): SharedPreferences =
             baseContext.getSharedPreferences(fixturePreferenceName(name), mode)
 
-        override fun getSharedPreferencesPath(name: String): File =
-            baseContext.getSharedPreferencesPath(fixturePreferenceName(name))
 
         override fun deleteSharedPreferences(name: String): Boolean =
             baseContext.deleteSharedPreferences(fixturePreferenceName(name))
@@ -71,6 +69,7 @@ class GlafiraPortableSnapshotInstrumentedTest {
             fixtureRestorePauseCalls++
         }
         override fun beforeCommittedJournalCleanup() = Unit
+        override fun safePreferencesFile(context: Context): File = File(File(appContext.dataDir, "shared_prefs"), fixturePreferenceName("glafira_prefs") + ".xml")
     }
 
     private fun coordinator() = GlafiraCoreBackupCoordinator(context, store, rollbackCipher, fixtureHooks)
@@ -110,9 +109,9 @@ class GlafiraPortableSnapshotInstrumentedTest {
         val preferences = context.getSharedPreferences("glafira_prefs", Context.MODE_PRIVATE)
         val written = preferences.edit().putString("fixture-probe", "written").commit()
         assertTrue(written)
-        val writtenFile = context.getSharedPreferencesPath("glafira_prefs")
-        val recoveryFsyncFile = context.applicationContext.getSharedPreferencesPath("glafira_prefs")
-        val installedFile = appContext.getSharedPreferencesPath("glafira_prefs")
+        val writtenFile = fixtureHooks.safePreferencesFile(context)
+        val recoveryFsyncFile = fixtureHooks.safePreferencesFile(context.applicationContext)
+        val installedFile = File(File(appContext.dataDir, "shared_prefs"), "glafira_prefs.xml")
         assertEquals("Preference writes and recovery fsync must target the same file",
             writtenFile.canonicalFile, recoveryFsyncFile.canonicalFile)
         assertTrue("The exact Android SharedPreferences XML must exist", recoveryFsyncFile.isFile)
