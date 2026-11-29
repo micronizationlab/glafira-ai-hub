@@ -1,6 +1,10 @@
 package com.micronizationlab.glafira
 
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.SharedPreferences
+import android.database.DatabaseErrorHandler
+import android.database.sqlite.SQLiteDatabase
 import android.util.Base64
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -18,28 +22,138 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class GlafiraPortableSnapshotInstrumentedTest {
-    private val context: Context = ApplicationProvider.getApplicationContext()
+    private val appContext: Context = ApplicationProvider.getApplicationContext()
+    private lateinit var context: Context
+    private lateinit var testRoot: File
+    private var ownsTestRoot = false
     private lateinit var store: GlafiraTaskStore
     private lateinit var snapshot: File
+    private lateinit var rollbackCipher: GlafiraRollbackSnapshotCipher
     private val journal get() = File(context.noBackupFilesDir, "glafira-restore-journal")
 
+    private class IsolatedSnapshotContext(base: Context, private val root: File) : ContextWrapper(base) {
+        private val databases = File(root, "databases").apply { mkdirs() }
+        private val files = File(root, "files").apply { mkdirs() }
+        private val noBackup = File(root, "no-backup").apply { mkdirs() }
+        private val cache = File(root, "cache").apply { mkdirs() }
+        private val fixturePreferencePrefix = "glafira_fixture_${root.name}_"
+        override fun getApplicationContext(): Context = this
+        override fun getDatabasePath(name: String): File = File(databases, name)
+        override fun openOrCreateDatabase(name: String, mode: Int, factory: SQLiteDatabase.CursorFactory?, errorHandler: DatabaseErrorHandler?): SQLiteDatabase =
+            SQLiteDatabase.openDatabase(getDatabasePath(name).absolutePath, factory, SQLiteDatabase.CREATE_IF_NECESSARY, errorHandler)
+        override fun deleteDatabase(name: String): Boolean = getDatabasePath(name).delete()
+        override fun databaseList(): Array<String> = databases.list() ?: emptyArray()
+        override fun getFilesDir(): File = files
+        override fun getNoBackupFilesDir(): File = noBackup
+        override fun getCacheDir(): File = cache
+        // Keep preferences isolated under a per-fixture name, and make the coordinator
+        // resolve the exact same file that Android writes for that name.
+        private fun fixturePreferenceName(name: String) = fixturePreferencePrefix + name
+
+        fun fixturePreferenceFile(name: String): File =
+            File(File(baseContext.applicationInfo.dataDir, "shared_prefs"), fixturePreferenceName(name) + ".xml")
+
+        override fun getSharedPreferences(name: String, mode: Int): SharedPreferences =
+            baseContext.getSharedPreferences(fixturePreferenceName(name), mode)
+
+
+        override fun deleteSharedPreferences(name: String): Boolean =
+            baseContext.deleteSharedPreferences(fixturePreferenceName(name))
+    }
+
+    private var fixturePauseCalls = 0
+    private var fixtureRestorePauseCalls = 0
+    private val fixtureHooks = object : GlafiraBackupRuntimeHooks {
+        override suspend fun <T> withPaused(block: () -> T): T {
+            fixturePauseCalls++
+            return block()
+        }
+        override fun pauseForRestore(context: Context) {
+            fixtureRestorePauseCalls++
+        }
+        val syncedPreferenceFiles = mutableListOf<File>()
+        override fun beforeCommittedJournalCleanup() = Unit
+        override fun safePreferencesFile(context: Context): File =
+            (context as? IsolatedSnapshotContext)?.fixturePreferenceFile("glafira_prefs")
+                ?: error("Portable snapshot recovery must resolve preferences inside its isolated fixture context.")
+        override fun afterPreferencesFileSync(file: File) {
+            syncedPreferenceFiles += file.canonicalFile
+        }
+    }
+
+    private fun coordinator() = GlafiraCoreBackupCoordinator(context, store, rollbackCipher, fixtureHooks)
+
+    private fun createFixtureRoot(runId: String): File {
+        val root = File(appContext.cacheDir, "glafira-portable-snapshot-$runId")
+        check(!root.exists() && !java.nio.file.Files.isSymbolicLink(root.toPath())) {
+            "Refusing to claim an existing portable snapshot fixture."
+        }
+        check(root.mkdir()) { "Could not create isolated portable snapshot fixture." }
+        return root
+    }
+
     @Before fun prepare() {
-        GlafiraRollbackSnapshotCipher.deleteKey()
-        context.deleteDatabase("glafira_core_tasks.db")
-        journal.deleteRecursively()
+        val runId = java.util.UUID.randomUUID().toString()
+        testRoot = createFixtureRoot(runId)
+        ownsTestRoot = true
+        context = IsolatedSnapshotContext(appContext, testRoot)
+        rollbackCipher = GlafiraRollbackSnapshotCipher("glafira_test_portable_rollback_" + runId.replace("-", ""))
         store = GlafiraTaskStore(context)
         snapshot = File(context.cacheDir, "portable-test.json")
     }
     @After fun clean() {
-        GlafiraRollbackSnapshotCipher.deleteKey()
-        store.close()
-        context.deleteDatabase("glafira_core_tasks.db")
-        snapshot.delete()
-        journal.deleteRecursively()
+        if (::store.isInitialized) store.close()
+        if (::context.isInitialized) context.deleteSharedPreferences("glafira_prefs")
+        if (::rollbackCipher.isInitialized) rollbackCipher.deleteKey()
+        if (ownsTestRoot && ::testRoot.isInitialized && testRoot.exists()) {
+            check(!java.nio.file.Files.isSymbolicLink(testRoot.toPath()))
+            check(testRoot.deleteRecursively())
+        }
     }
     private fun task(id: String) = GlafiraTask(taskId = id, projectId = "portable-project",
         taskType = "project.read", payload = "payload-$id", origin = "owner",
         createdAtMillis = 1000, updatedAtMillis = 1000, idempotencyKey = "portable-$id")
+
+    @Test fun preferenceWriteAndRecoveryFsyncResolveTheSameIsolatedFile() = runBlocking {
+        val preferences = context.getSharedPreferences("glafira_prefs", Context.MODE_PRIVATE)
+        val written = preferences.edit().putString("fixture-probe", "written").commit()
+        assertTrue(written)
+        val writtenFile = fixtureHooks.safePreferencesFile(context)
+        val installedFile = File(File(appContext.dataDir, "shared_prefs"), "glafira_prefs.xml")
+        assertTrue("The exact Android SharedPreferences XML must exist", writtenFile.isFile)
+        assertTrue(writtenFile.readText().contains("fixture-probe"))
+        assertNotEquals("Fixture preferences must not alias the installed app preferences",
+            installedFile.canonicalFile, writtenFile.canonicalFile)
+        assertNotEquals(testRoot.canonicalFile, writtenFile.canonicalFile)
+
+        val passphrase = "fixture-preferences-fsync".toCharArray()
+        val archive = coordinator().create(passphrase)
+        try {
+            fixtureHooks.syncedPreferenceFiles.clear()
+            coordinator().restore(archive, passphrase)
+            val actualSyncTargets = fixtureHooks.syncedPreferenceFiles.toSet()
+            assertTrue("Restore must fsync the actual fixture-owned preferences XML",
+                writtenFile.canonicalFile in actualSyncTargets)
+            assertFalse("Restore must never fsync the installed app preferences XML",
+                installedFile.canonicalFile in actualSyncTargets)
+        } finally {
+            archive.delete()
+            passphrase.fill(0.toChar())
+        }
+    }
+
+    @Test fun fixtureRootCollisionDoesNotDeletePreexistingCanary() {
+        val collisionRunId = "11111111-2222-4333-8444-555555555555"
+        val collisionRoot = File(appContext.cacheDir, "glafira-portable-snapshot-$collisionRunId")
+        check(collisionRoot.mkdir())
+        val canary = File(collisionRoot, "must-survive.txt").apply { writeText("preexisting") }
+        try {
+            assertThrows(IllegalStateException::class.java) { createFixtureRoot(collisionRunId) }
+            assertEquals("preexisting", canary.readText())
+        } finally {
+            check(collisionRoot.deleteRecursively())
+        }
+    }
 
     @Test fun importedPayloadAndResultAreReencryptedWithRecipientKey() {
         store.enqueue(task("completed"))
@@ -95,20 +209,22 @@ class GlafiraPortableSnapshotInstrumentedTest {
         safety.copyTo(File(journal, "files.glb")); safety.delete()
         File(journal, "restore.pending").writeText("GLAFIRA_RESTORE_ROLLBACK_V2")
         store.writableDatabase.delete("core_tasks", null, null)
-        val coordinator = GlafiraCoreBackupCoordinator(context, store)
+        val coordinator = coordinator()
         assertTrue(GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
         assertThrows(Exception::class.java) { runBlocking { coordinator.recover("wrong-password-123".toCharArray()) } }
         assertTrue(GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
         coordinator.recover(passphrase)
         assertFalse(GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
         assertNotNull(store.getTask("preserved"))
+        assertTrue("Recovery must use fixture-local delivery hooks", fixturePauseCalls > 0)
+        assertTrue("Recovery must use fixture-local restore hooks", fixtureRestorePauseCalls > 0)
         passphrase.fill('\u0000')
     }
 
     @Test fun coordinatorEncryptsLocalRollbackDatabaseAndRecoversIt() = runBlocking {
         store.enqueue(task("preserved-encrypted"))
         val passphrase = "encrypted-local-rollback-passphrase".toCharArray()
-        val coordinator = GlafiraCoreBackupCoordinator(context, store)
+        val coordinator = coordinator()
         coordinator.prepareRollback(passphrase)
 
         val encrypted = File(journal, "database.db")
@@ -119,7 +235,7 @@ class GlafiraPortableSnapshotInstrumentedTest {
 
         val raw = File(context.cacheDir, "glafira-rollback-test-${java.util.UUID.randomUUID()}.tmp")
         try {
-            GlafiraRollbackSnapshotCipher.decrypt(encrypted, raw)
+            rollbackCipher.decrypt(encrypted, raw)
             assertTrue(raw.readBytes().copyOfRange(0, 15).toString(Charsets.US_ASCII).startsWith("SQLite format 3"))
             store.writableDatabase.delete("core_tasks", null, null)
             assertNull(store.getTask("preserved-encrypted"))
@@ -140,14 +256,14 @@ class GlafiraPortableSnapshotInstrumentedTest {
     @Test fun missingRollbackKeyKeepsCoreBlockedAndDoesNotRegenerateKey() = runBlocking {
         store.enqueue(task("preserved-missing-key"))
         val passphrase = "encrypted-local-rollback-passphrase".toCharArray()
-        val coordinator = GlafiraCoreBackupCoordinator(context, store)
+        val coordinator = coordinator()
         coordinator.prepareRollback(passphrase)
         store.writableDatabase.delete("core_tasks", null, null)
         assertNull(store.getTask("preserved-missing-key"))
 
-        GlafiraRollbackSnapshotCipher.deleteKey()
+        rollbackCipher.deleteKey()
         val keyStore = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        assertFalse(keyStore.containsAlias("glafira_core_rollback_v1"))
+        assertFalse(keyStore.containsAlias(rollbackCipher.keyAlias))
 
         val error = assertThrows(IllegalStateException::class.java) {
             runBlocking { coordinator.recover(passphrase) }
@@ -156,7 +272,7 @@ class GlafiraPortableSnapshotInstrumentedTest {
         assertEquals("ROLLBACK_KEY_MISSING", error.cause?.message)
         assertTrue(GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
         val afterFailure = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        assertFalse(afterFailure.containsAlias("glafira_core_rollback_v1"))
+        assertFalse(afterFailure.containsAlias(rollbackCipher.keyAlias))
         assertNull(store.getTask("preserved-missing-key"))
         passphrase.fill('\u0000')
     }
@@ -165,7 +281,7 @@ class GlafiraPortableSnapshotInstrumentedTest {
         val guard = File(context.filesDir, "rollback-order-guard.txt").apply { writeText("before") }
         store.enqueue(task("preserved-tampered"))
         val passphrase = "encrypted-local-rollback-passphrase".toCharArray()
-        val coordinator = GlafiraCoreBackupCoordinator(context, store)
+        val coordinator = coordinator()
         try {
             coordinator.prepareRollback(passphrase)
             guard.writeText("after")
@@ -188,11 +304,16 @@ class GlafiraPortableSnapshotInstrumentedTest {
         }
     }
 
-    @Test fun hasInterruptedRestoreCleansOrphanedDecryptedRollbackTemporary() {
+    @Test fun hasInterruptedRestoreReportsOrphanedDecryptedRollbackTemporaryWithoutDeletingIt() {
         val stale = File(context.cacheDir, "glafira-rollback-recovery-orphan.tmp")
         stale.writeText("sensitive plaintext")
-        assertFalse(GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
-        assertFalse(stale.exists())
+        try {
+            assertTrue(GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
+            assertTrue("Status inspection must preserve rollback evidence", stale.isFile)
+            assertEquals("sensitive plaintext", stale.readText())
+        } finally {
+            stale.delete()
+        }
     }
 
     @Test fun missingTablesAreRejectedBeforeAnyReplacement() {
