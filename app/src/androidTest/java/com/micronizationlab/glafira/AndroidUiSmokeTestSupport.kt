@@ -200,7 +200,7 @@ internal fun captureSafeWindowHierarchy(maximumNodes: Int = 300, maximumCharacte
                 .append(" clickable=").append(node.isClickable)
                 .append(" enabled=").append(node.isEnabled)
                 .append(" children=").append(node.childCount)
-                .append('\\n')
+                .append('\n')
         }
         for (index in 0 until node.childCount) {
             val child = node.getChild(index) ?: continue
