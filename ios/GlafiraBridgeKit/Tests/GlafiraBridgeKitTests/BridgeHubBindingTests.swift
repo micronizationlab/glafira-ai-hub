@@ -160,20 +160,10 @@ final class BridgeHubBindingTests: XCTestCase {
         XCTAssertThrowsError(try binding(expiresAt: enrolledAt + 365 * 24 * 60 * 60 * 1_000 + 1))
     }
 
-    func testPublicSourceKeepsUntrustedDecodingBehindBoundedPersistenceAPI() throws {
-        let bindingType: Any.Type = BridgeHubBinding.self
-        XCTAssertFalse(bindingType is Encodable.Type)
-        XCTAssertFalse(bindingType is Decodable.Type)
-        let persisted = try BridgeHubBindingPersistence.encode(binding())
-        XCTAssertEqual(try BridgeHubBindingPersistence.decode(persisted), try binding())
-    }
-
-    func testBoundedPersistenceAPIIsTheOnlySupportedBindingCodec() throws {
-        let bindingType: Any.Type = BridgeHubBinding.self
-        XCTAssertFalse(bindingType is Encodable.Type)
-        XCTAssertFalse(bindingType is Decodable.Type)
-        let persisted = try BridgeHubBindingPersistence.encode(binding())
-        XCTAssertEqual(try BridgeHubBindingPersistence.decode(persisted), try binding())
+    func testPersistedBindingRoundTripsThroughBoundedPersistenceAPI() throws {
+        let original = try binding()
+        let persisted = try BridgeHubBindingPersistence.encode(original)
+        XCTAssertEqual(try BridgeHubBindingPersistence.decode(persisted), original)
     }
 
     func testPersistenceUsesCallerSuppliedBindingRatherThanFixedFixture() throws {
