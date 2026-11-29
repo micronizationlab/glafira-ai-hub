@@ -339,7 +339,7 @@ fun BackupSettingsSection() {
                                         "Незавершённое восстановление не найдено."
                                 }
                             } catch (error: Exception) {
-                                status = "Ошибка отката: ${error.message}"
+                                status = "Ошибка завершения восстановления: ${error.message}"
                             } finally {
                                 recoveryPassphrase.fill('\u0000')
                                 busy = false
