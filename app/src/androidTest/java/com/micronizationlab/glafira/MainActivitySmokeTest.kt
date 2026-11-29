@@ -164,10 +164,11 @@ class MainActivitySmokeTest {
         assertFalse("Nodes beyond the cap must not be emitted", nodeOmitted.contains("third"))
         assertTrue(nodeOmitted.endsWith("<hierarchy summary bounded; nodes=2>\n"))
 
+        val characterLimit = "<hierarchy summary bounded; nodes=2>\n".length + 4
         val characterOmitted = formatHierarchySummary(
-            lines = listOf("abc", "de"),
+            lines = listOf("x".repeat(characterLimit + 1)),
             maximumNodes = 2,
-            maximumCharacters = "<hierarchy summary bounded; nodes=2>\n".length + 4,
+            maximumCharacters = characterLimit,
             nodesOmitted = false
         )
         assertTrue(characterOmitted.endsWith("<hierarchy summary bounded; nodes=2>\n"))
