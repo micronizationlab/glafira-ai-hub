@@ -133,6 +133,21 @@ final class BridgeHubBindingTests: XCTestCase {
         XCTAssertEqual(try BridgeHubBindingPersistence.decode(persisted), try binding())
     }
 
+    func testPersistenceReadsLegacyCodableRootAndWritesVersionedEnvelope() throws {
+        let original = try binding()
+        let current = try BridgeHubBindingPersistence.encode(original)
+        let envelope = try XCTUnwrap(JSONSerialization.jsonObject(with: current) as? [String: Any])
+        let legacyObject = try XCTUnwrap(envelope["binding"] as? [String: Any])
+        let legacyData = try JSONSerialization.data(withJSONObject: legacyObject, options: [.sortedKeys])
+
+        XCTAssertEqual(try BridgeHubBindingPersistence.decode(legacyData), original)
+
+        let rewritten = try BridgeHubBindingPersistence.encode(BridgeHubBindingPersistence.decode(legacyData))
+        let rewrittenObject = try XCTUnwrap(JSONSerialization.jsonObject(with: rewritten) as? [String: Any])
+        XCTAssertEqual(rewrittenObject["schemaVersion"] as? Int, BridgeHubBindingPersistence.currentSchemaVersion)
+        XCTAssertNotNil(rewrittenObject["binding"])
+    }
+
     func testPersistenceRejectsInvalidBindingFields() throws {
         let encoded = try BridgeHubBindingPersistence.encode(binding())
         var envelope = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
