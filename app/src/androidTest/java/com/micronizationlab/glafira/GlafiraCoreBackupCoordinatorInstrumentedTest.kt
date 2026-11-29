@@ -1977,6 +1977,36 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
+    fun symlinkedJournalRootIsRejectedBeforeAnyRecoveryCleanup() = runBlocking {
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
+        val target = File(context.cacheDir, "journal-root-target-$testRunId").apply { check(mkdirs()) }
+        val committed = File(target, "restore.committed").apply {
+            writeText("GLAFIRA_RESTORE_COMMITTED_V1")
+        }
+        val pending = File(target, "restore.pending").apply {
+            writeText("GLAFIRA_RESTORE_ROLLBACK_V3")
+        }
+        val safetyArchive = File(target, "files.glb").apply { writeText("archive-canary") }
+        val safetyDatabase = File(target, "database.db").apply { writeText("database-canary") }
+        try {
+            Files.createSymbolicLink(journal.toPath(), target.toPath())
+            assertTrue("A symlinked journal root must keep Core blocked",
+                GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
+            assertFalse("A symlinked root must not enable passwordless cleanup",
+                GlafiraCoreBackupCoordinator.hasCommittedRestoreCleanup(context))
+            assertThrows(IllegalStateException::class.java) {
+                runBlocking { isolatedCoordinator().recover(charArrayOf()) }
+            }
+            assertEquals("archive-canary", safetyArchive.readText())
+            assertEquals("database-canary", safetyDatabase.readText())
+            assertTrue(committed.isFile && pending.isFile)
+        } finally {
+            if (Files.isSymbolicLink(journal.toPath())) Files.delete(journal.toPath())
+            check(target.deleteRecursively())
+        }
+    }
+
+    @Test
     fun danglingCommittedMarkerRemainsFailClosedRecoveryEvidence() = runBlocking {
         val journal = File(context.noBackupFilesDir, "glafira-restore-journal").apply { check(mkdirs()) }
         val committed = File(journal, "restore.committed")
