@@ -42,6 +42,28 @@ final class BridgeHubBindingTests: XCTestCase {
         XCTAssertEqual(value.transportOrigin, "https://192.168.1.20:8443")
     }
 
+    private func codableRoundTrip<T: Codable>(_ value: T) throws -> T {
+        let data = try JSONEncoder().encode(value)
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+
+    func testPublicCodableCompatibilityRemainsAvailableForExistingClients() throws {
+        let original = try binding()
+        let encoded = try JSONEncoder().encode(original)
+        let decoded: BridgeHubBinding = try codableRoundTrip(original)
+        XCTAssertEqual(decoded, original)
+
+        let root = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        XCTAssertEqual(Set(root.keys), Set([
+            "desktopHubId",
+            "endpoint",
+            "certificateSHA256",
+            "scopes",
+            "enrolledAtEpochMs",
+            "expiresAtEpochMs"
+        ]))
+    }
+
     func testCanonicalizesSchemeAndHostAndProvidesTransportOrigin() throws {
         let value = try binding(endpoint: "HTTPS://192.168.1.20:8443/bridge/v1")
         XCTAssertEqual(value.endpoint, endpoint)
