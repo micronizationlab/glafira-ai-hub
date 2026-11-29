@@ -438,7 +438,7 @@ class MainActivitySmokeTest {
         val preferences = context.getSharedPreferences("glafira_prefs", Context.MODE_PRIVATE)
         val changedValue = !originalBiometric
         assertTrue(preferences.edit().putBoolean("biometric_enabled", changedValue).commit())
-        restoreBiometricPreference()
+        restoreBiometricPreferenceAndRelock(context, preferences, originalBiometric, originalBiometricPresent)
         assertEquals("The test must change the value before checking restoration",
             originalBiometric, preferences.getBoolean("biometric_enabled", false))
         assertEquals("Restoration must also preserve whether the preference existed",
@@ -511,7 +511,7 @@ class MainActivitySmokeTest {
         assertFalse("Diagnostic output must not expose exception text", diagnostics.contains("injected hierarchy capture failure"))
 
         // Exercise the exact JUnit teardown method: a skipped @After must fail this test.
-        restoreBiometricPreference()
+        restoreBiometricPreferenceAndRelock(context, preferences, originalBiometric, originalBiometricPresent)
         assertEquals("Teardown must restore the original biometric preference presence",
             originalBiometricPresent, preferences.contains("biometric_enabled"))
         if (originalBiometricPresent) {
