@@ -1798,6 +1798,33 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
+    fun committedV2JournalCleanupNeverDeletesInjectedRollbackKey() = runBlocking {
+        val source = File(context.cacheDir, "v2-key-preservation-$testRunId").apply {
+            writeText("independent rollback key")
+        }
+        val encrypted = File(context.cacheDir, "v2-key-preservation-$testRunId.enc")
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal").apply { check(mkdirs()) }
+        val pending = File(journal, "restore.pending").apply { writeText("GLAFIRA_RESTORE_ROLLBACK_V2") }
+        val committed = File(journal, "restore.committed").apply { writeText("GLAFIRA_RESTORE_COMMITTED_V1") }
+        File(journal, "database.db").writeText("legacy plaintext placeholder")
+        File(journal, "files.glb").writeText("legacy archive placeholder")
+        val passphrase = "v2-cleanup-key-isolation".toCharArray()
+        try {
+            rollbackCipher.encrypt(source, encrypted)
+            assertTrue(rollbackCipher.keyExists())
+            isolatedCoordinator().recover(passphrase)
+            assertTrue("A plaintext V2 journal must not delete the injected coordinator key", rollbackCipher.keyExists())
+            assertFalse(pending.exists())
+            assertFalse(committed.exists())
+            assertFalse(journal.exists())
+        } finally {
+            source.delete()
+            encrypted.delete()
+            passphrase.fill(0.toChar())
+        }
+    }
+
+    @Test
     fun committedJournalCleanupCanBeReenteredWithoutRollbackKey() = runBlocking {
         val journal = File(context.noBackupFilesDir, "glafira-restore-journal").apply { check(mkdirs()) }
         val pending = File(journal, "restore.pending").apply { writeText("GLAFIRA_RESTORE_ROLLBACK_V3") }
