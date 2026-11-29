@@ -610,7 +610,7 @@ class GlafiraCoreBackupCoordinator internal constructor(
             val stale = app.cacheDir.listFiles { file ->
                 file.name.startsWith("glafira-rollback-recovery-") && file.name.endsWith(".tmp")
             }.orEmpty()
-            return stale.any { it.exists() && !it.delete() }
+            return stale.any { Files.exists(it.toPath(), LinkOption.NOFOLLOW_LINKS) }
         }
     }
 }
