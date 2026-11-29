@@ -6,6 +6,10 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
+import java.nio.file.FileVisitResult
+import java.nio.file.attribute.BasicFileAttributes
 import java.util.UUID
 
 class CommittedRestoreCleanupPendingException(
@@ -315,6 +319,17 @@ class GlafiraCoreBackupCoordinator internal constructor(
             "Некорректная отметка завершения восстановления; журнал сохранён."
         }
         runtimeHooks.beforeCommittedJournalCleanup()
+        // A process can die after COMMITTED is durable but before restore's finally block.
+        // The portable Core JSON contains decrypted task/result fields, so committed recovery
+        // must remove it before deleting the marker that authorizes this retry.
+        val snapshotDirectory = File(app.filesDir, ".glafira-core-snapshot")
+        if (Files.exists(snapshotDirectory.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+            check(!Files.isSymbolicLink(snapshotDirectory.toPath()) &&
+                Files.isDirectory(snapshotDirectory.toPath(), LinkOption.NOFOLLOW_LINKS)
+            ) { "Небезопасный каталог открытого снимка Core; журнал завершения сохранён." }
+            deleteTreeWithoutFollowingLinks(snapshotDirectory.toPath())
+            syncDirectory(app.filesDir)
+        }
         check(!safetyArchive.exists() || safetyArchive.delete()) {
             "Не удалось удалить архив отката; журнал завершения сохранён."
         }
@@ -362,6 +377,22 @@ class GlafiraCoreBackupCoordinator internal constructor(
         val database = app.getDatabasePath("glafira_core_tasks.db")
         sync(database)
         syncDirectory(database.parentFile!!)
+    }
+
+    private fun deleteTreeWithoutFollowingLinks(root: Path) {
+        check(!Files.isSymbolicLink(root)) { "Refusing to follow a symbolic-link Core snapshot directory." }
+        Files.walkFileTree(root, object : SimpleFileVisitor<Path>() {
+            override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                Files.delete(file)
+                return FileVisitResult.CONTINUE
+            }
+
+            override fun postVisitDirectory(directory: Path, error: IOException?): FileVisitResult {
+                if (error != null) throw error
+                Files.delete(directory)
+                return FileVisitResult.CONTINUE
+            }
+        })
     }
 
     private fun sync(file: File) { FileOutputStream(file, true).use { it.fd.sync() } }
