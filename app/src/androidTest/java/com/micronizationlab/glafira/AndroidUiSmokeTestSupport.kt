@@ -65,7 +65,9 @@ internal fun recoverInterruptedBiometricPreference(
     if (relaunch == null) {
         restoreBiometricPreferenceAndRelock(context, preferences, original, originalPresent)
     } else {
-        restoreBiometricPreferenceAndRelock(context, preferences, original, originalPresent, relaunch)
+        restoreBiometricPreferenceAndRelock(
+            context, preferences, original, originalPresent, relaunch = relaunch
+        )
     }
 }
 
