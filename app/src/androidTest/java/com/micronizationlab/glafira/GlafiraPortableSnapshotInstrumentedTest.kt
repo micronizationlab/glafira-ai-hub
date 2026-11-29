@@ -2,6 +2,7 @@ package com.micronizationlab.glafira
 
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.pm.ApplicationInfo
 import android.database.DatabaseErrorHandler
 import android.database.sqlite.SQLiteDatabase
 import android.util.Base64
@@ -31,12 +32,17 @@ class GlafiraPortableSnapshotInstrumentedTest {
     private val journal get() = File(context.noBackupFilesDir, "glafira-restore-journal")
 
     private class IsolatedSnapshotContext(base: Context, root: File) : ContextWrapper(base) {
+        private val fixtureRoot = root
         private val databases = File(root, "databases").apply { mkdirs() }
         private val files = File(root, "files").apply { mkdirs() }
         private val noBackup = File(root, "no-backup").apply { mkdirs() }
         private val cache = File(root, "cache").apply { mkdirs() }
         private val fixturePreferencePrefix = "glafira_fixture_${root.name}_"
         override fun getApplicationContext(): Context = this
+        override fun getApplicationInfo(): ApplicationInfo =
+            ApplicationInfo(super.getApplicationInfo()).apply {
+                dataDir = fixtureRoot.absolutePath
+            }
         override fun getDatabasePath(name: String): File = File(databases, name)
         override fun openOrCreateDatabase(name: String, mode: Int, factory: SQLiteDatabase.CursorFactory?, errorHandler: DatabaseErrorHandler?): SQLiteDatabase =
             SQLiteDatabase.openDatabase(getDatabasePath(name).absolutePath, factory, SQLiteDatabase.CREATE_IF_NECESSARY, errorHandler)
@@ -99,6 +105,16 @@ class GlafiraPortableSnapshotInstrumentedTest {
     private fun task(id: String) = GlafiraTask(taskId = id, projectId = "portable-project",
         taskType = "project.read", payload = "payload-$id", origin = "owner",
         createdAtMillis = 1000, updatedAtMillis = 1000, idempotencyKey = "portable-$id")
+
+    @Test fun directPreferenceFsyncPathIsIsolatedFromInstalledApplication() {
+        assertEquals(testRoot.absolutePath, context.applicationInfo.dataDir)
+        val fixturePreferences = File(context.applicationInfo.dataDir, "shared_prefs/glafira_prefs.xml")
+        val installedPreferences = File(appContext.applicationInfo.dataDir, "shared_prefs/glafira_prefs.xml")
+        assertNotEquals(installedPreferences.absolutePath, fixturePreferences.absolutePath)
+        assertTrue("Fixture preferences retain their isolated namespace",
+            context.getSharedPreferences("glafira_prefs", Context.MODE_PRIVATE) !==
+                appContext.getSharedPreferences("glafira_prefs", Context.MODE_PRIVATE))
+    }
 
     @Test fun fixtureRootCollisionDoesNotDeletePreexistingCanary() {
         val collisionRunId = "11111111-2222-4333-8444-555555555555"
