@@ -84,10 +84,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             createdFixtureStagingRoot = true
             writeFixtureRootOwnerMarker(testRunId, fixtureStagingRoot, rollbackCipher.keyAlias)
             testRoot = File(appContext.cacheDir, "glafira-backup-test-$testRunId")
-            check(!testRoot.exists() && !Files.isSymbolicLink(testRoot.toPath())) {
-                "Refusing to replace an existing backup fixture root."
-            }
-            check(fixtureStagingRoot.renameTo(testRoot)) { "Could not atomically publish the owned backup fixture directory." }
+            publishFixtureRoot(fixtureStagingRoot, testRoot)
             createdFixtureStagingRoot = false
             createdFixtureRoot = true
             syncMarkerDirectory(appContext.cacheDir)
@@ -353,6 +350,15 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             check(marker.readText(Charsets.UTF_8) == runId) { "Refusing to clear another rollback generation." }
             check(marker.delete()) { "Could not clear test rollback owner marker." }
             syncMarkerDirectory(checkNotNull(marker.parentFile))
+        }
+    }
+
+    private fun publishFixtureRoot(stagingRoot: File, finalRoot: File) {
+        check(!finalRoot.exists() && !Files.isSymbolicLink(finalRoot.toPath())) {
+            "Refusing to replace an existing backup fixture root."
+        }
+        check(stagingRoot.renameTo(finalRoot)) {
+            "Could not atomically publish the owned backup fixture directory."
         }
     }
 
@@ -680,18 +686,24 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
-    fun failedExclusiveMkdirNeverDeletesPreexistingFixtureLookingDirectory() {
+    fun failedSetupPublicationCollisionPreservesPreexistingFixtureAndCanary() {
         val runId = UUID.randomUUID().toString()
-        val existing = File(appContext.cacheDir, "glafira-backup-test-" + runId)
+        val existing = File(appContext.cacheDir, "glafira-backup-test-$runId")
+        val staging = File(appContext.cacheDir, ".glafira-backup-test-staging-$runId")
         assertTrue(existing.mkdir())
+        assertTrue(staging.mkdir())
         val canary = File(existing, "unowned.txt").apply { writeText("must-survive") }
         try {
-            // This is the exact failure path when mkdir() returns false: the setup did not
-            // create the directory, so its cleanup helper must be a no-op.
-            cleanupUnclaimedFixtureRoot(existing, createdByThisSetup = false, runId = runId)
-            assertTrue("Pre-existing fixture-looking directory is preserved", canary.isFile)
+            // This is the exact final-root publication guard used by setUp().
+            assertThrows(IllegalStateException::class.java) {
+                publishFixtureRoot(staging, existing)
+            }
+            assertTrue("Pre-existing fixture canary must survive setup collision", canary.isFile)
+            assertTrue("Failed publication must leave the pre-existing root intact", existing.isDirectory)
+            assertTrue("The staging directory remains available for owned failure cleanup", staging.isDirectory)
         } finally {
-            existing.deleteRecursively()
+            deleteTreeWithoutFollowingLinks(staging.toPath())
+            deleteTreeWithoutFollowingLinks(existing.toPath())
         }
     }
 
