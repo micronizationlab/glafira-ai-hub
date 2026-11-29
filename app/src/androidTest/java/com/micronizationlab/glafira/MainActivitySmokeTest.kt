@@ -422,8 +422,10 @@ class MainActivitySmokeTest {
             maximumNodes = 1,
             maximumCharacters = markerLength + 1
         )
-        assertTrue("The minimum valid capture must retain one structural character and its notice",
-            minimumCapture.endsWith("x<hierarchy summary bounded; nodes=1>\n"))
+        assertTrue("The minimum valid capture must retain one structural character",
+            minimumCapture.startsWith("x"))
+        assertTrue("The minimum valid capture must retain its truncation notice",
+            minimumCapture.endsWith("<hierarchy summary bounded; nodes=1>\n"))
         assertEquals(markerLength + 1, minimumCapture.length)
         val maximumCharacters = 200
         val hierarchy = captureSafeWindowHierarchy(maximumNodes = 1, maximumCharacters = maximumCharacters)
@@ -672,10 +674,11 @@ class MainActivitySmokeTest {
         val pending = File(journal, "restore.pending")
         val markerValue = "GLAFIRA_RESTORE_ROLLBACK_V3"
         withCoreMaintenanceLock {
-            check(journal.mkdirs())
+            check(journal.isDirectory || journal.mkdirs())
+            var scenario: ActivityScenario<MainActivity>? = null
             try {
                 pending.writeText(markerValue)
-                context.startActivity(
+                scenario = ActivityScenario.launch(
                     Intent(context, MainActivity::class.java).addFlags(
                         Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
                     )
@@ -688,6 +691,7 @@ class MainActivitySmokeTest {
                 assertTrue("The launch guard must preserve the pending journal", pending.isFile)
                 assertEquals("The launch guard must not rewrite recovery evidence", markerValue, pending.readText())
             } finally {
+                scenario?.close()
                 check(!pending.exists() || pending.delete())
                 check(!journal.exists() || journal.delete())
             }
