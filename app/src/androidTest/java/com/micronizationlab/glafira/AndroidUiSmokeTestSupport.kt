@@ -181,7 +181,8 @@ internal fun formatHierarchySummary(
     val noticeSuffix = ">\n"
     val noticeReserve = noticePrefix.length + maximumNodes.toString().length + noticeSuffix.length
     val bodyLimit = maximumCharacters - noticeReserve
-    val needsNotice = nodesOmitted || lines.size > maximumNodes || retainedLength > bodyLimit
+    // Do not reserve notice space unless the complete retained hierarchy exceeds the real output cap.
+    val needsNotice = nodesOmitted || lines.size > maximumNodes || retainedLength > maximumCharacters
     if (!needsNotice) return retained.joinToString("")
     require(maximumCharacters >= noticeReserve + 2) {
         "Hierarchy character limit must leave room for content and the truncation notice."
@@ -217,7 +218,7 @@ internal fun captureSafeWindowHierarchy(maximumNodes: Int = 300, maximumCharacte
     require(maximumCharacters > 0) { "Hierarchy character limit must be positive." }
     val root = InstrumentationRegistry.getInstrumentation().uiAutomation.rootInActiveWindow
         ?: return noActiveAccessibilityRootSummary(maximumCharacters)
-    val lines = ArrayList<String>(maximumNodes)
+    val lines = ArrayList<String>()
     var nodesOmitted = false
     fun visit(node: AccessibilityNodeInfo, depth: Int) {
         if (lines.size >= maximumNodes) {
