@@ -328,8 +328,10 @@ class GlafiraCoreBackupCoordinator internal constructor(
                 Files.isDirectory(snapshotDirectory.toPath(), LinkOption.NOFOLLOW_LINKS)
             ) { "Небезопасный каталог открытого снимка Core; журнал завершения сохранён." }
             deleteTreeWithoutFollowingLinks(snapshotDirectory.toPath())
-            syncDirectory(app.filesDir)
         }
+        // Also fsync on retries where the directory is already absent: a previous process
+        // may have died after unlinking it but before making that removal durable.
+        syncDirectory(app.filesDir)
         check(!safetyArchive.exists() || safetyArchive.delete()) {
             "Не удалось удалить архив отката; журнал завершения сохранён."
         }
