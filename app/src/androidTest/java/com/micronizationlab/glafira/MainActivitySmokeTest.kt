@@ -249,6 +249,7 @@ class MainActivitySmokeTest {
         val state = context.getSharedPreferences("glafira_ui_smoke_recovery", Context.MODE_PRIVATE)
         val originalPresent = preferences.contains("biometric_enabled")
         val original = preferences.getBoolean("biometric_enabled", false)
+        var primaryFailure: Throwable? = null
         try {
             assertTrue("The @Before hook persisted the real original preference",
                 state.getBoolean("pending", false))
@@ -288,9 +289,18 @@ class MainActivitySmokeTest {
             assertTrue("Relaunch failure must also retain the recovery snapshot", state.getBoolean("pending", false))
             recoverInterruptedBiometricPreference(context, preferences)
             assertEquals(original, preferences.getBoolean("biometric_enabled", false))
+            assertEquals("Recovery must restore the original preference presence",
+                originalPresent, preferences.contains("biometric_enabled"))
             assertFalse(state.getBoolean("pending", false))
+        } catch (failure: Throwable) {
+            primaryFailure = failure
+            throw failure
         } finally {
-            restoreBiometricPreferenceAndRelock(context, preferences, original, originalPresent)
+            try {
+                restoreBiometricPreferenceAndRelock(context, preferences, original, originalPresent)
+            } catch (cleanup: Throwable) {
+                if (primaryFailure != null) primaryFailure!!.addSuppressed(cleanup) else throw cleanup
+            }
         }
     }
 
@@ -367,7 +377,8 @@ class MainActivitySmokeTest {
         val context = instrumentation.targetContext
         val preferences = context.getSharedPreferences("glafira_prefs", Context.MODE_PRIVATE)
         prepareUnlockedHome(context)
-        assertTrue(preferences.edit().putBoolean("biometric_enabled", true).commit())
+        val diagnosticsBiometric = !originalBiometric
+        assertTrue(preferences.edit().putBoolean("biometric_enabled", diagnosticsBiometric).commit())
         val diagnostics = collectHomeScreenDiagnostics(
             UiDevice.getInstance(instrumentation),
             context,
@@ -375,9 +386,19 @@ class MainActivitySmokeTest {
             captureHierarchy = { throw IllegalStateException("injected hierarchy capture failure") }
         )
         assertTrue("Recovery gate must be false in the prepared fixture: $diagnostics", diagnostics.contains("recovery=false"))
-        assertTrue("Biometric gate must reflect the enabled fixture: $diagnostics", diagnostics.contains("biometric=true"))
+        assertTrue("Biometric gate must reflect the changed fixture: $diagnostics",
+            diagnostics.contains("biometric=$diagnosticsBiometric"))
         assertTrue(diagnostics.contains("wait=idle=completed, accessibility=timed out"))
         assertTrue(diagnostics.contains("hierarchy unavailable: IllegalStateException: injected hierarchy capture failure"))
+
+        // Exercise the exact JUnit teardown method: a skipped @After must fail this test.
+        restoreBiometricPreference()
+        assertEquals("Teardown must restore the original biometric preference presence",
+            originalBiometricPresent, preferences.contains("biometric_enabled"))
+        if (originalBiometricPresent) {
+            assertEquals("Teardown must restore the original biometric value",
+                originalBiometric, preferences.getBoolean("biometric_enabled", false))
+        }
     }
 
     @Test
