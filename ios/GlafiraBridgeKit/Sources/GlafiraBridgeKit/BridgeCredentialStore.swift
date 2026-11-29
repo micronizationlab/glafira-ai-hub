@@ -127,6 +127,53 @@ private enum BridgeHubBindingValidation {
         return normalizedURL.absoluteString
     }
 
+    /// Migrates the former Codable root-object endpoint spelling. Only RFC 3986
+    /// unreserved bytes are decoded; reserved escapes remain escaped and fail the
+    /// strict canonical endpoint check rather than changing path semantics.
+    static func canonicalizeLegacyEndpoint(_ value: String) -> String? {
+        guard var components = URLComponents(string: value) else { return nil }
+        let bytes = Array(components.percentEncodedPath.utf8)
+        let hex = Array("0123456789ABCDEF".utf8)
+        var normalized: [UInt8] = []
+        var index = 0
+
+        func hexValue(_ byte: UInt8) -> UInt8? {
+            switch byte {
+            case 0x30...0x39: return byte - 0x30
+            case 0x41...0x46: return byte - 0x41 + 10
+            case 0x61...0x66: return byte - 0x61 + 10
+            default: return nil
+            }
+        }
+
+        while index < bytes.count {
+            if bytes[index] == 0x25, index + 2 < bytes.count,
+               let high = hexValue(bytes[index + 1]),
+               let low = hexValue(bytes[index + 2]) {
+                let decoded = (high << 4) | low
+                let unreserved = (0x41...0x5A).contains(decoded) ||
+                    (0x61...0x7A).contains(decoded) ||
+                    (0x30...0x39).contains(decoded) ||
+                    [0x2D, 0x2E, 0x5F, 0x7E].contains(decoded)
+                if unreserved {
+                    normalized.append(decoded)
+                } else {
+                    normalized.append(0x25)
+                    normalized.append(hex[Int(high)])
+                    normalized.append(hex[Int(low)])
+                }
+                index += 3
+            } else {
+                normalized.append(bytes[index])
+                index += 1
+            }
+        }
+
+        guard let path = String(bytes: normalized, encoding: .utf8) else { return nil }
+        components.percentEncodedPath = path
+        return components.string
+    }
+
     private static func isPrivateIPv4Address(_ host: String) -> Bool {
         var ipv4 = in_addr()
         guard host.withCString({ inet_pton(AF_INET, $0, &ipv4) }) == 1 else { return false }
@@ -207,13 +254,18 @@ public enum BridgeHubBindingPersistence {
     }
 
     public static func decode(_ data: Data) throws -> BridgeHubBinding {
-        do {
-            // Reject oversized input before allocating an owned copy, then validate and
-            // parse one bounded snapshot so mutable backing storage cannot race the parser.
-            try validatePayloadSize(data)
-            let ownedData = data.withUnsafeBytes { buffer in
+        try decode(_data: data, makeSnapshot: { input in
+            input.withUnsafeBytes { buffer in
                 buffer.isEmpty ? Data() : Data(bytes: buffer.baseAddress!, count: buffer.count)
             }
+        })
+    }
+
+    // Internal seam proves the size guard runs before any owned snapshot is created.
+    static func decode(_data data: Data, makeSnapshot: (Data) -> Data) throws -> BridgeHubBinding {
+        do {
+            try validatePayloadSize(data)
+            let ownedData = makeSnapshot(data)
             try validatePayloadSize(ownedData)
             try validateJSONStructure(ownedData)
             guard let root = try JSONSerialization.jsonObject(with: ownedData) as? [String: Any] else {
@@ -224,6 +276,7 @@ public enum BridgeHubBindingPersistence {
                 "enrolledAtEpochMs", "expiresAtEpochMs"
             ]
             let object: [String: Any]
+            let isLegacyRootObject: Bool
             if Set(root.keys) == Set(["schemaVersion", "binding"]) {
                 guard integerValue(root["schemaVersion"]) == Int64(currentSchemaVersion),
                       let versionedBinding = root["binding"] as? [String: Any],
@@ -231,21 +284,26 @@ public enum BridgeHubBindingPersistence {
                     throw BridgeHubBindingPersistenceError.invalidPayload
                 }
                 object = versionedBinding
+                isLegacyRootObject = false
             } else if Set(root.keys) == bindingKeys {
                 // Read the former Codable root-object format for upgrade compatibility.
-                // New writes always use the versioned envelope above.
+                // Normalize only percent-encoded unreserved path bytes during this migration.
                 object = root
+                isLegacyRootObject = true
             } else {
                 throw BridgeHubBindingPersistenceError.invalidPayload
             }
             guard let desktopHubId = object["desktopHubId"] as? String,
-                  let endpoint = object["endpoint"] as? String,
+                  let storedEndpoint = object["endpoint"] as? String,
                   let certificateSHA256 = object["certificateSHA256"] as? String,
                   let scopes = object["scopes"] as? [String],
                   let enrolledAtEpochMs = integerValue(object["enrolledAtEpochMs"]),
                   let expiresAtEpochMs = integerValue(object["expiresAtEpochMs"]) else {
                 throw BridgeHubBindingPersistenceError.invalidPayload
             }
+            let endpoint = isLegacyRootObject
+                ? (BridgeHubBindingValidation.canonicalizeLegacyEndpoint(storedEndpoint) ?? storedEndpoint)
+                : storedEndpoint
             return try BridgeHubBinding(
                 desktopHubId: desktopHubId,
                 endpoint: endpoint,
