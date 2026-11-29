@@ -29,8 +29,20 @@ internal fun <T> withCoreMaintenanceLock(block: () -> T): T =
 internal fun <T> withRecoveryLaunchGuard(context: Context, block: () -> T): T =
     withCoreMaintenanceLock {
         resetRecoveryJournalForUiSmokeTest(context)
+        assertNoRestoreReplacementTempsForUiLaunch(context)
         block()
     }
+
+private fun assertNoRestoreReplacementTempsForUiLaunch(context: Context) {
+    val filesDirectory = context.applicationContext.filesDir.toPath()
+    val found = Files.walk(filesDirectory).use { paths ->
+        paths.anyMatch { path ->
+            path.fileName?.toString()?.endsWith(".restore-tmp") == true &&
+                pathExistsNoFollowOrThrow(path)
+        }
+    }
+    check(!found) { "Unexpected restore replacement temp; UI smoke-test launch is blocked." }
+}
 
 private fun pathExistsNoFollowOrThrow(path: Path): Boolean = try {
     Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
@@ -59,16 +71,7 @@ internal fun resetRecoveryJournalForUiSmokeTest(context: Context) {
     check(!pathExistsNoFollowOrThrow(registry.toPath())) {
         "Unexpected restore-temp registry; UI smoke-test setup will not delete recovery evidence."
     }
-    val replacementTemps = runCatching {
-        Files.walk(app.filesDir.toPath()).use { paths ->
-            paths.anyMatch { path ->
-                path.fileName?.toString()?.endsWith(".restore-tmp") == true &&
-                    pathExistsNoFollowOrThrow(path)
-            }
-        }
-    }.getOrDefault(true)
-    check(!replacementTemps) { "Unexpected restore replacement temp; UI smoke-test setup will not delete it." }
-    val stale = app.cacheDir.listFiles { file ->
+remove recursive scan from setup    val stale = app.cacheDir.listFiles { file ->
         (file.name.startsWith("glafira-rollback-recovery-") ||
             file.name.startsWith("glafira-committed-rollback-verify-") ||
             file.name.startsWith("glafira-uncommitted-rollback-verify-")) && file.name.endsWith(".tmp")
@@ -163,13 +166,14 @@ internal fun recoveryPendingForDiagnostics(
     journalDirectory: File = File(context.applicationContext.noBackupFilesDir, "glafira-restore-journal"),
     snapshotDirectory: File = File(context.applicationContext.filesDir, ".glafira-core-snapshot"),
     registryFile: File = File(context.applicationContext.noBackupFilesDir, ".glafira-restore-temp-registry.json"),
+    cleanupMarkerFile: File = File(context.applicationContext.noBackupFilesDir, ".glafira-restore-cleanup.pending"),
     filesDirectory: File = context.applicationContext.filesDir,
     cacheDirectory: File = context.applicationContext.cacheDir
 ): Boolean {
     val markers = listOf(
         File(journalDirectory, "restore.pending"),
         File(journalDirectory, "restore.committed"),
-        File(context.applicationContext.noBackupFilesDir, ".glafira-restore-cleanup.pending"),
+        cleanupMarkerFile,
         snapshotDirectory
     )
     if (pathExistsNoFollowOrThrow(journalDirectory.toPath()) ||
@@ -249,6 +253,7 @@ internal fun captureSafeWindowHierarchy(maximumNodes: Int = 300, maximumCharacte
         ?: return noActiveAccessibilityRootSummary(maximumCharacters)
     val lines = ArrayList<String>()
     var nodesOmitted = false
+    val maximumTraversalDepth = 64
     fun visit(node: AccessibilityNodeInfo, depth: Int) {
         if (lines.size >= maximumNodes) {
             nodesOmitted = true
@@ -265,6 +270,10 @@ internal fun captureSafeWindowHierarchy(maximumNodes: Int = 300, maximumCharacte
                 .append(" enabled=").append(node.isEnabled)
                 .append(" children=").append(node.childCount)
                 .append('\n')
+        }
+        if (depth >= maximumTraversalDepth) {
+            if (node.childCount > 0) nodesOmitted = true
+            return
         }
         for (index in 0 until node.childCount) {
             val child = node.getChild(index) ?: continue
