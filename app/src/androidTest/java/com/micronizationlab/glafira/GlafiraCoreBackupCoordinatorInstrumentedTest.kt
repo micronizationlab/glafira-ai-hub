@@ -1675,7 +1675,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 assertTrue("Committed journal remains available for later cleanup", File(journal, "restore.committed").isFile)
                 assertTrue("Rollback evidence remains while cleanup is pending", File(journal, "database.db").isFile)
                 fixtureRuntimeHooks.failCommittedCleanupCount = 0
-                isolatedCoordinator().recover(passphrase)
+                val recoveryResult = isolatedCoordinator().recover(passphrase)
+                assertEquals(GlafiraBackupRecoveryResult.COMMITTED_CLEANUP_COMPLETED, recoveryResult)
                 assertFalse("A later recovery pass removes the committed journal", journal.exists())
                 assertTrue("The selected archive's task remains restored", store.getTask("restore-cleanup-pending") != null)
                 assertNull("A task created after the archive must remain absent after restore and recovery",
@@ -1760,9 +1761,10 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                     }
                 }
                 // The injected fixture runtime has no authority over the application scheduler.
-                withTimeout(MAINTENANCE_TIMEOUT_MILLIS) {
+                val recoveryResult = withTimeout(MAINTENANCE_TIMEOUT_MILLIS) {
                     isolatedCoordinator().recover(passphrase)
                 }
+                assertEquals(GlafiraBackupRecoveryResult.ROLLBACK_COMPLETED, recoveryResult)
                 assertEquals(expectedTask, store.getTask("known-good-before-marker"))
                 assertNull(store.getTask("mutated-after-marker"))
                 assertEquals("known-good-before-marker", knownGood.readText(Charsets.UTF_8))
@@ -1899,6 +1901,36 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
+    fun restoreAndRollbackDoNotSyncUnchangedReadOnlyTemporaryFiles() = runBlocking {
+        store.enqueue(task("readonly-retained-baseline"))
+        val coordinator = isolatedCoordinator()
+        val passphrase = "readonly-retained-file-test".toCharArray()
+        val archive = coordinator.create(passphrase)
+        val retained = File(context.filesDir, "retained.tmp")
+        try {
+            retained.writeText("must-remain-readable")
+            Os.chmod(retained.absolutePath, OsConstants.S_IRUSR)
+            val originalMode = Os.stat(retained.absolutePath).st_mode and 0x1ff
+
+            coordinator.restore(archive, passphrase)
+            assertEquals("must-remain-readable", retained.readText())
+            assertEquals(originalMode, Os.stat(retained.absolutePath).st_mode and 0x1ff)
+
+            coordinator.prepareRollback(passphrase)
+            store.enqueue(task("readonly-retained-after-marker"))
+            coordinator.recover(passphrase)
+            assertNull(store.getTask("readonly-retained-after-marker"))
+            assertEquals("must-remain-readable", retained.readText())
+            assertEquals(originalMode, Os.stat(retained.absolutePath).st_mode and 0x1ff)
+        } finally {
+            Os.chmod(retained.absolutePath, OsConstants.S_IRUSR or OsConstants.S_IWUSR)
+            retained.delete()
+            archive.delete()
+            passphrase.fill(0.toChar())
+        }
+    }
+
+    @Test
     fun committedV2JournalCleanupNeverDeletesInjectedRollbackKey() = runBlocking {
         val source = File(context.cacheDir, "v2-key-preservation-$testRunId").apply {
             writeText("independent rollback key")
@@ -1915,7 +1947,11 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         try {
             rollbackCipher.encrypt(source, encrypted)
             assertTrue(rollbackCipher.keyExists())
-            isolatedCoordinator().recover(passphrase)
+            assertTrue("A committed journal can be cleaned without a passphrase",
+                GlafiraCoreBackupCoordinator.hasCommittedRestoreCleanup(context))
+            val recoveryResult = isolatedCoordinator().recover(passphrase)
+            assertEquals(GlafiraBackupRecoveryResult.COMMITTED_CLEANUP_COMPLETED, recoveryResult)
+            assertFalse(GlafiraCoreBackupCoordinator.hasCommittedRestoreCleanup(context))
             assertTrue("A plaintext V2 journal must not delete the injected coordinator key", rollbackCipher.keyExists())
             assertFalse("Committed recovery must remove the decrypted Core snapshot", plaintextSnapshotDirectory.exists())
             assertFalse(pending.exists())
