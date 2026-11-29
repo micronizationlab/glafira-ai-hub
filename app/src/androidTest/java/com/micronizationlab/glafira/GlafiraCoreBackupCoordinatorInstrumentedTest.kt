@@ -201,6 +201,10 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         private val databases = File(root, "databases").apply { mkdirs() }
         private val files = File(root, "files").apply { mkdirs() }; private val noBackup = File(root, "no-backup").apply { mkdirs() }; private val cache = File(root, "cache").apply { mkdirs() }
         override fun getApplicationContext(): Context = this
+        override fun getApplicationInfo(): android.content.pm.ApplicationInfo =
+            android.content.pm.ApplicationInfo(super.getApplicationInfo()).apply {
+                dataDir = root.absolutePath
+            }
         override fun getDatabasePath(name: String): File = File(databases, name)
         override fun openOrCreateDatabase(name: String, mode: Int, factory: android.database.sqlite.SQLiteDatabase.CursorFactory?, errorHandler: android.database.DatabaseErrorHandler?) =
             android.database.sqlite.SQLiteDatabase.openDatabase(
@@ -1765,6 +1769,15 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun isolatedBackupContextRedirectsSharedPreferencesSyncIntoFixture() {
+        assertEquals(testRoot.absolutePath, context.applicationInfo.dataDir)
+        val preferencesDirectory = File(context.applicationInfo.dataDir, "shared_prefs")
+        assertEquals(File(testRoot, "shared_prefs").absolutePath, preferencesDirectory.absolutePath)
+        assertFalse("Fixture ApplicationInfo must not expose the installed app data directory",
+            preferencesDirectory.absolutePath.startsWith(appContext.applicationInfo.dataDir + File.separator))
     }
 
     @Test
