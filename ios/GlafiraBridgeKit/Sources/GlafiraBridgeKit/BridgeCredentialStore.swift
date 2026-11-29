@@ -5,8 +5,9 @@ import LocalAuthentication
 import Darwin
 
 /// Non-secret lifecycle identity of the authoritative Windows Hub enrollment.
-/// Validated in-memory Hub binding. Persisted values must use BridgeHubBindingPersistence;
-/// this model intentionally does not expose an unbounded Codable decoding path.
+/// Validated in-memory Hub binding. Codable remains available for source-compatible
+/// non-persistence interchange. Persisted values MUST use BridgeHubBindingPersistence,
+/// which validates the original bytes before JSON materialization.
 public struct BridgeHubBinding: Equatable, Sendable {
     public let desktopHubId: String
     /// Canonical HTTPS endpoint including the Windows Hub API base path.
@@ -65,6 +66,45 @@ public struct BridgeHubBinding: Equatable, Sendable {
             expiresAtEpochMs: expiresAtEpochMs
         )
         guard canonical == self else { throw BridgeHubBindingError.invalidBinding }
+    }
+}
+
+ 
+/// Compatibility Codable conformance for clients that previously used the public model
+/// with generic encoders/decoders. This path validates the resulting model but cannot
+/// inspect original JSON bytes for duplicate keys or pre-parse resource limits; persisted
+/// Hub bindings must therefore continue to use BridgeHubBindingPersistence.decode(_:) instead.
+extension BridgeHubBinding: Codable {
+    private enum CodingKeys: String, CodingKey {
+        case desktopHubId
+        case endpoint
+        case certificateSHA256
+        case scopes
+        case enrolledAtEpochMs
+        case expiresAtEpochMs
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(
+            desktopHubId: container.decode(String.self, forKey: .desktopHubId),
+            endpoint: container.decode(String.self, forKey: .endpoint),
+            certificateSHA256: container.decode(String.self, forKey: .certificateSHA256),
+            scopes: container.decode([String].self, forKey: .scopes),
+            enrolledAtEpochMs: container.decode(Int64.self, forKey: .enrolledAtEpochMs),
+            expiresAtEpochMs: container.decode(Int64.self, forKey: .expiresAtEpochMs)
+        )
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        try validate()
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(desktopHubId, forKey: .desktopHubId)
+        try container.encode(endpoint, forKey: .endpoint)
+        try container.encode(certificateSHA256, forKey: .certificateSHA256)
+        try container.encode(scopes, forKey: .scopes)
+        try container.encode(enrolledAtEpochMs, forKey: .enrolledAtEpochMs)
+        try container.encode(expiresAtEpochMs, forKey: .expiresAtEpochMs)
     }
 }
 
