@@ -64,6 +64,41 @@ final class BridgeHubBindingTests: XCTestCase {
         ]))
     }
 
+    func testCodableDecoderPreservesFieldErrorsAndRejectsInvalidBinding() throws {
+        let encoded = String(data: try JSONEncoder().encode(binding()), encoding: .utf8)!
+        let malformedField = encoded.replacingOccurrences(
+            of: #""desktopHubId":"desktop-hub-0001""#,
+            with: #""desktopHubId":42"#
+        )
+        XCTAssertThrowsError(try JSONDecoder().decode(
+            BridgeHubBinding.self, from: Data(malformedField.utf8)
+        )) { error in
+            guard case DecodingError.typeMismatch = error else {
+                return XCTFail("Expected the original field typeMismatch, got: \(error)")
+            }
+        }
+
+        let invalidEndpoint = encoded.replacingOccurrences(
+            of: endpoint,
+            with: "https://8.8.8.8:8443/bridge/v1"
+        )
+        XCTAssertThrowsError(try JSONDecoder().decode(
+            BridgeHubBinding.self, from: Data(invalidEndpoint.utf8)
+        )) { error in
+            guard case DecodingError.dataCorrupted(let context) = error else {
+                return XCTFail("Expected model validation dataCorrupted, got: \(error)")
+            }
+            XCTAssertEqual(context.underlyingError as? BridgeHubBindingError, .invalidBinding)
+        }
+    }
+
+    func testCodableDecoderMigratesLegacyUnreservedEndpointEscapes() throws {
+        let encoded = String(data: try JSONEncoder().encode(binding()), encoding: .utf8)!
+        let legacy = encoded.replacingOccurrences(of: "/bridge/v1", with: "/b%72idge/v1")
+        let decoded = try JSONDecoder().decode(BridgeHubBinding.self, from: Data(legacy.utf8))
+        XCTAssertEqual(decoded.endpoint, endpoint)
+    }
+
     func testCanonicalizesSchemeAndHostAndProvidesTransportOrigin() throws {
         let value = try binding(endpoint: "HTTPS://192.168.1.20:8443/bridge/v1")
         XCTAssertEqual(value.endpoint, endpoint)
@@ -250,6 +285,61 @@ final class BridgeHubBindingTests: XCTestCase {
         XCTAssertThrowsError(try BridgeHubBindingPersistence.decode(JSONSerialization.data(withJSONObject: root))) { error in
             XCTAssertEqual(error as? BridgeHubBindingPersistenceError, .invalidPayload)
         }
+    }
+
+    func testPersistenceRejectsAliasesInsideNestedVersionedBinding() throws {
+        let encoded = try BridgeHubBindingPersistence.encode(binding())
+        let root = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        var nested = try XCTUnwrap(root["binding"] as? [String: Any])
+        nested["hubEndpoint"] = nested.removeValue(forKey: "endpoint")
+        let envelope: [String: Any] = [
+            "schemaVersion": BridgeHubBindingPersistence.currentSchemaVersion,
+            "binding": nested
+        ]
+        XCTAssertThrowsError(try BridgeHubBindingPersistence.decode(
+            JSONSerialization.data(withJSONObject: envelope)
+        )) { error in
+            XCTAssertEqual(error as? BridgeHubBindingPersistenceError, .invalidPayload)
+        }
+    }
+
+    func testPersistenceMigratesLegacyBindingWithRemappedJSONKeys() throws {
+        let legacy = #"{"hubId":"desktop-hub-0001","hubEndpoint":"https://192.168.1.20:8443/bridge/v1","pin":"\#(pin)","permissions":["ownership.read","project.read"],"enrolled":\#(enrolledAt),"expires":\#(enrolledAt + oneHour)}"#
+        let mapping = [
+            "hubId": "desktopHubId",
+            "hubEndpoint": "endpoint",
+            "pin": "certificateSHA256",
+            "permissions": "scopes",
+            "enrolled": "enrolledAtEpochMs",
+            "expires": "expiresAtEpochMs"
+        ]
+        let decoded = try BridgeHubBindingPersistence.decode(Data(legacy.utf8), keyMapping: mapping)
+        XCTAssertEqual(decoded, try binding())
+
+        let nested = #"{"schemaVersion":1,"binding":{"hubId":"desktop-hub-0001","hubEndpoint":"https://192.168.1.20:8443/bridge/v1","pin":"\#(pin)","permissions":["ownership.read","project.read"],"enrolled":\#(enrolledAt),"expires":\#(enrolledAt + oneHour)}}"#
+        XCTAssertEqual(
+            try BridgeHubBindingPersistence.decode(Data(nested.utf8), keyMapping: mapping),
+            try binding()
+        )
+    }
+
+    func testProductionDecoderCopiesInputBeforeJSONMaterialization() throws {
+        let original = Data(String(data: try BridgeHubBindingPersistence.encode(binding()), encoding: .utf8)!.utf8)
+        let mutableInput = NSMutableData(data: original)
+        var parserInput: Data?
+        let decoded = try BridgeHubBindingPersistence.decode(mutableInput as Data, parseJSON: { snapshot in
+            parserInput = snapshot
+            mutableInput.setData(Data("{}".utf8))
+            return try JSONSerialization.jsonObject(with: snapshot)
+        })
+        XCTAssertEqual(parserInput, original)
+        XCTAssertEqual(decoded, try binding())
+    }
+
+    func testPersistencePreservesExplicitTimestampFieldMapping() throws {
+        let decoded = try BridgeHubBindingPersistence.decode(BridgeHubBindingPersistence.encode(binding()))
+        XCTAssertEqual(decoded.enrolledAtEpochMs, enrolledAt)
+        XCTAssertEqual(decoded.expiresAtEpochMs, enrolledAt + oneHour)
     }
 
     func testPersistenceRejectsDuplicateDecodedJSONMemberNames() throws {
