@@ -621,7 +621,6 @@ class MainActivitySmokeTest {
     fun mainActivityLaunchesAndRemainsForegrounded() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         prepareUnlockedHome(context)
-        resetRecoveryJournalForUiSmokeTest(context)
         val scenario = withRecoveryLaunchGuard(context) {
             ActivityScenario.launch<MainActivity>(
                 Intent(context, MainActivity::class.java).addFlags(
