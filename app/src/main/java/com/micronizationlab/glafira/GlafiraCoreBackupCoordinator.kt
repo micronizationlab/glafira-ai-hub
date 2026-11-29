@@ -454,17 +454,36 @@ class GlafiraCoreBackupCoordinator internal constructor(
                 Files.exists(File(journal, COMMITTED_MARKER).toPath(), LinkOption.NOFOLLOW_LINKS)
         }
 
-        private fun cleanupStaleDecryptedRollbackSnapshots(cacheDir: File): Boolean =
-            cacheDir.listFiles { it.name.startsWith("glafira-rollback-recovery-") && it.name.endsWith(".tmp") }
-                ?.all { file -> runCatching {
+        private fun cleanupStaleDecryptedRollbackSnapshots(cacheDir: File): Boolean {
+            val matches = cacheDir.listFiles {
+                it.name.startsWith("glafira-rollback-recovery-") && it.name.endsWith(".tmp")
+            } ?: return false
+            var allRemoved = true
+            matches.forEach { file ->
+                val removed = runCatching {
                     val path = file.toPath()
-                    if (Files.isSymbolicLink(path)) Files.delete(path)
-                    else if (Files.exists(path, LinkOption.NOFOLLOW_LINKS)) {
-                        if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) return@runCatching false
-                        Files.delete(path)
+                    when {
+                        Files.isSymbolicLink(path) -> {
+                            Files.deleteIfExists(path)
+                            true
+                        }
+                        Files.notExists(path, LinkOption.NOFOLLOW_LINKS) -> true
+                        Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) -> {
+                            Files.delete(path)
+                            true
+                        }
+                        Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS) -> {
+                            val empty = Files.newDirectoryStream(path).use { !it.iterator().hasNext() }
+                            if (empty) Files.delete(path)
+                            empty
+                        }
+                        else -> false
                     }
-                    true
-                }.getOrDefault(false) } ?: false
+                }.getOrDefault(false)
+                if (!removed) allRemoved = false
+            }
+            return allRemoved
+        }
     }
 }
 
