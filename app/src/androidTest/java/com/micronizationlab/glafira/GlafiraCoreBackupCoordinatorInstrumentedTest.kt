@@ -315,8 +315,10 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     private fun writeRollbackOwnerMarker(
         runId: String,
         beforePublish: () -> Unit = {},
+        writeTemporary: ((FileOutputStream, ByteArray) -> Unit)? = null,
         afterTemporaryWrite: () -> Unit = {},
-        afterPublish: () -> Unit = {}
+        afterPublish: () -> Unit = {},
+        syncDirectory: (File) -> Unit = { directory -> syncMarkerDirectory(directory) }
     ) {
         val marker = rollbackOwnerMarker()
         val parent = checkNotNull(marker.parentFile)
@@ -324,16 +326,21 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val temporary = File(parent, ".${marker.name}.${UUID.randomUUID()}.tmp")
         try {
             beforePublish()
+            val markerBytes = runId.toByteArray(Charsets.UTF_8)
             FileOutputStream(temporary, false).use { output ->
-                output.write(runId.toByteArray(Charsets.UTF_8))
-                output.fd.sync()
+                if (writeTemporary != null) {
+                    writeTemporary(output, markerBytes)
+                } else {
+                    output.write(markerBytes)
+                    output.fd.sync()
+                }
             }
             afterTemporaryWrite()
             check(temporary.renameTo(marker)) { "Could not atomically publish rollback owner marker." }
             // Once renamed, keep the complete marker if the parent fsync fails. It is
             // recovery evidence, not a partial marker that may safely be discarded.
             afterPublish()
-            syncMarkerDirectory(parent)
+            syncDirectory(parent)
         } catch (error: Throwable) {
             try {
                 check(!temporary.exists() || temporary.delete()) { "Could not remove temporary owner marker." }
@@ -944,10 +951,13 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val failure = assertThrows(IOException::class.java) {
             writeRollbackOwnerMarker(
                 testRunId,
-                afterTemporaryWrite = { throw IOException("injected after temporary marker fsync") }
+                writeTemporary = { output, bytes ->
+                    output.write(bytes, 0, bytes.size / 2)
+                    throw IOException("injected during temporary marker write")
+                }
             )
         }
-        assertEquals("injected after temporary marker fsync", failure.message)
+        assertEquals("injected during temporary marker write", failure.message)
         assertFalse("Unpublished owner marker must not appear", marker.exists())
         assertTrue("Temporary marker must be removed", marker.parentFile?.listFiles { file ->
             file.name.startsWith(".${marker.name}.")
@@ -960,10 +970,10 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val failure = assertThrows(IOException::class.java) {
             writeRollbackOwnerMarker(
                 testRunId,
-                afterPublish = { throw IOException("injected after marker rename before directory fsync") }
+                syncDirectory = { throw IOException("injected during owner-marker directory fsync") }
             )
         }
-        assertEquals("injected after marker rename before directory fsync", failure.message)
+        assertEquals("injected during owner-marker directory fsync", failure.message)
         assertEquals("Published marker must remain complete for recovery", testRunId, marker.readText(Charsets.UTF_8))
         assertTrue("No temporary marker remains after atomic publication", marker.parentFile?.listFiles { file ->
             file.name.startsWith(".${marker.name}.")
