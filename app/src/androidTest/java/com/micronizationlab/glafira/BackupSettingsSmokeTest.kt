@@ -99,9 +99,10 @@ class BackupSettingsSmokeTest {
                 Intent(context, MainActivity::class.java).addFlags(
                     Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
                 )
-            ).also { awaitHomeScreen(device, context) }
+            )
         }
         try {
+            awaitHomeScreen(device, context)
             assertTrue(
                 "Settings action did not become accessible after workspace readiness",
                 device.wait(Until.hasObject(By.descContains("Открыть настройки")), 10_000)
