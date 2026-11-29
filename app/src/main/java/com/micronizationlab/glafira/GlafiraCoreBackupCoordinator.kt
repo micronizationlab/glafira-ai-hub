@@ -166,6 +166,7 @@ class GlafiraCoreBackupCoordinator internal constructor(
     }
 
     internal fun prepareRollback(passphrase: CharArray) {
+        requireSafeJournalDirectory()
         check(!marker.exists())
         if (journal.exists()) check(journal.deleteRecursively())
         check(journal.mkdirs())
@@ -251,6 +252,7 @@ class GlafiraCoreBackupCoordinator internal constructor(
         passphrase: CharArray,
         onCommitted: () -> Unit = {}
     ): GlafiraBackupRecoveryResult {
+        requireSafeJournalDirectory()
         cleanupStaleDecryptedRollbackSnapshots()
         if (Files.exists(committedMarker.toPath(), LinkOption.NOFOLLOW_LINKS)) {
             check(Files.isRegularFile(committedMarker.toPath(), LinkOption.NOFOLLOW_LINKS) &&
@@ -313,6 +315,7 @@ class GlafiraCoreBackupCoordinator internal constructor(
     }
 
     private fun publishCommittedMarker(onCommitted: () -> Unit = {}) {
+        requireSafeJournalDirectory()
         if (committedMarker.exists()) {
             syncDirectory(journal)
             onCommitted()
@@ -331,7 +334,16 @@ class GlafiraCoreBackupCoordinator internal constructor(
     }
 
     /** Idempotent after the durable commit marker; never discards that marker on partial cleanup. */
+    private fun requireSafeJournalDirectory() {
+        val path = journal.toPath()
+        if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return
+        check(!Files.isSymbolicLink(path) && Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
+            "Небезопасный каталог журнала восстановления; Core заблокирован."
+        }
+    }
+
     private fun cleanupCommittedJournal() {
+        requireSafeJournalDirectory()
         require(Files.isRegularFile(committedMarker.toPath(), LinkOption.NOFOLLOW_LINKS) &&
             !Files.isSymbolicLink(committedMarker.toPath()) &&
             committedMarker.readText(Charsets.UTF_8) == COMMITTED_VALUE
@@ -489,7 +501,11 @@ class GlafiraCoreBackupCoordinator internal constructor(
 
         fun hasCommittedRestoreCleanup(context: Context): Boolean {
             val app = context.applicationContext
-            val committed = File(File(app.noBackupFilesDir, JOURNAL_DIRECTORY), COMMITTED_MARKER)
+            val journal = File(app.noBackupFilesDir, JOURNAL_DIRECTORY)
+            if (!Files.isDirectory(journal.toPath(), LinkOption.NOFOLLOW_LINKS) ||
+                Files.isSymbolicLink(journal.toPath())
+            ) return false
+            val committed = File(journal, COMMITTED_MARKER)
             return Files.isRegularFile(committed.toPath(), LinkOption.NOFOLLOW_LINKS) &&
                 !Files.isSymbolicLink(committed.toPath()) &&
                 runCatching { committed.readText(Charsets.UTF_8) == COMMITTED_VALUE }.getOrDefault(false)
@@ -497,8 +513,14 @@ class GlafiraCoreBackupCoordinator internal constructor(
 
         fun hasInterruptedRestore(context: Context): Boolean {
             val app = context.applicationContext
-            val marker = File(File(app.noBackupFilesDir, JOURNAL_DIRECTORY), JOURNAL_MARKER)
-            val committed = File(File(app.noBackupFilesDir, JOURNAL_DIRECTORY), COMMITTED_MARKER)
+            val journal = File(app.noBackupFilesDir, JOURNAL_DIRECTORY)
+            val journalPath = journal.toPath()
+            if (Files.exists(journalPath, LinkOption.NOFOLLOW_LINKS) &&
+                (Files.isSymbolicLink(journalPath) ||
+                    !Files.isDirectory(journalPath, LinkOption.NOFOLLOW_LINKS))
+            ) return true
+            val marker = File(journal, JOURNAL_MARKER)
+            val committed = File(journal, COMMITTED_MARKER)
             if (Files.exists(marker.toPath(), LinkOption.NOFOLLOW_LINKS) ||
                 Files.exists(committed.toPath(), LinkOption.NOFOLLOW_LINKS)
             ) return true
