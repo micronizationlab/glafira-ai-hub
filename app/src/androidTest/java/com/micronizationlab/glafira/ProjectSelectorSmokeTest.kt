@@ -71,6 +71,7 @@ class ProjectSelectorSmokeTest {
                 .edit().putBoolean("biometric_enabled", false).commit()
         )
 
+        resetRecoveryJournalForUiSmokeTest(context)
         context.startActivity(
             Intent(context, MainActivity::class.java).addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
