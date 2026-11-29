@@ -273,19 +273,36 @@ class MainActivitySmokeTest {
                 }
             }
             var relaunchAttempted = false
+            var forceStopAfterPreferenceFailure = false
             assertThrows(IllegalStateException::class.java) {
-                restoreBiometricPreferenceAndRelock(context, failingPreferences, original, originalPresent) {
+                restoreBiometricPreferenceAndRelock(
+                    context,
+                    failingPreferences,
+                    original,
+                    originalPresent,
+                    forceStop = { forceStopAfterPreferenceFailure = true }
+                ) {
                     relaunchAttempted = true
                 }
             }
             assertTrue("Relaunch must still be attempted after preference commit failure", relaunchAttempted)
+            assertTrue("A failed preference restore must stop the possibly unlocked app", forceStopAfterPreferenceFailure)
             assertTrue("Failed restoration must retain the real original snapshot", state.getBoolean("pending", false))
 
+            var forceStopAfterRelaunchFailure = false
             assertThrows(IllegalStateException::class.java) {
-                restoreBiometricPreferenceAndRelock(context, preferences, original, originalPresent) {
+                restoreBiometricPreferenceAndRelock(
+                    context,
+                    preferences,
+                    original,
+                    originalPresent,
+                    forceStop = { forceStopAfterRelaunchFailure = true }
+                ) {
                     throw IllegalStateException("injected MainActivity relaunch failure")
                 }
             }
+            assertTrue("A failed task relaunch must stop the existing possibly unlocked Activity",
+                forceStopAfterRelaunchFailure)
             assertTrue("Relaunch failure must also retain the recovery snapshot", state.getBoolean("pending", false))
             recoverInterruptedBiometricPreference(context, preferences)
             assertEquals(original, preferences.getBoolean("biometric_enabled", false))
