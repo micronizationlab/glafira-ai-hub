@@ -59,11 +59,15 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         }
         val pauseContexts = mutableListOf<Context>()
         val resolvedPreferenceFiles = mutableListOf<File>()
+        val syncedPreferenceFiles = mutableListOf<File>()
         override fun pauseForRestore(context: Context) { pauseContexts += context }
         override fun safePreferencesFile(context: Context): File =
             File(File(context.applicationInfo.dataDir, "shared_prefs"), "glafira_prefs.xml").also {
                 resolvedPreferenceFiles += it
             }
+        override fun afterPreferencesFileSync(file: File) {
+            syncedPreferenceFiles += file.canonicalFile
+        }
         override fun beforeCommittedJournalCleanup() {
             if (failCommittedCleanupOnce || failCommittedCleanupCount > 0) {
                 failCommittedCleanupOnce = false
@@ -91,6 +95,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             testRunId = UUID.randomUUID().toString()
             fixtureRuntimeHooks.pauseContexts.clear()
             fixtureRuntimeHooks.pauseCount = 0
+            fixtureRuntimeHooks.resolvedPreferenceFiles.clear()
+            fixtureRuntimeHooks.syncedPreferenceFiles.clear()
             val aliasSuffix = testRunId.replace("-", "")
             rollbackCipher = GlafiraRollbackSnapshotCipher("glafira_test_rollback_$aliasSuffix")
             check(rollbackCipher.keyAlias != GlafiraRollbackSnapshotCipher.PRODUCTION_KEY_ALIAS)
