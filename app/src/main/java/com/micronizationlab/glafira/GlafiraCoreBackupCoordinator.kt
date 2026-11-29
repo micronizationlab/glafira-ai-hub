@@ -238,7 +238,10 @@ class GlafiraCoreBackupCoordinator internal constructor(
         ) {
             throw IOException("Идентификатор ключа отката повреждён; журнал сохранён.")
         }
-        return if (alias == rollbackCipher.keyAlias) rollbackCipher else GlafiraRollbackSnapshotCipher(alias)
+        if (alias != rollbackCipher.keyAlias) {
+            throw IOException("Идентификатор ключа отката не принадлежит текущему Core; журнал сохранён.")
+        }
+        return rollbackCipher
     }
 
     private fun cleanupStaleDecryptedRollbackSnapshots() {
