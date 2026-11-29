@@ -332,13 +332,27 @@ class GlafiraCoreBackupCoordinator internal constructor(
 
     /** Idempotent after the durable commit marker; never discards that marker on partial cleanup. */
     private fun cleanupCommittedJournal() {
-        val committedRollbackCipher = rollbackCipherForJournal()
         require(Files.isRegularFile(committedMarker.toPath(), LinkOption.NOFOLLOW_LINKS) &&
             !Files.isSymbolicLink(committedMarker.toPath()) &&
             committedMarker.readText(Charsets.UTF_8) == COMMITTED_VALUE
         ) {
             "Некорректная отметка завершения восстановления; журнал сохранён."
         }
+        // Validate the pending marker before deleting any rollback evidence. A dangling or
+        // redirected marker must never be interpreted as V3 ownership of a Keystore key.
+        val pendingMarkerVersion = if (Files.exists(marker.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+            check(Files.isRegularFile(marker.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+                !Files.isSymbolicLink(marker.toPath())
+            ) { "Небезопасный маркер отката; журнал завершения сохранён." }
+            marker.readText(Charsets.UTF_8).trim().also { version ->
+                require(version == "GLAFIRA_RESTORE_ROLLBACK_V2" ||
+                    version == "GLAFIRA_RESTORE_ROLLBACK_V3"
+                ) { "Неподдерживаемая версия маркера отката; журнал завершения сохранён." }
+            }
+        } else null
+        val committedRollbackCipher = if (pendingMarkerVersion == "GLAFIRA_RESTORE_ROLLBACK_V3") {
+            rollbackCipherForJournal()
+        } else null
         runtimeHooks.beforeCommittedJournalCleanup()
         // A process can die after COMMITTED is durable but before restore's finally block.
         // The portable Core JSON contains decrypted task/result fields, so committed recovery
@@ -364,10 +378,10 @@ class GlafiraCoreBackupCoordinator internal constructor(
         // Only delete a key when a V3 pending marker proves this journal used encrypted rollback.
         // If the pending marker is already gone, a previous cleanup pass already handled key
         // ownership; do not guess from the receiving coordinator's injected cipher.
-        if (marker.isFile && marker.readText(Charsets.UTF_8).trim() == "GLAFIRA_RESTORE_ROLLBACK_V3") {
-            committedRollbackCipher.deleteKey()
+        if (pendingMarkerVersion == "GLAFIRA_RESTORE_ROLLBACK_V3") {
+            checkNotNull(committedRollbackCipher).deleteKey()
         }
-        check(!marker.exists() || marker.delete()) {
+        if (pendingMarkerVersion != null) check(marker.delete()) {
             "Не удалось удалить маркер восстановления; маркер завершения сохранён."
         }
         syncDirectory(journal)
