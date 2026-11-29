@@ -17,6 +17,7 @@ import org.junit.runner.RunWith
 class ProjectSelectorSmokeTest {
     private lateinit var preferences: android.content.SharedPreferences
     private var originalBiometric = false
+    private var originalBiometricPresent = false
     private var preferenceCaptured = false
 
     @Before
@@ -24,10 +25,14 @@ class ProjectSelectorSmokeTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         UiSmokeTestPreferenceLock.acquire()
         try {
+            // Check for restore evidence before any recovery relaunch can start MainActivity.
+            // If this guard fails, preferenceCaptured remains false and @After cannot relaunch.
+            resetRecoveryJournalForUiSmokeTest(context)
             preferences = context.getSharedPreferences("glafira_prefs", android.content.Context.MODE_PRIVATE)
             recoverInterruptedBiometricPreference(context, preferences)
+            originalBiometricPresent = preferences.contains("biometric_enabled")
             originalBiometric = preferences.getBoolean("biometric_enabled", false)
-            persistOriginalBiometricPreference(context, originalBiometric)
+            persistOriginalBiometricPreference(context, originalBiometric, originalBiometricPresent)
             preferenceCaptured = true
         } catch (failure: Throwable) {
             UiSmokeTestPreferenceLock.release()
@@ -42,7 +47,8 @@ class ProjectSelectorSmokeTest {
             restoreBiometricPreferenceAndRelock(
                 InstrumentationRegistry.getInstrumentation().targetContext,
                 preferences,
-                originalBiometric
+                originalBiometric,
+                originalBiometricPresent
             )
         } finally {
             preferenceCaptured = false
@@ -53,7 +59,6 @@ class ProjectSelectorSmokeTest {
     fun homeProjectPickerShowsReadableNamesAndSwitchesBuiltInWorkspaces() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
-        resetRecoveryJournalForUiSmokeTest(context)
         deletedProjectStore(context.filesDir).write(emptySet())
         saveProjects(context, defaultProjects())
         assertTrue(
