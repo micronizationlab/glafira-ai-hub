@@ -54,14 +54,19 @@ private const val UI_SMOKE_RECOVERY_PREFS = "glafira_ui_smoke_recovery"
 
 internal fun recoverInterruptedBiometricPreference(
     context: Context,
-    preferences: android.content.SharedPreferences
+    preferences: android.content.SharedPreferences,
+    relaunch: (() -> Unit)? = null
 ) {
     val state = context.getSharedPreferences(UI_SMOKE_RECOVERY_PREFS, Context.MODE_PRIVATE)
     if (!state.getBoolean("pending", false)) return
     val original = state.getBoolean("original_biometric", false)
     // Older recovery snapshots predate the presence bit and always captured a value.
     val originalPresent = state.getBoolean("original_biometric_present", true)
-    restoreBiometricPreferenceAndRelock(context, preferences, original, originalPresent)
+    if (relaunch == null) {
+        restoreBiometricPreferenceAndRelock(context, preferences, original, originalPresent)
+    } else {
+        restoreBiometricPreferenceAndRelock(context, preferences, original, originalPresent, relaunch)
+    }
 }
 
 internal fun persistOriginalBiometricPreference(
