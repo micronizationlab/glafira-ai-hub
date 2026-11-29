@@ -174,34 +174,65 @@ class GlafiraCoreBackupCoordinator internal constructor(
 
     internal fun prepareRollback(passphrase: CharArray) {
         requireSafeJournalDirectory()
-        check(!marker.exists())
-        if (Files.exists(journal.toPath(), LinkOption.NOFOLLOW_LINKS)) deleteTreeWithoutFollowingLinks(journal.toPath())
-        check(journal.mkdirs())
+        check(!Files.exists(marker.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+            !Files.exists(committedMarker.toPath(), LinkOption.NOFOLLOW_LINKS)
+        ) { "Незавершённый журнал восстановления должен быть обработан до подготовки нового отката." }
+        if (Files.exists(journal.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+            deleteTreeWithoutFollowingLinks(journal.toPath())
+        }
+
+        // Never expose a partially written journal at the live recovery path. A process
+        // death before the atomic rename leaves only an inert staging directory; recovery
+        // continues to see either no journal or a complete V3 journal with all evidence.
+        val stagingJournal = File(
+            app.noBackupFilesDir,
+            ".$JOURNAL_DIRECTORY.staging-${UUID.randomUUID()}"
+        )
+        check(stagingJournal.mkdir()) { "Не удалось создать временный каталог журнала отката." }
+        val rollbackKeyExistedBefore = rollbackCipher.keyExists()
+        var published = false
         try {
-            writeRollbackKeyAlias()
+            writeRollbackKeyAlias(stagingJournal)
+            val stagedDatabase = File(stagingJournal, "database.db")
             synchronized(taskStore) {
                 val consistentDatabase = taskStore.prepareConsistentSnapshotSource()
                 sync(consistentDatabase)
-                rollbackCipher.encrypt(consistentDatabase, safetyDatabase)
+                rollbackCipher.encrypt(consistentDatabase, stagedDatabase)
             }
-            sync(safetyDatabase)
+            sync(stagedDatabase)
             val archive = BackupArchive.create(app, passphrase)
-            try { archive.copyTo(safetyArchive, overwrite = false); sync(safetyArchive) }
-            finally { archive.delete() }
-            val pendingMarker = File(journal, "$JOURNAL_MARKER.tmp")
-            FileOutputStream(pendingMarker).use {
-                it.write("GLAFIRA_RESTORE_ROLLBACK_V3".toByteArray(Charsets.UTF_8)); it.fd.sync()
+            val stagedArchive = File(stagingJournal, "files.glb")
+            try {
+                archive.copyTo(stagedArchive, overwrite = false)
+                sync(stagedArchive)
+            } finally {
+                archive.delete()
             }
-            check(pendingMarker.renameTo(marker))
-            syncDirectory(journal)
+            val pendingMarker = File(stagingJournal, "$JOURNAL_MARKER.tmp")
+            FileOutputStream(pendingMarker).use {
+                it.write("GLAFIRA_RESTORE_ROLLBACK_V3".toByteArray(Charsets.UTF_8))
+                it.fd.sync()
+            }
+            check(pendingMarker.renameTo(File(stagingJournal, JOURNAL_MARKER)))
+            syncDirectory(stagingJournal)
+            check(stagingJournal.renameTo(journal)) {
+                "Не удалось атомарно опубликовать полный журнал восстановления."
+            }
+            published = true
             syncDirectory(app.noBackupFilesDir)
         } catch (error: Exception) {
-            if (!marker.exists()) {
+            if (!published) {
                 try {
-                    deleteTreeWithoutFollowingLinks(journal.toPath())
-                    // No pending marker means live files were never replaced; once the
-                    // partial journal is gone its writer-specific Keystore key is disposable.
-                    rollbackCipher.deleteKey()
+                    if (Files.exists(stagingJournal.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                        deleteTreeWithoutFollowingLinks(stagingJournal.toPath())
+                    }
+                    // Do not delete a pre-existing alias: another interrupted staging
+                    // generation may still own it. A newly created key is safe to discard.
+                    if (!rollbackKeyExistedBefore &&
+                        !Files.exists(journal.toPath(), LinkOption.NOFOLLOW_LINKS)
+                    ) {
+                        rollbackCipher.deleteKey()
+                    }
                 } catch (cleanup: Exception) {
                     error.addSuppressed(cleanup)
                 }
@@ -210,16 +241,17 @@ class GlafiraCoreBackupCoordinator internal constructor(
         }
     }
 
-    private fun writeRollbackKeyAlias() {
-        val temporary = File(journal, "rollback-key-alias.tmp")
+    private fun writeRollbackKeyAlias(directory: File) {
+        val aliasMarker = File(directory, "rollback-key-alias")
+        val temporary = File(directory, "rollback-key-alias.tmp")
         FileOutputStream(temporary).use { output ->
             output.write(rollbackCipher.keyAlias.toByteArray(Charsets.UTF_8))
             output.fd.sync()
         }
-        check(temporary.renameTo(rollbackKeyAliasMarker)) {
+        check(temporary.renameTo(aliasMarker)) {
             "Не удалось сохранить идентификатор ключа отката."
         }
-        syncDirectory(journal)
+        syncDirectory(directory)
     }
 
     private fun rollbackCipherForJournal(): GlafiraRollbackSnapshotCipher {
