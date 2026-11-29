@@ -78,12 +78,13 @@ final class BridgeHubBindingTests: XCTestCase {
             }
         }
 
-        let invalidEndpoint = encoded.replacingOccurrences(
-            of: endpoint,
-            with: "https://8.8.8.8:8443/bridge/v1"
-        )
+        var invalidObject = try XCTUnwrap(JSONSerialization.jsonObject(
+            with: Data(encoded.utf8)
+        ) as? [String: Any])
+        invalidObject["endpoint"] = "https://8.8.8.8:8443/bridge/v1"
+        let invalidEndpoint = try JSONSerialization.data(withJSONObject: invalidObject)
         XCTAssertThrowsError(try JSONDecoder().decode(
-            BridgeHubBinding.self, from: Data(invalidEndpoint.utf8)
+            BridgeHubBinding.self, from: invalidEndpoint
         )) { error in
             guard case DecodingError.dataCorrupted(let context) = error else {
                 return XCTFail("Expected model validation dataCorrupted, got: \(error)")
@@ -289,8 +290,8 @@ final class BridgeHubBindingTests: XCTestCase {
 
     func testPersistenceRejectsAliasesInsideNestedVersionedBinding() throws {
         let encoded = try BridgeHubBindingPersistence.encode(binding())
-        let root = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
-        var nested = try XCTUnwrap(root["binding"] as? [String: Any])
+        var nested = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        nested.removeValue(forKey: "schemaVersion")
         nested["hubEndpoint"] = nested.removeValue(forKey: "endpoint")
         let envelope: [String: Any] = [
             "schemaVersion": BridgeHubBindingPersistence.currentSchemaVersion,
