@@ -1932,6 +1932,38 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
+    fun committedCleanupNeverDeletesKeyThroughSymlinkedPendingMarker() = runBlocking {
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal").apply { check(mkdirs()) }
+        val committed = File(journal, "restore.committed").apply {
+            writeText("GLAFIRA_RESTORE_COMMITTED_V1")
+        }
+        val pending = File(journal, "restore.pending")
+        val missingTarget = File(context.cacheDir, "missing-pending-marker-target-$testRunId")
+        val source = File(context.cacheDir, "pending-marker-key-$testRunId").apply {
+            writeText("unrelated key material")
+        }
+        val encrypted = File(context.cacheDir, "pending-marker-key-$testRunId.enc")
+        val safetyArchive = File(journal, "files.glb").apply { writeText("must-remain") }
+        val safetyDatabase = File(journal, "database.db").apply { writeText("must-remain") }
+        try {
+            rollbackCipher.encrypt(source, encrypted)
+            Files.createSymbolicLink(pending.toPath(), missingTarget.toPath())
+            assertThrows(IllegalStateException::class.java) {
+                runBlocking { isolatedCoordinator().recover(charArrayOf()) }
+            }
+            assertTrue("Cleanup must not delete a key when the pending marker is redirected", rollbackCipher.keyExists())
+            assertTrue(safetyArchive.isFile && safetyDatabase.isFile)
+            assertTrue(committed.isFile && Files.isSymbolicLink(pending.toPath()))
+        } finally {
+            if (Files.isSymbolicLink(pending.toPath())) Files.delete(pending.toPath())
+            if (journal.exists()) check(journal.deleteRecursively())
+            rollbackCipher.deleteKey()
+            source.delete()
+            encrypted.delete()
+        }
+    }
+
+    @Test
     fun danglingCommittedMarkerRemainsFailClosedRecoveryEvidence() = runBlocking {
         val journal = File(context.noBackupFilesDir, "glafira-restore-journal").apply { check(mkdirs()) }
         val committed = File(journal, "restore.committed")
