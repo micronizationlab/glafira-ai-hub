@@ -2268,7 +2268,11 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             val verification = coordinator.restore(archive, passphrase)
 
             assertNotNull(verification)
-            assertEquals(1, fixtureRuntimeHooks.commitMarkerDirectorySyncAttempts)
+            assertEquals(
+                "The failed publication fsync must be followed by one successful recovery fsync",
+                2,
+                fixtureRuntimeHooks.commitMarkerDirectorySyncAttempts
+            )
             assertFalse("Recovery must re-fsync and remove the committed marker before success",
                 GlafiraCoreBackupCoordinator.hasCommittedRestoreCleanup(context))
             assertFalse("No interrupted restore may remain after the re-confirmed commit",
