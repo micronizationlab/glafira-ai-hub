@@ -120,7 +120,7 @@ A workstream must never disappear from a cycle merely because it is deferred, ha
 The coordinator publishes the same 11-lane cycle matrix required by the WBS standard and execution control: for every lane, owner direction/WBS ID, ready queue, active work item, executor, artifact/PR, numeric planned/started/DONE/blocked/in-review/CI-passed/merged/post-merge-verified counts, exact evidence and next action. A blank lane or a lane described only as "deferred" is a failed dispatch cycle.
 
 
-## 8. Mandatory finding → correction → verification trace (all workstreams)
+## 10. Mandatory finding → correction → verification trace (all workstreams)
 
 This rule is universal. It applies to every finding from code review, CI, tests, security scans, manual inspection, user reports, production incidents, documentation review and helper submissions across all eleven workstreams. No finding may be treated as closed merely because a comment was resolved or a commit was created.
 
