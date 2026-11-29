@@ -19,17 +19,27 @@ class ProjectSelectorSmokeTest {
     private var originalBiometric = false
     private var originalBiometricPresent = false
     private var preferenceCaptured = false
+    private var projectStoresCaptured = false
+    private var originalProjects: List<Project> = emptyList()
+    private var originalDeletedProjects: Set<String> = emptySet()
+    private var originalGlafiraPreferences: Map<String, Any?> = emptyMap()
 
     @Before
     fun captureBiometricPreference() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         UiSmokeTestPreferenceLock.acquire()
         try {
-            // Check for restore evidence before any recovery relaunch can start MainActivity.
-            // If this guard fails, preferenceCaptured remains false and @After cannot relaunch.
+            // Recover a previously persisted biometric snapshot before capturing the real
+            // preference state for this test. No Activity is launched from this setup hook.
             resetRecoveryJournalForUiSmokeTest(context)
             preferences = context.getSharedPreferences("glafira_prefs", android.content.Context.MODE_PRIVATE)
             recoverInterruptedBiometricPreference(context, preferences)
+            originalProjects = loadProjects(context)
+            originalDeletedProjects = deletedProjectStore(context.filesDir).read()
+            originalGlafiraPreferences = preferences.all.mapValues { (_, value) ->
+                if (value is Set<*>) value.toSet() else value
+            }
+            projectStoresCaptured = true
             originalBiometricPresent = preferences.contains("biometric_enabled")
             originalBiometric = preferences.getBoolean("biometric_enabled", false)
             persistOriginalBiometricPreference(context, originalBiometric, originalBiometricPresent)
@@ -51,8 +61,31 @@ class ProjectSelectorSmokeTest {
                 originalBiometricPresent
             )
         } finally {
-            preferenceCaptured = false
-            UiSmokeTestPreferenceLock.release()
+            try {
+                if (projectStoresCaptured) {
+                    val context = InstrumentationRegistry.getInstrumentation().targetContext
+                    saveProjects(context, originalProjects)
+                    deletedProjectStore(context.filesDir).write(originalDeletedProjects)
+                    val editor = preferences.edit().clear()
+                    originalGlafiraPreferences.forEach { (key, value) ->
+                        when (value) {
+                            is String -> editor.putString(key, value)
+                            is Boolean -> editor.putBoolean(key, value)
+                            is Int -> editor.putInt(key, value)
+                            is Long -> editor.putLong(key, value)
+                            is Float -> editor.putFloat(key, value)
+                            is Set<*> -> editor.putStringSet(key, value.filterIsInstance<String>().toSet())
+                            null -> editor.remove(key)
+                            else -> error("Unsupported SharedPreferences value for $key")
+                        }
+                    }
+                    check(editor.commit()) { "Could not restore the original project preferences after UI smoke test." }
+                }
+            } finally {
+                projectStoresCaptured = false
+                preferenceCaptured = false
+                UiSmokeTestPreferenceLock.release()
+            }
         }
     }
     @Test
@@ -71,15 +104,16 @@ class ProjectSelectorSmokeTest {
                 .edit().putBoolean("biometric_enabled", false).commit()
         )
 
-        resetRecoveryJournalForUiSmokeTest(context)
-        context.startActivity(
-            Intent(context, MainActivity::class.java).addFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
-            )
-        )
         val device = UiDevice.getInstance(instrumentation)
         val personalSelector = By.desc("Выбрать проект: Личное")
-        awaitHomeScreen(device, context)
+        withRecoveryLaunchGuard(context) {
+            context.startActivity(
+                Intent(context, MainActivity::class.java).addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+                )
+            )
+            awaitHomeScreen(device, context)
+        }
         assertTrue(
             "Home screen did not expose the active Personal project selector",
             device.wait(Until.hasObject(personalSelector), 10_000)
