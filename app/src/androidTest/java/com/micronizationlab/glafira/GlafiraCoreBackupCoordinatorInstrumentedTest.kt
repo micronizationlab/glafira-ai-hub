@@ -2132,7 +2132,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             registerFixtureKeyAlias(unrelatedAlias, testRunId)
 
             assertThrows(IOException::class.java) {
-                isolatedCoordinator().recover(charArrayOf())
+                runBlocking { isolatedCoordinator().recover(charArrayOf()) }
             }
             assertTrue("An alias outside the active Core identity must not be deleted", unrelatedCipher.keyExists())
             assertTrue(pending.isFile && committed.isFile && aliasMarker.isFile)
