@@ -714,7 +714,7 @@ GitHub ruleset `Protect main` (ID `27810315`) was inspected. It is active and en
 
 This section is the canonical execution-ledger reservation for the two design leaves registered in the hierarchical WBS standard above. It is a design-only fallback; it does not authorize provider runtime or Token/GCU execution.
 
-### Workstream 10 — Multi-AI selector UX
+### Owner direction 10 — Multi-AI selector UX
 - **Work Item / leaf / parent / tracker:** `GLAFIRA-S000-W06` / `1.10.1.1.1.1.1` / `1.10.1.1.1.1` / issue #680, umbrella #672.
 - **Exclusive artifact path:** `docs/design/MULTI_AI_SELECTOR_UX.md` only.
 - **Executor / reviewer:** GLAFIRA coordinator is active author and delivery owner; independent CodeRabbit/Proofline review; owner gives final design acceptance. Amazon Q is optional secondary review only, not the assigned executor.
@@ -722,7 +722,7 @@ This section is the canonical execution-ledger reservation for the two design le
 - **Numbered procedure:** (1) inventory provider/model capabilities and verified availability; (2) define global/project/chat/task selection scopes; (3) specify ACTIVE, AVAILABLE, DISCONNECTED, UNAVAILABLE, RATE_LIMITED, QUOTA_EXHAUSTED, AUTH_REQUIRED and GRANT_REQUIRED states; (4) classify requested context and data before selection; (5) disclose provider, model, data classes, context scope, cost/unknown price, retention/region only when verified, and fallback destinations before send; (6) make fallback opt-in and block any provider lacking a matching owner grant; (7) define retry, cancellation, unknown-outcome and partial Council-result behavior; (8) define credential vault boundary, revocation and accessibility; (9) create screen inventory and state/acceptance matrix; (10) independent review, correct all findings and request owner design acceptance.
 - **Acceptance:** one standalone UX specification; no dispatch without a current owner grant for the requested data class; no silent cross-provider fallback; no unverified capability/pricing/retention claims; unknown outcomes are reconciled before retry; accessibility/small-screen behavior and all error/empty/loading states documented. No provider runtime, API keys, routing, billing or data-sharing implementation is authorized.
 
-### Workstream 11 — Token/GCU owner experience
+### Owner direction 11 — Token/GCU owner experience
 - **Work Item / leaf / parent / tracker:** `GLAFIRA-S000-W07` / `1.9.1.1.1.1.1` / `1.9.1.1.1.1` / issue #767, umbrella #672.
 - **Exclusive artifact path:** `docs/design/TOKEN_GCU_UX.md` only.
 - **Executor / reviewer:** GLAFIRA coordinator is active author and delivery owner; independent CodeRabbit/Proofline review; owner gives final design/economic-policy acceptance. Amazon Q is optional secondary review only, not the assigned executor.
@@ -733,7 +733,7 @@ This section is the canonical execution-ledger reservation for the two design le
 ### Shared execution gates
 - Both leaves are independent siblings; neither is a predecessor of the other. Each has one exclusive artifact path and one focused implementation PR.
 - At every cycle start, scan all eleven lanes. These P4 design leaves remain `QUEUED_PRIORITY` while dependency-ready P1 Core, P2 Backup & Recovery, P3 Bridge/Desktop or required CI/security acceptance/review/merge/post-merge work is ready. A design leaf may start only when no equal/higher-priority ready work remains or the owner explicitly grants a priority exception. No such exception is recorded here.
-- This PR records the canonical WBS leaves and execution-ledger reservations. After this reservation merges to Main, create one separate exact-SHA pin amendment per artifact. The pin records the Main SHA containing the merged reservation, executor, reviewer, exclusive path, dependencies and acceptance. Merge the pin before creating the implementation branch or editing the artifact. The pin's own merge is expected and does not trigger another pin; refresh only for an incompatible Main change after the pin merge and before branch creation (overlapping ownership or changed acceptance boundary).
+- This PR records the canonical WBS leaves and execution-ledger reservations. After the reservation merges to Main, re-read Main and create each independent implementation branch from that exact current SHA. The implementation PR records its base SHA, reservation merge SHA, owner direction, WBS leaf, executor, reviewer, exclusive path, dependencies and acceptance. No separate pin-amendment PR is required; refresh only the affected implementation branch if Main changes incompatibly before merge.
 - The reservation PR itself does not count as design artifact completion. No bot label, assignment, review or promise counts as execution evidence. Both leaves remain OPEN until artifact, independent review, owner acceptance and post-merge verification are complete.
 
 
