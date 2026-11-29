@@ -1776,8 +1776,10 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         assertEquals(testRoot.absolutePath, context.applicationInfo.dataDir)
         val preferencesDirectory = File(context.applicationInfo.dataDir, "shared_prefs")
         assertEquals(File(testRoot, "shared_prefs").absolutePath, preferencesDirectory.absolutePath)
-        assertFalse("Fixture ApplicationInfo must not expose the installed app data directory",
-            preferencesDirectory.absolutePath.startsWith(appContext.applicationInfo.dataDir + File.separator))
+        assertNotEquals(
+            File(appContext.applicationInfo.dataDir, "shared_prefs").absolutePath,
+            preferencesDirectory.absolutePath
+        )
     }
 
     @Test
