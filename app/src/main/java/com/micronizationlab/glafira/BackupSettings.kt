@@ -327,10 +327,17 @@ fun BackupSettingsSection() {
                         busy = true
                         scope.launch {
                             try {
-                                withContext(Dispatchers.IO) {
+                                val recoveryResult = withContext(Dispatchers.IO) {
                                     withCoreBackupCoordinator(context) { it.recover(recoveryPassphrase) }
                                 }
-                                status = "Откат завершён. Можно продолжить работу."
+                                status = when (recoveryResult) {
+                                    GlafiraBackupRecoveryResult.ROLLBACK_COMPLETED ->
+                                        "Откат завершён. Можно продолжить работу."
+                                    GlafiraBackupRecoveryResult.COMMITTED_CLEANUP_COMPLETED ->
+                                        "Очистка журнала завершена. Восстановленные данные сохранены; можно продолжить работу."
+                                    GlafiraBackupRecoveryResult.NO_RECOVERY_NEEDED ->
+                                        "Незавершённое восстановление не найдено."
+                                }
                             } catch (error: Exception) {
                                 status = "Ошибка отката: ${error.message}"
                             } finally {
@@ -338,7 +345,10 @@ fun BackupSettingsSection() {
                                 busy = false
                             }
                         }
-                    }, enabled = !busy && passphrase.length >= 12, modifier = Modifier.fillMaxWidth()) {
+                    }, enabled = !busy && (
+                        GlafiraCoreBackupCoordinator.hasCommittedRestoreCleanup(context) ||
+                            passphrase.length >= 12
+                        ), modifier = Modifier.fillMaxWidth()) {
                         Text("Завершить прерванное восстановление")
                     }
                 }
