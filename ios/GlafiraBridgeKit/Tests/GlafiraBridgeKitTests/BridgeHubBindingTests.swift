@@ -113,6 +113,8 @@ final class BridgeHubBindingTests: XCTestCase {
         ]
         let value = try binding(scopes: supported)
         XCTAssertEqual(value.scopes, supported.sorted())
+        let persisted = try BridgeHubBindingPersistence.encode(value)
+        XCTAssertEqual(try BridgeHubBindingPersistence.decode(persisted).scopes, supported.sorted())
     }
 
     func testRejectsTimestampOutsideWindowsDateTimeOffsetRange() {
@@ -137,10 +139,9 @@ final class BridgeHubBindingTests: XCTestCase {
 
     func testPersistenceReadsLegacyCodableRootAndWritesVersionedEnvelope() throws {
         let original = try binding()
-        let current = try BridgeHubBindingPersistence.encode(original)
-        let envelope = try XCTUnwrap(JSONSerialization.jsonObject(with: current) as? [String: Any])
-        let legacyObject = try XCTUnwrap(envelope["binding"] as? [String: Any])
-        let legacyData = try JSONSerialization.data(withJSONObject: legacyObject, options: [.sortedKeys])
+        // Pin the former Codable wire keys independently of the current writer.
+        let legacyJSON = #"{"desktopHubId":"desktop-hub-0001","endpoint":"\#(endpoint)","certificateSHA256":"\#(pin)","scopes":["ownership.read","project.read"],"enrolledAtEpochMs":\#(enrolledAt),"expiresAtEpochMs":\#(enrolledAt + oneHour)}"#
+        let legacyData = Data(legacyJSON.utf8)
 
         XCTAssertEqual(try BridgeHubBindingPersistence.decode(legacyData), original)
 
@@ -216,6 +217,11 @@ final class BridgeHubBindingTests: XCTestCase {
         XCTAssertThrowsError(try BridgeHubBindingPersistence.decode(JSONSerialization.data(withJSONObject: envelope))) { error in
             XCTAssertEqual(error as? BridgeHubBindingPersistenceError, .invalidPayload)
         }
+
+        envelope["schemaVersion"] = true
+        XCTAssertThrowsError(try BridgeHubBindingPersistence.decode(JSONSerialization.data(withJSONObject: envelope))) { error in
+            XCTAssertEqual(error as? BridgeHubBindingPersistenceError, .invalidPayload)
+        }
     }
 
     func testPersistenceRejectsInt64MaxTimestampAsInvalidBindingWithoutDoubleRounding() throws {
@@ -249,7 +255,8 @@ final class BridgeHubBindingTests: XCTestCase {
             validJSON.replacingOccurrences(of: "\"enrolledAtEpochMs\":\(enrolledAt)", with: "\"enrolledAtEpochMs\":\(enrolledAt).0"),
             validJSON.replacingOccurrences(of: "\"expiresAtEpochMs\":\(expiresAt)", with: "\"expiresAtEpochMs\":\(expiresAt)e0"),
             validJSON.replacingOccurrences(of: "\"schemaVersion\":1", with: "\"schemaVersion\":1E+0"),
-            validJSON.replacingOccurrences(of: "\"enrolledAtEpochMs\":\(enrolledAt)", with: "\"enrolledAtEpochMs\":\(enrolledAt).000")
+            validJSON.replacingOccurrences(of: "\"enrolledAtEpochMs\":\(enrolledAt)", with: "\"enrolledAtEpochMs\":\(enrolledAt).000"),
+            validJSON.replacingOccurrences(of: "\"enrolledAtEpochMs\":\(enrolledAt)", with: "\"enrolledAtEpochMs\":9223372036854775808")
         ]
         for payload in invalidVariants {
             XCTAssertThrowsError(try BridgeHubBindingPersistence.decode(Data(payload.utf8))) { error in
@@ -286,11 +293,25 @@ final class BridgeHubBindingTests: XCTestCase {
         XCTAssertThrowsError(try BridgeHubBindingPersistence.validatePayloadSize(oneByteOver)) { error in
             XCTAssertEqual(error as? BridgeHubBindingPersistenceError, .payloadTooLarge)
         }
+        var snapshotCreated = false
+        XCTAssertThrowsError(try BridgeHubBindingPersistence.decode(oneByteOver, makeSnapshot: { input in
+            snapshotCreated = true
+            return input
+        })) { error in
+            XCTAssertEqual(error as? BridgeHubBindingPersistenceError, .payloadTooLarge)
+        }
+        XCTAssertFalse(snapshotCreated, "Oversized input must be rejected before creating an owned snapshot")
 
         let atLimit = String(repeating: "[", count: 16) + "0" + String(repeating: "]", count: 16)
         let overLimit = String(repeating: "[", count: 17) + "0" + String(repeating: "]", count: 17)
         XCTAssertNoThrow(try BridgeHubBindingPersistence.validateJSONStructure(Data(atLimit.utf8)))
         XCTAssertThrowsError(try BridgeHubBindingPersistence.validateJSONStructure(Data(overLimit.utf8))) { error in
+            XCTAssertEqual(error as? BridgeHubBindingPersistenceError, .payloadTooDeep)
+        }
+        let objectAtLimit = String(repeating: #"{"k":"#, count: 16) + "0" + String(repeating: "}", count: 16)
+        let objectOverLimit = String(repeating: #"{"k":"#, count: 17) + "0" + String(repeating: "}", count: 17)
+        XCTAssertNoThrow(try BridgeHubBindingPersistence.validateJSONStructure(Data(objectAtLimit.utf8)))
+        XCTAssertThrowsError(try BridgeHubBindingPersistence.validateJSONStructure(Data(objectOverLimit.utf8))) { error in
             XCTAssertEqual(error as? BridgeHubBindingPersistenceError, .payloadTooDeep)
         }
 
@@ -366,6 +387,15 @@ final class BridgeHubBindingTests: XCTestCase {
             XCTAssertEqual(error as? BridgeHubBindingPersistenceError, .invalidPayload)
         }
 
+        var invalidUTF8Duplicate = Data(validJSON.utf8)
+        let originalMember = Data(#""desktopHubId":"desktop-hub-0001""#.utf8)
+        let memberRange = try XCTUnwrap(invalidUTF8Duplicate.range(of: originalMember))
+        let duplicatePrefix = Data(#""desktopHubId":"desktop-hub-0001","desktopHubId":""#.utf8)
+        invalidUTF8Duplicate.replaceSubrange(memberRange, with: duplicatePrefix + Data([0xFF, 0x22]))
+        XCTAssertThrowsError(try BridgeHubBindingPersistence.decode(invalidUTF8Duplicate)) { error in
+            XCTAssertEqual(error as? BridgeHubBindingPersistenceError, .invalidPayload)
+        }
+
         let leadingZeroDuplicate = validJSON.replacingOccurrences(
             of: #""desktopHubId":"desktop-hub-0001""#,
             with: #""desktopHubId":"desktop-hub-0001","desktopHubId":01"#
@@ -408,4 +438,18 @@ final class BridgeHubBindingTests: XCTestCase {
         }
     }
 
+
+    func testLegacyMigrationCanonicalizesUnreservedEndpointEscapesAndRejectsReservedAliases() throws {
+        let legacyJSON = #"{"desktopHubId":"desktop-hub-0001","endpoint":"https://192.168.1.20:8443/%62ridge/%76%31","certificateSHA256":"\#(pin)","scopes":["ownership.read","project.read"],"enrolledAtEpochMs":\#(enrolledAt),"expiresAtEpochMs":\#(enrolledAt + oneHour)}"#
+        let migrated = try BridgeHubBindingPersistence.decode(Data(legacyJSON.utf8))
+        XCTAssertEqual(migrated.endpoint, endpoint)
+
+        let reservedAlias = legacyJSON.replacingOccurrences(
+            of: "/%62ridge/%76%31",
+            with: "/bridge%2Fv1"
+        )
+        XCTAssertThrowsError(try BridgeHubBindingPersistence.decode(Data(reservedAlias.utf8))) { error in
+            XCTAssertEqual(error as? BridgeHubBindingError, .invalidBinding)
+        }
+    }
 }
