@@ -825,7 +825,14 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                     kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
                         withFixtureLocks {
                             val marker = rollbackOwnerMarker()
-                            if (marker.isFile && marker.readText(Charsets.UTF_8) == runId) {
+                            check(hasNoSymbolicLinkComponents(
+                                marker.toPath(), testRoot.toPath()
+                            ) && !Files.isSymbolicLink(marker.toPath())) {
+                                "Refusing to trust a rollback owner marker through a symbolic-link path."
+                            }
+                            if (Files.isRegularFile(marker.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+                                marker.readText(Charsets.UTF_8) == runId
+                            ) {
                                 val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
                                 val journalPath = journal.toPath().toAbsolutePath().normalize()
                                 val fixtureRootPath = testRoot.toPath().toAbsolutePath().normalize()
@@ -845,7 +852,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                     check(Files.isDirectory(journalPath, LinkOption.NOFOLLOW_LINKS)) {
                                         "Refusing to clean a non-directory rollback journal."
                                     }
-                                    check(Files.isRegularFile(journalOwner.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+                                    check(hasNoSymbolicLinkComponents(journalOwner.toPath(), fixtureRootPath) &&
+                                        Files.isRegularFile(journalOwner.toPath(), LinkOption.NOFOLLOW_LINKS) &&
                                         !Files.isSymbolicLink(journalOwner.toPath()) &&
                                         journalOwner.readText(Charsets.UTF_8) == runId
                                     ) {
@@ -1585,6 +1593,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val writer = GlafiraCoreBackupCoordinator(context, store, writerCipher, fixtureRuntimeHooks)
         val reader = GlafiraCoreBackupCoordinator(context, store, readerCipher, fixtureRuntimeHooks)
         val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
+        var recoverySucceeded = false
         try {
             store.enqueue(task("writer-alias-before"))
             writer.prepareRollback(passphrase)
@@ -1598,6 +1607,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             store.enqueue(task("writer-alias-after"))
 
             reader.recover(passphrase)
+            recoverySucceeded = true
 
             assertTrue("The snapshot created by the writer coordinator is restored",
                 store.getTask("writer-alias-before") != null)
@@ -1608,9 +1618,14 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             assertTrue("Recovery must preserve the unrelated reader key", readerCipher.keyExists())
             assertFalse(journal.exists())
         } finally {
-            check(!journal.exists() || journal.deleteRecursively())
-            writerCipher.deleteKey()
-            readerCipher.deleteKey()
+            // If recovery failed with a journal still present, retain the writer key and
+            // all ownership markers so the failure can be inspected and retried.
+            if (recoverySucceeded && !journal.exists()) {
+                writerCipher.deleteKey()
+                readerCipher.deleteKey()
+                clearFixtureKeyAliasOwner(writerCipher.keyAlias, testRunId)
+                clearFixtureKeyAliasOwner(readerCipher.keyAlias, testRunId)
+            }
             passphrase.fill(0.toChar())
         }
     }
