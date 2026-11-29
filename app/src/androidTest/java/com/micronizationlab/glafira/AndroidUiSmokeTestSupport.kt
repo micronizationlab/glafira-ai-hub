@@ -45,18 +45,18 @@ internal fun awaitHomeScreen(
     val hierarchyFile = File(context.cacheDir, "android-ui-smoke-window-hierarchy.xml")
     val dumpFailure = runCatching { device.dumpWindowHierarchy(hierarchyFile) }.exceptionOrNull()
     val hierarchy = if (dumpFailure != null) {
-        "<dump failed: \${dumpFailure.javaClass.simpleName}: \${dumpFailure.message}>"
+        "<dump failed: ${dumpFailure.javaClass.simpleName}: ${dumpFailure.message}>"
     } else {
         runCatching { hierarchyFile.readText(Charsets.UTF_8).take(12_000) }
-            .getOrElse { "<read failed: \${it.javaClass.simpleName}: \${it.message}>" }
+            .getOrElse { "<read failed: ${it.javaClass.simpleName}: ${it.message}>" }
     }
     val recovery = runCatching {
         GlafiraCoreBackupCoordinator.hasInterruptedRestore(context).toString()
-    }.getOrElse { "error:\${it.javaClass.simpleName}:\${it.message}" }
+    }.getOrElse { "error:${it.javaClass.simpleName}:${it.message}" }
     val biometric = runCatching { isBiometricEnabled(context).toString() }
-        .getOrElse { "error:\${it.javaClass.simpleName}:\${it.message}" }
+        .getOrElse { "error:${it.javaClass.simpleName}:${it.message}" }
     error(
-        "GLAFIRA home screen did not open; selector=\$selectorDescription; " +
-            "recovery=\$recovery; biometric=\$biometric; hierarchy=\$hierarchy"
+        "GLAFIRA home screen did not open; selector=$selectorDescription; " +
+            "recovery=$recovery; biometric=$biometric; hierarchy=$hierarchy"
     )
 }
