@@ -211,18 +211,34 @@ public enum BridgeHubBindingPersistence {
             // Reject oversized input before allocating an owned copy, then validate and
             // parse one bounded snapshot so mutable backing storage cannot race the parser.
             try validatePayloadSize(data)
-            let ownedData = Data(Array(data))
+            let ownedData = data.withUnsafeBytes { buffer in
+                buffer.isEmpty ? Data() : Data(bytes: buffer.baseAddress!, count: buffer.count)
+            }
             try validatePayloadSize(ownedData)
             try validateJSONStructure(ownedData)
-            guard let envelope = try JSONSerialization.jsonObject(with: ownedData) as? [String: Any],
-                  Set(envelope.keys) == Set(["schemaVersion", "binding"]),
-                  integerValue(envelope["schemaVersion"]) == 1,
-                  let object = envelope["binding"] as? [String: Any],
-                  Set(object.keys) == Set([
-                    "desktopHubId", "endpoint", "certificateSHA256", "scopes",
-                    "enrolledAtEpochMs", "expiresAtEpochMs"
-                  ]),
-                  let desktopHubId = object["desktopHubId"] as? String,
+            guard let root = try JSONSerialization.jsonObject(with: ownedData) as? [String: Any] else {
+                throw BridgeHubBindingPersistenceError.invalidPayload
+            }
+            let bindingKeys: Set<String> = [
+                "desktopHubId", "endpoint", "certificateSHA256", "scopes",
+                "enrolledAtEpochMs", "expiresAtEpochMs"
+            ]
+            let object: [String: Any]
+            if Set(root.keys) == Set(["schemaVersion", "binding"]) {
+                guard integerValue(root["schemaVersion"]) == Int64(currentSchemaVersion),
+                      let versionedBinding = root["binding"] as? [String: Any],
+                      Set(versionedBinding.keys) == bindingKeys else {
+                    throw BridgeHubBindingPersistenceError.invalidPayload
+                }
+                object = versionedBinding
+            } else if Set(root.keys) == bindingKeys {
+                // Read the former Codable root-object format for upgrade compatibility.
+                // New writes always use the versioned envelope above.
+                object = root
+            } else {
+                throw BridgeHubBindingPersistenceError.invalidPayload
+            }
+            guard let desktopHubId = object["desktopHubId"] as? String,
                   let endpoint = object["endpoint"] as? String,
                   let certificateSHA256 = object["certificateSHA256"] as? String,
                   let scopes = object["scopes"] as? [String],
@@ -352,7 +368,14 @@ private struct StrictJSONStructureValidator {
                     throw BridgeHubBindingPersistenceError.invalidPayload
                 }
                 guard decodeValue else { return nil }
-                guard let value = try? stringDecoder.decode(String.self, from: encoded) else {
+                let keyBytes = Data(bytes[(start + 1)..<(index - 1)])
+                if keyBytes.contains(0x5C) {
+                    guard let value = try? stringDecoder.decode(String.self, from: encoded) else {
+                        throw BridgeHubBindingPersistenceError.invalidPayload
+                    }
+                    return value
+                }
+                guard let value = String(data: keyBytes, encoding: .utf8) else {
                     throw BridgeHubBindingPersistenceError.invalidPayload
                 }
                 return value
