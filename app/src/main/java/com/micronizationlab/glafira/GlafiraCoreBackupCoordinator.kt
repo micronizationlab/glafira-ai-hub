@@ -159,18 +159,22 @@ class GlafiraCoreBackupCoordinator internal constructor(
 
     private fun createArchive(passphrase: CharArray): File {
         val directory = File(app.filesDir, ".glafira-core-snapshot")
-        if (directory.exists()) check(directory.deleteRecursively())
+        if (Files.exists(directory.toPath(), LinkOption.NOFOLLOW_LINKS)) deleteTreeWithoutFollowingLinks(directory.toPath())
         check(directory.mkdirs())
         return try {
             portable.exportTo(File(app.filesDir, GlafiraPortableCoreSnapshot.PATH))
             BackupArchive.create(app, passphrase)
-        } finally { directory.deleteRecursively() }
+        } finally {
+            if (Files.exists(directory.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                deleteTreeWithoutFollowingLinks(directory.toPath())
+            }
+        }
     }
 
     internal fun prepareRollback(passphrase: CharArray) {
         requireSafeJournalDirectory()
         check(!marker.exists())
-        if (journal.exists()) check(journal.deleteRecursively())
+        if (Files.exists(journal.toPath(), LinkOption.NOFOLLOW_LINKS)) deleteTreeWithoutFollowingLinks(journal.toPath())
         check(journal.mkdirs())
         try {
             writeRollbackKeyAlias()
@@ -193,9 +197,7 @@ class GlafiraCoreBackupCoordinator internal constructor(
         } catch (error: Exception) {
             if (!marker.exists()) {
                 try {
-                    check(journal.deleteRecursively()) {
-                        "Не удалось удалить незавершённый журнал подготовки отката."
-                    }
+                    deleteTreeWithoutFollowingLinks(journal.toPath())
                     // No pending marker means live files were never replaced; once the
                     // partial journal is gone its writer-specific Keystore key is disposable.
                     rollbackCipher.deleteKey()
@@ -403,7 +405,7 @@ class GlafiraCoreBackupCoordinator internal constructor(
         syncDirectory(journal)
         // All rollback evidence and both markers are now durably gone; only empty-directory
         // removal and its parent fsync remain. The restore caller already recorded its commit.
-        check(journal.deleteRecursively()) { "Не удалось удалить каталог журнала восстановления." }
+        deleteTreeWithoutFollowingLinks(journal.toPath())
         syncDirectory(app.noBackupFilesDir)
     }
 
