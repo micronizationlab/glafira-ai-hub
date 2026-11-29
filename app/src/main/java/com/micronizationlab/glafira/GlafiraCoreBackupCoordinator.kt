@@ -301,7 +301,9 @@ class GlafiraCoreBackupCoordinator internal constructor(
                 !Files.isSymbolicLink(committedMarker.toPath())
             ) { "Небезопасный маркер завершения восстановления; Core заблокирован." }
             // Re-sync this exact journal before deleting rollback evidence, including
-            // when recovery runs through a newly constructed coordinator.
+            // when recovery runs through a newly constructed coordinator. Keep the same
+            // fault-injection seam on both the initial publication and recovery retry.
+            runtimeHooks.beforeCommittedMarkerDirectorySync()
             syncDirectory(journal)
             onCommitted()
             cleanupCommittedJournal()
@@ -359,6 +361,7 @@ class GlafiraCoreBackupCoordinator internal constructor(
     private fun publishCommittedMarker(onCommitted: () -> Unit = {}) {
         requireSafeJournalDirectory()
         if (committedMarker.exists()) {
+            runtimeHooks.beforeCommittedMarkerDirectorySync()
             syncDirectory(journal)
             onCommitted()
             return
