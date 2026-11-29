@@ -2,6 +2,7 @@ package com.micronizationlab.glafira
 
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.SharedPreferences
 import android.content.pm.ApplicationInfo
 import android.database.DatabaseErrorHandler
 import android.database.sqlite.SQLiteDatabase
