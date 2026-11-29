@@ -953,3 +953,15 @@ A subsequent independent review against head `edc6edf4692eda8de2e30db40c5faad24c
 - **Lifecycle guard:** the required fresh pre-assignment priority scan was not captured as a complete, timestamped snapshot of both Action Pool A and Workstream 11 before that merge. Therefore this entry does **not** claim a PROPOSED → READY or READY → RESERVED transition.
 - **Canonical status:** W10 remains **PROPOSED and inactive**. The merge SHA is recorded for provenance only; it does not authorize implementation, assignment, or edits to `PendingDelivery.kt` / `PendingDeliveryInstrumentedTest.kt`.
 - **Next gate:** perform and record the full two-pool priority scan against current protected Main, then obtain the required owner acceptance and append the valid lifecycle transition before implementation. Do not infer readiness from the documentation merge.
+
+### 2026-11-29 — W12 Android smoke-test isolation (PROPOSED)
+
+- **Work Item:** `GLAFIRA-S000-W12`; executable leaf `1.5.1.1.1.1.1`; issue #782.
+- **Protected Main at priority scan:** `551de0beb1fb576d5cfee375febcd58d63d9ae68`.
+- **Owner instruction:** fix PR #810 and complete the other ten primary workstreams. W12 is the bounded test-only repair required because #810's exact-head emulator run `46243299708` completed 198 cases with 5 home-screen smoke failures, 0 errors and 0 skipped; all 58 Backup/Recovery instrumentation cases passed.
+- **Pool scan:** inspected Action Pool A (snapshot 2026-11-21) and cross-checked its relevant references against the live open-PR inventory; #782 is the current ten-lane defect register. Workstream 11 #750/#753 was inspected. The owner-directed #810 remains active; #828 is blocked by #827, W06 #796 is held on WBS identity, W08 #801/W09 #837 are reservation/dependency gated. The Action Pool A snapshot itself is stale and must be refreshed as a separate governance action; no claim is made that its historical status cells are current.
+- **Exclusive implementation paths (only after RESERVED):** `AndroidUiSmokeTestSupport.kt`, `BackupSettingsSmokeTest.kt`, `MainActivitySmokeTest.kt`, `ProjectSelectorSmokeTest.kt` under `app/src/androidTest/java/com/micronizationlab/glafira/`.
+- **Current overlap inventory:** #836/#841/#846/#847/#857 all touch the shared smoke-test support path; do not edit them independently or cherry-pick their conflicting helper versions. No source edit or test run is authorized by this PROPOSED record.
+- **Acceptance:** strict home-screen accessibility tests pass on the exact integrated head; no recovery evidence is deleted; biometric state is restored exactly; instrumentation runner remains alive; diagnostics are bounded and redact all user text; full emulator suite has 0 failures/errors/skips and all required exact-head lanes pass.
+- **Scope exclusions:** no production UI, Backup/Restore source, Keystore, WorkManager, provider or feature changes. Each implementation PR must remain at or below 200 changed lines.
+- **Lifecycle:** PROPOSED only. Reservation PR branch `wbs/GLAFIRA-S000-W12-android-smoke-recovery-20261129`; source edits blocked until independent review, reservation merge and exact merge SHA transition to RESERVED.
