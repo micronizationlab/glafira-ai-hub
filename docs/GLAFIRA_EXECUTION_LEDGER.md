@@ -926,7 +926,13 @@ A subsequent independent review against head `edc6edf4692eda8de2e30db40c5faad24c
 
 | Work Item ID | Registered parent | Step / executable leaf | Owner | Scope | Status | Evidence / next action |
 |---|---|---|---|---|---|---|
-| GLAFIRA-S148-W01 | `1.2.1.2` | `1.2.1.2.2` | GLAFIRA | Fail-closed backup recovery artifact ownership and cleanup retry matrix; issue #854 | PROPOSED (owner-approved; scan pending) | Owner approval recorded 2026-11-28; reservation PR #855; fresh Action Pool A / Workstream 11 scan against live Main remains required before READY/RESERVED |
+| GLAFIRA-S148-W01 | `1.2.1.2` | `1.2.1.2.2` | GLAFIRA | Fail-closed backup recovery artifact ownership and cleanup retry matrix; issue #854 | PROPOSED | Owner approval recorded 2026-11-28; reservation PR #855; fresh Action Pool A / Workstream 11 scan against live Main remains required before READY/RESERVED |
+
+### GLAFIRA-S148-W01 — initial status event
+
+| Sequence | Unique event ID | Event | Status | Timestamp | Actor | Reason / evidence |
+|---|---|---|---|---|---|---|
+| 0001 | `WBS-2026-11-28-GLAFIRA-S148-W01-PROPOSAL-RECORDED-001` | `PROPOSAL_RECORDED` | `PROPOSED` | `2026-11-28T18:07:41Z` | `micronizationlab` | Initial inactive proposal recorded when PR #855 was created; owner approval was subsequently confirmed on 2026-11-28; fresh Action Pool A / Workstream 11 scan remains pending. This is an initialization audit event, not a lifecycle transition. |
 
 ### GLAFIRA-S148-W01 — detailed proposed WBS record
 
@@ -936,8 +942,9 @@ A subsequent independent review against head `edc6edf4692eda8de2e30db40c5faad24c
 - **Accountable executor:** GLAFIRA, only after the reservation is approved and READY/RESERVED transitions are recorded.
 - **Independent reviewer:** Proofline / CodeRabbit review-only; owner controls merge.
 - **Reservation branch / base:** `wbs/GLAFIRA-S148-W01-backup-recovery-failure-matrix-20261128`, based on protected Main `7f99def18acc0b02665158df2ad1693a89428ede`.
-- **Reservation-PR allowed paths:** this append-only S148 section in `docs/GLAFIRA_EXECUTION_LEDGER.md` and the matching S148 hierarchy registration in `docs/GLAFIRA_HIERARCHICAL_WBS_STANDARD.md` only. No source or test implementation is authorized by the reservation PR.
+- **Reservation-PR allowed paths:** this append-only S148 section in `docs/GLAFIRA_EXECUTION_LEDGER.md` and the matching S148 hierarchy registration in `docs/GLAFIRA_HIERARCHICAL_WBS_STANDARD.md` only, plus the delimiter-only EOF newline normalization on the preceding W10 final line (the W10 wording is unchanged). No other ledger row/history or source/test implementation is authorized by the reservation PR.
 - **Exclusive implementation paths after reservation merge:** `app/src/main/java/com/micronizationlab/glafira/GlafiraCoreBackupCoordinator.kt` and the new `app/src/androidTest/java/com/micronizationlab/glafira/GlafiraCoreBackupRecoveryFailureMatrixInstrumentedTest.kt` only.
+- **Controlled shared-ledger implementation exception:** for exact Work Item `GLAFIRA-S148-W01` only, the first authorized implementation commit may update only this S148 registry `Status` cell and append the matching `RESERVED → IN_PROGRESS` event; subsequent commits may append events for this Work Item only. No other registry row or prior ledger history may change.
 - **Explicitly excluded paths:** `app/src/main/java/com/micronizationlab/glafira/PendingDelivery.kt` and `app/src/androidTest/java/com/micronizationlab/glafira/GlafiraCoreBackupCoordinatorInstrumentedTest.kt`. The former remains behind the separate proposed W10 activation gate; the latter is exclusively owned by WBS leaf `1.2.1.2.1` and must not be shared or sequentially extended.
 - **Scope:** (1) preserve genuinely unexpected markerless journal entries while cleaning only recognized, owned plaintext export and partial rollback artifacts; (2) fail closed on symlinked or non-regular journal, rollback database, archive and marker paths without following or modifying targets; (3) preserve committed recovery evidence when cleanup is interrupted and prove deterministic retry; (4) exercise these cases in the new dedicated instrumentation file.
 - **Reservation dependency:** PR #812 and its predecessor chain are implementation dependencies, not a reason to create another reservation PR. The reservation documentation may be completed and merged after its own checks and review pass.
