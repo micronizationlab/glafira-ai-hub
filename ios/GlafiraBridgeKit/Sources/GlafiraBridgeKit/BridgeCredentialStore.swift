@@ -5,7 +5,7 @@ import LocalAuthentication
 import Darwin
 
 /// Non-secret lifecycle identity of the authoritative Windows Hub enrollment.
-/// Validated in-memory Hub binding. Codable remains available for source-compatible
+/// Validated in-memory Hub binding. Deprecated Codable remains available for source-compatible
 /// non-persistence interchange. Persisted values MUST use BridgeHubBindingPersistence,
 /// which validates the original bytes before JSON materialization.
 public struct BridgeHubBinding: Equatable, Sendable {
@@ -74,6 +74,7 @@ public struct BridgeHubBinding: Equatable, Sendable {
 /// with generic encoders/decoders. This path validates the resulting model but cannot
 /// inspect original JSON bytes for duplicate keys or pre-parse resource limits; persisted
 /// Hub bindings must therefore continue to use BridgeHubBindingPersistence.decode(_:) instead.
+@available(*, deprecated, message: "Use BridgeHubBindingPersistence for persisted Hub bindings.")
 extension BridgeHubBinding: Codable {
     private enum CodingKeys: String, CodingKey {
         case desktopHubId
@@ -86,14 +87,20 @@ extension BridgeHubBinding: Codable {
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        try self.init(
-            desktopHubId: container.decode(String.self, forKey: .desktopHubId),
-            endpoint: container.decode(String.self, forKey: .endpoint),
-            certificateSHA256: container.decode(String.self, forKey: .certificateSHA256),
-            scopes: container.decode([String].self, forKey: .scopes),
-            enrolledAtEpochMs: container.decode(Int64.self, forKey: .enrolledAtEpochMs),
-            expiresAtEpochMs: container.decode(Int64.self, forKey: .expiresAtEpochMs)
-        )
+        do {
+            try self.init(
+                desktopHubId: container.decode(String.self, forKey: .desktopHubId),
+                endpoint: container.decode(String.self, forKey: .endpoint),
+                certificateSHA256: container.decode(String.self, forKey: .certificateSHA256),
+                scopes: container.decode([String].self, forKey: .scopes),
+                enrolledAtEpochMs: container.decode(Int64.self, forKey: .enrolledAtEpochMs),
+                expiresAtEpochMs: container.decode(Int64.self, forKey: .expiresAtEpochMs)
+            )
+        } catch {
+            throw DecodingError.dataCorrupted(
+                .init(codingPath: decoder.codingPath, debugDescription: "Invalid Windows Hub binding.", underlyingError: error)
+            )
+        }
     }
 
     public func encode(to encoder: Encoder) throws {
