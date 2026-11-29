@@ -50,6 +50,9 @@ class GlafiraPortableSnapshotInstrumentedTest {
         // resolve the exact same file that Android writes for that name.
         private fun fixturePreferenceName(name: String) = fixturePreferencePrefix + name
 
+        fun fixturePreferenceFile(name: String): File =
+            File(File(baseContext.applicationInfo.dataDir, "shared_prefs"), fixturePreferenceName(name) + ".xml")
+
         override fun getSharedPreferences(name: String, mode: Int): SharedPreferences =
             baseContext.getSharedPreferences(fixturePreferenceName(name), mode)
 
@@ -69,7 +72,9 @@ class GlafiraPortableSnapshotInstrumentedTest {
             fixtureRestorePauseCalls++
         }
         override fun beforeCommittedJournalCleanup() = Unit
-        override fun safePreferencesFile(context: Context): File = File(File(appContext.dataDir, "shared_prefs"), fixturePreferenceName("glafira_prefs") + ".xml")
+        override fun safePreferencesFile(context: Context): File =
+            (context as? IsolatedSnapshotContext)?.fixturePreferenceFile("glafira_prefs")
+                ?: error("Portable snapshot recovery must resolve preferences inside its isolated fixture context.")
     }
 
     private fun coordinator() = GlafiraCoreBackupCoordinator(context, store, rollbackCipher, fixtureHooks)
