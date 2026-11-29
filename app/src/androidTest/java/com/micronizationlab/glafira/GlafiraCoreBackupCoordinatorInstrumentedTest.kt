@@ -2063,6 +2063,45 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
+    fun committedRecoveryRejectsReadableV3PendingMarkerSymlink() = runBlocking {
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal").apply { check(mkdirs()) }
+        val committed = File(journal, "restore.committed").apply {
+            writeText("GLAFIRA_RESTORE_COMMITTED_V1")
+        }
+        val pending = File(journal, "restore.pending")
+        val pendingTarget = File(context.cacheDir, "readable-v3-pending-target-$testRunId").apply {
+            writeText("GLAFIRA_RESTORE_ROLLBACK_V3")
+        }
+        val aliasMarker = File(journal, "rollback-key-alias").apply { writeText(rollbackCipher.keyAlias) }
+        val source = File(context.cacheDir, "readable-v3-key-$testRunId").apply { writeText("unrelated rollback key") }
+        val encrypted = File(context.cacheDir, "readable-v3-key-$testRunId.enc")
+        val safetyArchive = File(journal, "files.glb").apply { writeText("archive-canary") }
+        val safetyDatabase = File(journal, "database.db").apply { writeText("database-canary") }
+        try {
+            rollbackCipher.encrypt(source, encrypted)
+            registerFixtureKeyAlias(rollbackCipher.keyAlias, testRunId)
+            Files.createSymbolicLink(pending.toPath(), pendingTarget.toPath())
+
+            assertThrows(IllegalStateException::class.java) {
+                runBlocking { isolatedCoordinator().recover(charArrayOf()) }
+            }
+            assertTrue("A readable V3 target must not authorize a symlinked pending marker", Files.isSymbolicLink(pending.toPath()))
+            assertEquals("GLAFIRA_RESTORE_ROLLBACK_V3", pendingTarget.readText())
+            assertTrue(aliasMarker.isFile && committed.isFile)
+            assertTrue(safetyArchive.isFile && safetyDatabase.isFile)
+            assertTrue("Rejected marker symlink must preserve the journal-owned rollback key", rollbackCipher.keyExists())
+        } finally {
+            if (Files.isSymbolicLink(pending.toPath())) Files.delete(pending.toPath())
+            if (journal.exists()) deleteTreeWithoutFollowingLinks(journal.toPath())
+            rollbackCipher.deleteKey()
+            clearFixtureKeyAliasOwner(rollbackCipher.keyAlias, testRunId)
+            source.delete()
+            encrypted.delete()
+            pendingTarget.delete()
+        }
+    }
+
+    @Test
     fun committedV2JournalCleanupNeverDeletesInjectedRollbackKey() = runBlocking {
         val source = File(context.cacheDir, "v2-key-preservation-$testRunId").apply {
             writeText("independent rollback key")
