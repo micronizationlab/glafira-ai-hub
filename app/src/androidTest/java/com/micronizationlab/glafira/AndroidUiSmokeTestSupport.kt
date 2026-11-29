@@ -260,5 +260,8 @@ internal fun awaitHomeScreen(
     }.getOrElse {
         "recovery=unavailable, biometric=unavailable, wait=$waitStatus, hierarchy unavailable: ${it.javaClass.simpleName}: ${it.message}"
     }
-    throw IllegalStateException("Home workspace did not become accessible. $diagnostics", accessibilityWait.exceptionOrNull())
+    throw IllegalStateException(
+        "Home workspace did not become accessible. $diagnostics",
+        accessibilityWait.exceptionOrNull() ?: idleWait.exceptionOrNull()
+    )
 }
