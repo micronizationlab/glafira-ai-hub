@@ -392,6 +392,28 @@ class MainActivitySmokeTest {
     }
 
     @Test
+    fun hierarchySummaryMarksFinalNonEmptyLineOmittedAtExactBodyBoundary() {
+        val maximumNodes = 2
+        val noticeReserve = "<hierarchy summary bounded; nodes=2>\\n".length
+        val maximumCharacters = noticeReserve + 2
+        val summary = formatHierarchySummary(
+            lines = listOf("ab", "c".repeat(maximumCharacters)),
+            maximumNodes = maximumNodes,
+            maximumCharacters = maximumCharacters,
+            nodesOmitted = false
+        )
+        assertTrue("The omitted final line must be reported", summary.endsWith("<hierarchy summary bounded; nodes=1>\\n"))
+        assertTrue("Hierarchy output must remain within the configured bound", summary.length <= maximumCharacters)
+    }
+
+    @Test
+    fun missingAccessibilityRootFallbackRespectsRequestedCharacterLimit() {
+        val summary = noActiveAccessibilityRootSummary(7)
+        assertEquals(7, summary.length)
+        assertTrue(summary.length <= 7)
+    }
+
+    @Test
     fun startupDiagnosticsReportPendingRecoveryInsteadOfAlwaysReportingFalse() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
