@@ -257,7 +257,8 @@ class MainActivitySmokeTest {
     fun interruptedBiometricPreferenceIsRecoveredBeforeTheNextSmokeTest() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val preferences = context.getSharedPreferences("glafira_prefs", Context.MODE_PRIVATE)
-        val state = context.getSharedPreferences("glafira_ui_smoke_recovery", Context.MODE_PRIVATE)
+        val isolatedRecoveryStore = "glafira_ui_smoke_recovery_absent_fixture"
+        val state = context.getSharedPreferences(isolatedRecoveryStore, Context.MODE_PRIVATE)
         val originalPresent = preferences.contains("biometric_enabled")
         val original = preferences.getBoolean("biometric_enabled", false)
         var primaryFailure: Throwable? = null
@@ -341,10 +342,21 @@ class MainActivitySmokeTest {
         val originalValue = preferences.getBoolean("biometric_enabled", false)
         try {
             assertTrue(preferences.edit().remove("biometric_enabled").commit())
-            persistOriginalBiometricPreference(context, false, originalBiometricPresent = false)
+            // Do not overwrite the @Before recovery snapshot: it owns the real pre-test
+            // biometric value if instrumentation is interrupted during this synthetic case.
+            persistOriginalBiometricPreference(
+                context,
+                false,
+                originalBiometricPresent = false,
+                recoveryStoreName = isolatedRecoveryStore
+            )
             assertTrue(preferences.edit().putBoolean("biometric_enabled", true).commit())
 
-            recoverInterruptedBiometricPreference(context, preferences) { /* no Activity relaunch in this unit fixture */ }
+            recoverInterruptedBiometricPreference(
+                context,
+                preferences,
+                recoveryStoreName = isolatedRecoveryStore
+            )
 
             assertFalse("Recovery must remove a key that was absent before the test",
                 preferences.contains("biometric_enabled"))
@@ -384,8 +396,10 @@ class MainActivitySmokeTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
         val marker = File(journal, "restore.pending")
+        // Reserve the production journal path before entering the cleanup block. If another
+        // recovery owns it, abort without deleting that owner's marker.
+        check(journal.mkdir()) { "Could not exclusively reserve the UI smoke recovery journal." }
         try {
-            assertTrue(journal.mkdir())
             marker.writeText("GLAFIRA_RESTORE_ROLLBACK_V3")
             val diagnostics = collectHomeScreenDiagnostics(
                 UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()),
@@ -394,7 +408,7 @@ class MainActivitySmokeTest {
                 captureHierarchy = { "safe-hierarchy-fixture" }
             )
             assertTrue("Pending restore must be reflected in startup diagnostics: $diagnostics",
-                diagnostics.contains("recovery=true"))
+                diagnostics.contains("recoveryArtifact=true") && diagnostics.contains("workspaceGate=unknown"))
         } finally {
             if (marker.exists()) check(marker.delete())
             if (journal.exists()) check(journal.delete())
@@ -415,7 +429,7 @@ class MainActivitySmokeTest {
             "idle=completed, accessibility=timed out",
             captureHierarchy = { throw IllegalStateException("injected hierarchy capture failure") }
         )
-        assertTrue("Recovery gate must be false in the prepared fixture: $diagnostics", diagnostics.contains("recovery=false"))
+        assertTrue("Recovery gate must be false in the prepared fixture: $diagnostics", diagnostics.contains("recoveryArtifact=false") && diagnostics.contains("workspaceGate=unknown"))
         assertTrue("Biometric gate must reflect the changed fixture: $diagnostics",
             diagnostics.contains("biometric=$diagnosticsBiometric"))
         assertTrue(diagnostics.contains("wait=idle=completed, accessibility=timed out"))
