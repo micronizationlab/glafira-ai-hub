@@ -55,18 +55,21 @@ private const val UI_SMOKE_RECOVERY_PREFS = "glafira_ui_smoke_recovery"
 internal fun recoverInterruptedBiometricPreference(
     context: Context,
     preferences: android.content.SharedPreferences,
-    relaunch: (() -> Unit)? = null
+    relaunch: (() -> Unit)? = null,
+    recoveryStoreName: String = UI_SMOKE_RECOVERY_PREFS
 ) {
-    val state = context.getSharedPreferences(UI_SMOKE_RECOVERY_PREFS, Context.MODE_PRIVATE)
+    val state = context.getSharedPreferences(recoveryStoreName, Context.MODE_PRIVATE)
     if (!state.getBoolean("pending", false)) return
     val original = state.getBoolean("original_biometric", false)
     // Older recovery snapshots predate the presence bit and always captured a value.
     val originalPresent = state.getBoolean("original_biometric_present", true)
     if (relaunch == null) {
-        restoreBiometricPreferenceAndRelock(context, preferences, original, originalPresent)
+        restoreBiometricPreferenceAndRelock(
+            context, preferences, original, originalPresent, recoveryStoreName = recoveryStoreName
+        )
     } else {
         restoreBiometricPreferenceAndRelock(
-            context, preferences, original, originalPresent, relaunch = relaunch
+            context, preferences, original, originalPresent, recoveryStoreName = recoveryStoreName
         )
     }
 }
@@ -74,9 +77,10 @@ internal fun recoverInterruptedBiometricPreference(
 internal fun persistOriginalBiometricPreference(
     context: Context,
     originalBiometric: Boolean,
-    originalBiometricPresent: Boolean = true
+    originalBiometricPresent: Boolean = true,
+    recoveryStoreName: String = UI_SMOKE_RECOVERY_PREFS
 ) {
-    check(context.getSharedPreferences(UI_SMOKE_RECOVERY_PREFS, Context.MODE_PRIVATE)
+    check(context.getSharedPreferences(recoveryStoreName, Context.MODE_PRIVATE)
         .edit()
         .putBoolean("original_biometric", originalBiometric)
         .putBoolean("original_biometric_present", originalBiometricPresent)
@@ -92,17 +96,10 @@ internal fun restoreBiometricPreferenceAndRelock(
     preferences: android.content.SharedPreferences,
     originalBiometric: Boolean,
     originalBiometricPresent: Boolean = true,
+    recoveryStoreName: String = UI_SMOKE_RECOVERY_PREFS,
     forceStop: () -> Unit = {
         UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
             .executeShellCommand("am force-stop ${context.packageName}")
-    },
-    relaunch: () -> Unit = {
-        context.startActivity(
-            Intent(context, MainActivity::class.java).addFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
-            )
-        )
-        InstrumentationRegistry.getInstrumentation().waitForIdleSync()
     }
 ) {
     var failure: Throwable? = null
@@ -122,22 +119,15 @@ internal fun restoreBiometricPreferenceAndRelock(
         failure = error
     } finally {
         try {
-            relaunch()
-        } catch (relaunchFailure: Throwable) {
-            if (failure == null) failure = relaunchFailure else failure!!.addSuppressed(relaunchFailure)
-        }
-        if (!preferenceRestored || failure != null) {
-            try {
-                // A failed restore or relaunch must not leave an existing Activity in
-                // its remembered unlocked state while the recovery snapshot is pending.
-                forceStop()
-            } catch (forceStopFailure: Throwable) {
-                if (failure == null) failure = forceStopFailure else failure!!.addSuppressed(forceStopFailure)
-            }
+            // Never relaunch MainActivity from teardown: startup can consume recovery
+            // evidence that appeared after the test's setup guard. Stop the old task instead.
+            forceStop()
+        } catch (forceStopFailure: Throwable) {
+            if (failure == null) failure = forceStopFailure else failure!!.addSuppressed(forceStopFailure)
         }
     }
     if (failure != null) throw failure!!
-    check(context.getSharedPreferences(UI_SMOKE_RECOVERY_PREFS, Context.MODE_PRIVATE)
+    check(context.getSharedPreferences(recoveryStoreName, Context.MODE_PRIVATE)
         .edit().clear().commit()) {
         "Could not clear the persisted UI smoke-test recovery snapshot."
     }
@@ -201,7 +191,7 @@ internal fun formatHierarchySummary(
     var charactersOmitted = false
     for ((index, line) in retained.withIndex()) {
         if (output.length >= bodyLimit) {
-            if (index < retained.lastIndex) charactersOmitted = true
+            if (line.isNotEmpty()) charactersOmitted = true
             break
         }
         visited++
@@ -219,8 +209,9 @@ internal fun formatHierarchySummary(
 
 internal fun captureSafeWindowHierarchy(maximumNodes: Int = 300, maximumCharacters: Int = 12_000): String {
     require(maximumNodes > 0) { "Hierarchy node limit must be positive." }
+    require(maximumCharacters > 0) { "Hierarchy character limit must be positive." }
     val root = InstrumentationRegistry.getInstrumentation().uiAutomation.rootInActiveWindow
-        ?: return "<no active accessibility root>"
+        ?: return "<no active accessibility root>".take(maximumCharacters)
     val lines = ArrayList<String>(maximumNodes)
     var nodesOmitted = false
     fun visit(node: AccessibilityNodeInfo, depth: Int) {
@@ -268,11 +259,13 @@ internal fun collectHomeScreenDiagnostics(
     val hierarchy = runCatching(captureHierarchy).getOrElse {
         "<hierarchy unavailable: ${it.javaClass.simpleName}: ${it.message}>"
     }
-    val recoveryState = runCatching { recoveryPendingForDiagnostics(context).toString() }
+    val recoveryArtifactState = runCatching { recoveryPendingForDiagnostics(context).toString() }
         .getOrElse { "error: ${it.javaClass.simpleName}: ${it.message}" }
-    val biometricState = runCatching { isBiometricEnabled(context).toString() }
+    val biometricPreferenceState = runCatching { isBiometricEnabled(context).toString() }
         .getOrElse { "error: ${it.javaClass.simpleName}: ${it.message}" }
-    return "recovery=$recoveryState, biometric=$biometricState, wait=$waitStatus. Safe window structure: $hierarchy"
+    // Persisted settings are not proof that a gate is currently blocking this Activity.
+    // The helper cannot observe the private in-memory authentication state, so report unknown.
+    return "recoveryArtifact=$recoveryArtifactState, biometricPreference=$biometricPreferenceState, workspaceGate=unknown, wait=$waitStatus. Safe window structure: $hierarchy"
 }
 
 internal fun awaitHomeScreen(
