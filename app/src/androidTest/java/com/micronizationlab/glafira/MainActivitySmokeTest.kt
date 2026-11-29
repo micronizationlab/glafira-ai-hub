@@ -166,7 +166,7 @@ class MainActivitySmokeTest {
 
         val characterLimit = "<hierarchy summary bounded; nodes=2>\n".length + 4
         val characterOmitted = formatHierarchySummary(
-            lines = listOf("x".repeat(characterLimit + 1)),
+            lines = listOf("xx", "y".repeat(characterLimit - 1)),
             maximumNodes = 2,
             maximumCharacters = characterLimit,
             nodesOmitted = false
