@@ -926,7 +926,7 @@ A subsequent independent review against head `edc6edf4692eda8de2e30db40c5faad24c
 
 | Work Item ID | Registered parent | Step / executable leaf | Owner | Scope | Status | Evidence / next action |
 |---|---|---|---|---|---|---|
-| GLAFIRA-S148-W01 | `1.2.1.2` | `1.2.1.2.2` | GLAFIRA | Fail-closed backup recovery artifact ownership and cleanup retry matrix; issue #854 | READY | Owner approval and fresh Action Pool A / Workstream 11 scan recorded in issue #854; PR #855 exact-head checks passed and review threads resolved. READY-only merge does not grant path ownership: issue #789 currently owns `GlafiraCoreBackupCoordinator.kt`; S148 cannot become RESERVED until #789 is DONE and releases that path. #670 test-only leaf must also be DONE before implementation; exact post-merge pin and READY → RESERVED event remain pending an already-authorized ledger PR |
+| GLAFIRA-S148-W01 | `1.2.1.2` | `1.2.1.2.2` | GLAFIRA | Fail-closed backup recovery artifact ownership and cleanup retry matrix; issue #854 | READY | Owner approval and fresh Action Pool A / Workstream 11 scan recorded in issue #854. PROPOSED → READY event 0002 is supported by pre-transition PR #855 head `e43c4af5b03b279103047c8a9af0487ba1d5d73b` and its listed checks/review evidence; this is historical evidence for that transition only. The live current head must pass its own exact-head CI/review before merge. READY-only merge does not grant path ownership: issue #789 currently owns `GlafiraCoreBackupCoordinator.kt`; S148 cannot become RESERVED until #789 is DONE and releases that path. #670 test-only leaf must also be DONE before implementation; exact post-merge pin and READY → RESERVED event remain pending an already-authorized ledger PR |
 
 ### GLAFIRA-S148-W01 — lifecycle events
 
