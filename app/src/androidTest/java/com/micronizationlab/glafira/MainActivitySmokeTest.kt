@@ -195,6 +195,8 @@ class MainActivitySmokeTest {
         }
 
         assertSame(accessibilityFailure, failure.cause)
+        assertTrue("The idle failure must remain attached when both waits fail",
+            failure.suppressed.any { it === idleFailure })
         assertTrue(failure.message.orEmpty().contains("idle=error: IllegalStateException: injected idle timeout"))
         assertTrue(failure.message.orEmpty().contains("accessibility=error: IllegalArgumentException"))
     }
@@ -378,6 +380,66 @@ class MainActivitySmokeTest {
         )
         assertTrue("The omitted final line must be reported", summary.endsWith("<hierarchy summary bounded; nodes=1>\n"))
         assertTrue("Hierarchy output must remain within the configured bound", summary.length <= maximumCharacters)
+    }
+
+    @Test
+    fun hierarchySummaryDoesNotHideLaterNonEmptyLineAfterEmptyBoundary() {
+        val notice = "<hierarchy summary bounded; nodes=3>\n"
+        val maximumCharacters = notice.length + 2
+        val summary = formatHierarchySummary(
+            lines = listOf("ab", "", "later"),
+            maximumNodes = 3,
+            maximumCharacters = maximumCharacters,
+            nodesOmitted = false
+        )
+        assertTrue("A later non-empty line must make the summary report truncation",
+            summary.endsWith(notice))
+    }
+
+    @Test
+    fun recoveryDiagnosticScanFailureIsReportedAsErrorNotRecoveryEvidence() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val fixtureRoot = File(context.cacheDir, "ui-diagnostic-scan-" + System.nanoTime())
+        check(fixtureRoot.mkdir())
+        val journal = File(fixtureRoot, "journal").apply { check(mkdir()) }
+        val cache = File(fixtureRoot, "cache").apply { check(mkdir()) }
+        val missingFilesDirectory = File(fixtureRoot, "missing-files")
+        try {
+            val diagnostics = collectHomeScreenDiagnostics(
+                UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()),
+                context,
+                captureHierarchy = { "safe-hierarchy-fixture" },
+                recoveryState = {
+                    recoveryPendingForDiagnostics(
+                        context,
+                        journalDirectory = journal,
+                        snapshotDirectory = File(fixtureRoot, "snapshot"),
+                        registryFile = File(fixtureRoot, "registry"),
+                        filesDirectory = missingFilesDirectory,
+                        cacheDirectory = cache
+                    )
+                }
+            )
+            assertTrue("Scan failure must be visible as an error: " + diagnostics,
+                diagnostics.contains("recoveryArtifact=error:"))
+            assertFalse("A scan failure is not proof that recovery is pending",
+                diagnostics.contains("recoveryArtifact=true"))
+        } finally {
+            check(!fixtureRoot.exists() || fixtureRoot.deleteRecursively())
+        }
+    }
+
+    @Test
+    fun biometricRestoreActuallyRevertsAChangedPreference() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val preferences = context.getSharedPreferences("glafira_prefs", Context.MODE_PRIVATE)
+        val changedValue = !originalBiometric
+        assertTrue(preferences.edit().putBoolean("biometric_enabled", changedValue).commit())
+        restoreBiometricPreference()
+        assertEquals("The test must change the value before checking restoration",
+            originalBiometric, preferences.getBoolean("biometric_enabled", false))
+        assertEquals("Restoration must also preserve whether the preference existed",
+            originalBiometricPresent, preferences.contains("biometric_enabled"))
     }
 
     @Test
