@@ -94,6 +94,7 @@ class MainActivitySmokeTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         prepareUnlockedHome(context)
+        resetRecoveryJournalForUiSmokeTest(context)
         val intent = Intent(context, MainActivity::class.java).addFlags(
             Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
         )
@@ -116,8 +117,8 @@ class MainActivitySmokeTest {
             })
         }
         assertSame(injectedFailure, failure.cause)
-        assertTrue(failure.message.orEmpty().contains("recovery=false"))
-        assertTrue(failure.message.orEmpty().contains("biometric=false"))
+        assertTrue(failure.message.orEmpty().contains("recoveryArtifact=false"))
+        assertTrue(failure.message.orEmpty().contains("biometricPreference=false"))
         assertTrue(failure.message.orEmpty().contains("injected accessibility wait failure"))
     }
 
@@ -225,10 +226,12 @@ class MainActivitySmokeTest {
         assertTrue("Known text fixture must be visible before hierarchy capture", device.hasObject(By.text(knownText)))
         assertTrue("Known description fixture must be visible before hierarchy capture",
             device.hasObject(By.descContains(knownDescription)))
-        val stale = File(context.cacheDir, "glafira-rollback-recovery-ui-diagnostic-${System.nanoTime()}.tmp")
+        val stale = File(context.cacheDir, "glafira-rollback-recovery-ui-diagnostic-" + System.nanoTime() + ".tmp")
         val sentinel = File(stale, "preserve-this-undeletable-fixture")
+        var createdStaleFixture = false
         try {
-            assertTrue(stale.mkdir())
+            createdStaleFixture = stale.mkdir()
+            assertTrue("The diagnostic fixture must be exclusively created", createdStaleFixture)
             sentinel.writeText("diagnostic fixture must remain unchanged")
             assertTrue("Read-only diagnostics must report the outstanding rollback temp", recoveryPendingForDiagnostics(context))
             val formattedDiagnostics = collectHomeScreenDiagnostics(
@@ -238,7 +241,7 @@ class MainActivitySmokeTest {
             )
             assertTrue(
                 "Formatted startup diagnostics must report actual pending recovery, not a hard-coded false",
-                formattedDiagnostics.contains("recovery=true")
+                formattedDiagnostics.contains("recoveryArtifact=true")
             )
             assertTrue("A non-empty recovery temp directory cannot be deleted by the shared guard", stale.isDirectory)
             assertEquals("diagnostic fixture must remain unchanged", sentinel.readText())
@@ -249,7 +252,7 @@ class MainActivitySmokeTest {
             assertFalse("Known visible text must not enter diagnostics", hierarchy.contains(knownText))
             assertFalse("Known accessibility description must not enter diagnostics", hierarchy.contains(knownDescription))
         } finally {
-            check(!stale.exists() || stale.deleteRecursively())
+            if (createdStaleFixture) check(!stale.exists() || stale.deleteRecursively())
         }
     }
 
@@ -365,7 +368,7 @@ class MainActivitySmokeTest {
     @Test
     fun hierarchySummaryMarksFinalNonEmptyLineOmittedAtExactBodyBoundary() {
         val maximumNodes = 2
-        val noticeReserve = "<hierarchy summary bounded; nodes=2>\\n".length
+        val noticeReserve = "<hierarchy summary bounded; nodes=2>\n".length
         val maximumCharacters = noticeReserve + 2
         val summary = formatHierarchySummary(
             lines = listOf("ab", "c".repeat(maximumCharacters)),
@@ -373,7 +376,7 @@ class MainActivitySmokeTest {
             maximumCharacters = maximumCharacters,
             nodesOmitted = false
         )
-        assertTrue("The omitted final line must be reported", summary.endsWith("<hierarchy summary bounded; nodes=1>\\n"))
+        assertTrue("The omitted final line must be reported", summary.endsWith("<hierarchy summary bounded; nodes=1>\n"))
         assertTrue("Hierarchy output must remain within the configured bound", summary.length <= maximumCharacters)
     }
 
@@ -387,24 +390,37 @@ class MainActivitySmokeTest {
     @Test
     fun startupDiagnosticsReportPendingRecoveryInsteadOfAlwaysReportingFalse() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
+        val fixtureRoot = File(context.cacheDir, "ui-recovery-diagnostic-" + System.nanoTime())
+        check(fixtureRoot.mkdir()) { "Could not exclusively reserve isolated diagnostic fixture." }
+        val journal = File(fixtureRoot, "journal").apply { check(mkdir()) }
+        val snapshot = File(fixtureRoot, "snapshot")
+        val registry = File(fixtureRoot, "registry.json")
+        val files = File(fixtureRoot, "files").apply { check(mkdir()) }
+        val cache = File(fixtureRoot, "cache").apply { check(mkdir()) }
         val marker = File(journal, "restore.pending")
-        // Reserve the production journal path before entering the cleanup block. If another
-        // recovery owns it, abort without deleting that owner's marker.
-        check(journal.mkdir()) { "Could not exclusively reserve the UI smoke recovery journal." }
         try {
             marker.writeText("GLAFIRA_RESTORE_ROLLBACK_V3")
+            val recoveryState = {
+                recoveryPendingForDiagnostics(
+                    context,
+                    journalDirectory = journal,
+                    snapshotDirectory = snapshot,
+                    registryFile = registry,
+                    filesDirectory = files,
+                    cacheDirectory = cache
+                )
+            }
             val diagnostics = collectHomeScreenDiagnostics(
                 UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()),
                 context,
                 waitStatus = "idle=completed, accessibility=timed out",
-                captureHierarchy = { "safe-hierarchy-fixture" }
+                captureHierarchy = { "safe-hierarchy-fixture" },
+                recoveryState = recoveryState
             )
-            assertTrue("Pending restore must be reflected in startup diagnostics: $diagnostics",
+            assertTrue("Pending restore must be reflected in startup diagnostics: " + diagnostics,
                 diagnostics.contains("recoveryArtifact=true") && diagnostics.contains("workspaceGate=unknown"))
         } finally {
-            if (marker.exists()) check(marker.delete())
-            if (journal.exists()) check(journal.delete())
+            check(!fixtureRoot.exists() || fixtureRoot.deleteRecursively())
         }
     }
 
@@ -424,7 +440,7 @@ class MainActivitySmokeTest {
         )
         assertTrue("Recovery gate must be false in the prepared fixture: $diagnostics", diagnostics.contains("recoveryArtifact=false") && diagnostics.contains("workspaceGate=unknown"))
         assertTrue("Biometric gate must reflect the changed fixture: $diagnostics",
-            diagnostics.contains("biometric=$diagnosticsBiometric"))
+            diagnostics.contains("biometricPreference=$diagnosticsBiometric"))
         assertTrue(diagnostics.contains("wait=idle=completed, accessibility=timed out"))
         assertTrue(diagnostics.contains("hierarchy unavailable: IllegalStateException: injected hierarchy capture failure"))
 
@@ -477,6 +493,7 @@ class MainActivitySmokeTest {
     fun mainActivityLaunchesAndRemainsForegrounded() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         prepareUnlockedHome(context)
+        resetRecoveryJournalForUiSmokeTest(context)
         val scenario = ActivityScenario.launch<MainActivity>(
             Intent(context, MainActivity::class.java).addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
