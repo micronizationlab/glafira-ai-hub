@@ -42,7 +42,9 @@ internal fun resetRecoveryJournalForUiSmokeTest(context: Context) {
     }.getOrDefault(true)
     check(!replacementTemps) { "Unexpected restore replacement temp; UI smoke-test setup will not delete it." }
     val stale = app.cacheDir.listFiles { file ->
-        file.name.startsWith("glafira-rollback-recovery-") && file.name.endsWith(".tmp")
+        (file.name.startsWith("glafira-rollback-recovery-") ||
+            file.name.startsWith("glafira-committed-rollback-verify-") ||
+            file.name.startsWith("glafira-uncommitted-rollback-verify-")) && file.name.endsWith(".tmp")
     }
     check(stale != null && stale.none { Files.exists(it.toPath(), LinkOption.NOFOLLOW_LINKS) }) {
         "Unexpected decrypted rollback temp; UI smoke-test setup will not delete it."
