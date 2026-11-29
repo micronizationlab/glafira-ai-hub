@@ -33,7 +33,7 @@ internal fun <T> withRecoveryLaunchGuard(context: Context, block: () -> T): T =
         block()
     }
 
-private fun assertNoRestoreReplacementTempsForUiLaunch(context: Context) {
+internal fun assertNoRestoreReplacementTempsForUiLaunch(context: Context) {
     val filesDirectory = context.applicationContext.filesDir.toPath()
     val found = Files.walk(filesDirectory).use { paths ->
         paths.anyMatch { path ->
