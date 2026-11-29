@@ -203,9 +203,11 @@ object BackupArchive {
                 val rollback = decryptToStaging(context, safetySnapshot, passphrase)
                 try {
                     val safePaths = rollback.files.map { it.relativePath }.toSet()
-                    extracted.files.map { it.relativePath }.filter { it !in safePaths }.forEach { relative ->
-                        File(context.filesDir, relative).delete()
-                    }
+                    val removedPaths = extracted.files.map { it.relativePath }
+                        .filter { it !in safePaths }
+                        .filter { relative -> File(context.filesDir, relative).delete() }
+                        .toSet()
+                    if (removedPaths.isNotEmpty()) onFilesChanged(removedPaths)
                     val rollbackChangedPaths = applyStaged(context, rollback.files, rollback.safePreferences)
                     onFilesChanged(rollbackChangedPaths)
                     safetySnapshotCanBeDeleted = true
