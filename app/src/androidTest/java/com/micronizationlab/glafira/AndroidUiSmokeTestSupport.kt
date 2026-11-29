@@ -47,8 +47,8 @@ internal fun resetRecoveryJournalForUiSmokeTest(context: Context) {
     check(!replacementTemps) { "Unexpected restore replacement temp; UI smoke-test setup will not delete it." }
     val stale = app.cacheDir.listFiles { file ->
         file.name.startsWith("glafira-rollback-recovery-") && file.name.endsWith(".tmp")
-    }
-    check(stale != null && stale.none { Files.exists(it.toPath(), LinkOption.NOFOLLOW_LINKS) }) {
+    } ?: throw IllegalStateException("Could not inspect cache directory for rollback recovery files.")
+    check(stale.none { Files.exists(it.toPath(), LinkOption.NOFOLLOW_LINKS) }) {
         "Unexpected decrypted rollback temp; UI smoke-test setup will not delete it."
     }
 }
@@ -124,7 +124,7 @@ internal fun awaitHomeScreen(
 ) {
     try {
         waitForIdle()
-    } catch (_: android.os.TimeoutException) {
+    } catch (_: java.util.concurrent.TimeoutException) {
         // An idle timeout is not proof that the home screen is unavailable.
         // Continue with the bounded accessibility check below.
     }
