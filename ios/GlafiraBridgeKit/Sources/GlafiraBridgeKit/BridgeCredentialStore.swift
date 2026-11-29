@@ -272,9 +272,8 @@ public enum BridgeHubBindingPersistenceError: Error, Equatable, Sendable {
 /// For an enclosing record, preserve the exact raw JSON byte range of its binding value
 /// and pass only that value to decode(_:); do not pass the entire record or round-trip
 /// through JSONSerialization before duplicate-key validation.
-/// The encoded schema-v1 envelope is not readable by older root-object Codable clients.
-/// Preserve an immutable legacy-format backup before rewriting if downgrade recovery is
-/// required; otherwise treat this as a forward-only, versioned breaking data migration.
+/// Versioned root-object output remains readable by older Codable clients, which ignore
+/// the additive schemaVersion key. The strict byte decoder remains the persistence boundary.
 public enum BridgeHubBindingPersistence {
     public static let currentSchemaVersion = 1
     static let maximumPayloadBytes = 4_096
@@ -291,8 +290,9 @@ public enum BridgeHubBindingPersistence {
                 "enrolledAtEpochMs": binding.enrolledAtEpochMs,
                 "expiresAtEpochMs": binding.expiresAtEpochMs
             ]
-            let envelope: [String: Any] = ["schemaVersion": currentSchemaVersion, "binding": bindingObject]
-            let data = try JSONSerialization.data(withJSONObject: envelope, options: [.sortedKeys, .withoutEscapingSlashes])
+            var versionedRoot = bindingObject
+            versionedRoot["schemaVersion"] = currentSchemaVersion
+            let data = try JSONSerialization.data(withJSONObject: versionedRoot, options: [.sortedKeys, .withoutEscapingSlashes])
             try validatePayloadSize(data)
             return data
         } catch let error as BridgeHubBindingError {
@@ -312,14 +312,22 @@ public enum BridgeHubBindingPersistence {
         })
     }
 
-    // Internal seam proves the size guard runs before any owned snapshot is created.
+    // Internal seams prove size/depth guards run before snapshot creation and JSON materialization.
     static func decode(_ data: Data, makeSnapshot: (Data) -> Data) throws -> BridgeHubBinding {
+        try decode(data, makeSnapshot: makeSnapshot, parseJSON: { try JSONSerialization.jsonObject(with: $0) })
+    }
+
+    static func decode(
+        _ data: Data,
+        makeSnapshot: (Data) -> Data,
+        parseJSON: (Data) throws -> Any
+    ) throws -> BridgeHubBinding {
         do {
             try validatePayloadSize(data)
             let ownedData = makeSnapshot(data)
             try validatePayloadSize(ownedData)
             try validateJSONStructure(ownedData)
-            guard let root = try JSONSerialization.jsonObject(with: ownedData) as? [String: Any] else {
+            guard let root = try parseJSON(ownedData) as? [String: Any] else {
                 throw BridgeHubBindingPersistenceError.invalidPayload
             }
             let bindingKeys: Set<String> = [
@@ -335,6 +343,12 @@ public enum BridgeHubBindingPersistence {
                     throw BridgeHubBindingPersistenceError.invalidPayload
                 }
                 object = versionedBinding
+                isLegacyRootObject = false
+            } else if Set(root.keys) == bindingKeys.union(["schemaVersion"]) {
+                guard integerValue(root["schemaVersion"]) == Int64(currentSchemaVersion) else {
+                    throw BridgeHubBindingPersistenceError.invalidPayload
+                }
+                object = root
                 isLegacyRootObject = false
             } else if Set(root.keys) == bindingKeys {
                 // Read the former Codable root-object format for upgrade compatibility.
