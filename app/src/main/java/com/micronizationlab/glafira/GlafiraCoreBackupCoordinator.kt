@@ -31,12 +31,14 @@ internal interface GlafiraBackupRuntimeHooks {
     suspend fun <T> withPaused(block: () -> T): T
     fun pauseForRestore(context: Context)
     fun beforeCommittedJournalCleanup()
+    fun safePreferencesFile(context: Context): File
 }
 
 private object ProductionGlafiraBackupRuntimeHooks : GlafiraBackupRuntimeHooks {
     override suspend fun <T> withPaused(block: () -> T): T = PendingDeliveryRuntime.withPaused(block)
     override fun pauseForRestore(context: Context) = GlafiraCoreRuntimeOwner.pauseForRestore(context)
     override fun beforeCommittedJournalCleanup() = Unit
+    override fun safePreferencesFile(context: Context): File = File(File(context.applicationInfo.dataDir, "shared_prefs"), "glafira_prefs.xml")
 }
 
 /** Portable logical Core data inside an authenticated archive; raw SQLite is local rollback only. */
@@ -445,7 +447,7 @@ class GlafiraCoreBackupCoordinator internal constructor(
 
         // BackupArchive restores only the safe glafira_prefs preferences file here.
         // Do not scan unrelated files in shared_prefs or the rest of dataDir.
-        val preferencesFile = app.getSharedPreferencesPath("glafira_prefs")
+        val preferencesFile = runtimeHooks.safePreferencesFile(app)
         val preferencesRoot = requireNotNull(preferencesFile.parentFile) {
             "Не удалось определить каталог безопасных настроек."
         }
