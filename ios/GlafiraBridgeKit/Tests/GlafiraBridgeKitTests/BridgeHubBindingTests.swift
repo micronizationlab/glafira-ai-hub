@@ -48,7 +48,9 @@ final class BridgeHubBindingTests: XCTestCase {
             XCTAssertThrowsError(
                 try binding(endpoint: "https://192.168.1.20:8443\(path)"),
                 "Unexpectedly accepted noncanonical encoded path: \(path)"
-            )
+            ) { error in
+                XCTAssertEqual(error as? BridgeHubBindingError, .invalidBinding)
+            }
         }
     }
 
@@ -346,6 +348,24 @@ final class BridgeHubBindingTests: XCTestCase {
             }
         }
 
+        for malformedNumber in ["1.", "1e", "1e+"] {
+            let malformedDuplicate = validJSON.replacingOccurrences(
+                of: #""desktopHubId":"desktop-hub-0001""#,
+                with: #""desktopHubId":"desktop-hub-0001","desktopHubId":\#(malformedNumber)"#
+            )
+            XCTAssertThrowsError(try BridgeHubBindingPersistence.decode(Data(malformedDuplicate.utf8))) { error in
+                XCTAssertEqual(error as? BridgeHubBindingPersistenceError, .invalidPayload)
+            }
+        }
+
+        let loneSurrogateDuplicate = validJSON.replacingOccurrences(
+            of: #""desktopHubId":"desktop-hub-0001""#,
+            with: #""desktopHubId":"desktop-hub-0001","desktopHubId":"\uDC00""#
+        )
+        XCTAssertThrowsError(try BridgeHubBindingPersistence.decode(Data(loneSurrogateDuplicate.utf8))) { error in
+            XCTAssertEqual(error as? BridgeHubBindingPersistenceError, .invalidPayload)
+        }
+
         let leadingZeroDuplicate = validJSON.replacingOccurrences(
             of: #""desktopHubId":"desktop-hub-0001""#,
             with: #""desktopHubId":"desktop-hub-0001","desktopHubId":01"#
@@ -382,7 +402,9 @@ final class BridgeHubBindingTests: XCTestCase {
             XCTAssertThrowsError(
                 try BridgeHubBindingPersistence.decode(payload),
                 "Unexpectedly decoded noncanonical endpoint path: \(path)"
-            )
+            ) { error in
+                XCTAssertEqual(error as? BridgeHubBindingError, .invalidBinding)
+            }
         }
     }
 
