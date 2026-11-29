@@ -133,7 +133,6 @@ final class BridgeHubBindingTests: XCTestCase {
         let testDirectory = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         let packageRoot = testDirectory.deletingLastPathComponent()
             .deletingLastPathComponent()
-            .deletingLastPathComponent()
         let sourceURL = packageRoot.appendingPathComponent(
             "Sources/GlafiraBridgeKit/BridgeCredentialStore.swift"
         )
