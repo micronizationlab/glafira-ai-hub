@@ -144,6 +144,12 @@ final class BridgeHubBindingTests: XCTestCase {
         let legacyData = Data(legacyJSON.utf8)
 
         XCTAssertEqual(try BridgeHubBindingPersistence.decode(legacyData), original)
+        let legacyWithUnexpectedField = String(legacyJSON.dropLast()) + #","unexpected":true}"#
+        XCTAssertThrowsError(
+            try BridgeHubBindingPersistence.decode(Data(legacyWithUnexpectedField.utf8))
+        ) { error in
+            XCTAssertEqual(error as? BridgeHubBindingPersistenceError, .invalidPayload)
+        }
 
         let rewritten = try BridgeHubBindingPersistence.encode(BridgeHubBindingPersistence.decode(legacyData))
         let rewrittenObject = try XCTUnwrap(JSONSerialization.jsonObject(with: rewritten) as? [String: Any])
@@ -158,6 +164,14 @@ final class BridgeHubBindingTests: XCTestCase {
         nested["endpoint"] = "https://8.8.8.8:8443/bridge/v1"
         envelope["binding"] = nested
         XCTAssertThrowsError(try BridgeHubBindingPersistence.decode(JSONSerialization.data(withJSONObject: envelope))) { error in
+            XCTAssertEqual(error as? BridgeHubBindingError, .invalidBinding)
+        }
+
+        nested["scopes"] = ["project.read", "unsupported.scope"]
+        envelope["binding"] = nested
+        XCTAssertThrowsError(
+            try BridgeHubBindingPersistence.decode(JSONSerialization.data(withJSONObject: envelope))
+        ) { error in
             XCTAssertEqual(error as? BridgeHubBindingError, .invalidBinding)
         }
     }
@@ -285,6 +299,12 @@ final class BridgeHubBindingTests: XCTestCase {
         let exactSize = Data((validJSON + String(repeating: " ", count: paddingCount)).utf8)
         XCTAssertEqual(exactSize.count, 4_096)
         XCTAssertNoThrow(try BridgeHubBindingPersistence.decode(exactSize))
+        let snapshotBinding = try BridgeHubBindingPersistence.decode(
+            Data("not-json".utf8),
+            makeSnapshot: { _ in Data(validJSON.utf8) }
+        )
+        XCTAssertEqual(snapshotBinding, try binding(),
+            "Within-limit decoding must validate and deserialize the owned snapshot, not the caller's original bytes")
         let oneByteOver = Data(exactSize + Data([0x20]))
         XCTAssertEqual(oneByteOver.count, 4_097)
         XCTAssertThrowsError(try BridgeHubBindingPersistence.decode(oneByteOver)) { error in
@@ -340,6 +360,14 @@ final class BridgeHubBindingTests: XCTestCase {
             with: #""desktopHubId":"desktop-hub-0001","\u0064esktopHubId":"desktop-hub-0001""#
         )
         XCTAssertThrowsError(try BridgeHubBindingPersistence.decode(Data(escapedDuplicate.utf8))) { error in
+            XCTAssertEqual(error as? BridgeHubBindingPersistenceError, .duplicateJSONKey)
+        }
+
+        let pairedSurrogateDuplicate = validJSON.replacingOccurrences(
+            of: #"\"desktopHubId\":\"desktop-hub-0001\""#,
+            with: #"\"desktopHubId\":\"desktop-hub-0001\",\"😀\":\"first\",\"\\uD83D\\uDE00\":\"second\""# 
+        )
+        XCTAssertThrowsError(try BridgeHubBindingPersistence.decode(Data(pairedSurrogateDuplicate.utf8))) { error in
             XCTAssertEqual(error as? BridgeHubBindingPersistenceError, .duplicateJSONKey)
         }
 
