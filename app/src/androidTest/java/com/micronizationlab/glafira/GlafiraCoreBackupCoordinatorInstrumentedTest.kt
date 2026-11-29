@@ -1621,6 +1621,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val blockedDirectory = File(context.cacheDir, "glafira-rollback-recovery-blocked-${UUID.randomUUID()}.tmp")
             .apply { check(mkdir()) }
         val protectedChild = File(blockedDirectory, "owner-data.bin").apply { writeText("preserve") }
+        val emptyDirectory = File(context.cacheDir, "glafira-rollback-recovery-empty-${UUID.randomUUID()}.tmp")
+            .apply { check(mkdir()) }
         val laterSnapshot = File(context.cacheDir, "glafira-rollback-recovery-later-${UUID.randomUUID()}.tmp")
             .apply { writeText("decrypted snapshot") }
         val passphrase = "cleanup-all-matches-${UUID.randomUUID()}".toCharArray()
@@ -1629,10 +1631,12 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 runBlocking { isolatedCoordinator().recover(passphrase) }
             }
             assertTrue("Non-empty matching directories must be preserved", protectedChild.isFile)
+            assertFalse("Empty matching directories must be removed", emptyDirectory.exists())
             assertFalse("A later safely deletable plaintext snapshot must still be removed", laterSnapshot.exists())
         } finally {
             passphrase.fill(0.toChar())
             if (blockedDirectory.exists()) check(blockedDirectory.deleteRecursively())
+            if (emptyDirectory.exists()) check(emptyDirectory.delete())
             if (laterSnapshot.exists()) check(laterSnapshot.delete())
         }
     }
