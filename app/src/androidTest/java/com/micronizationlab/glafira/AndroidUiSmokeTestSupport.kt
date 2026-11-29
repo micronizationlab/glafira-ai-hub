@@ -90,6 +90,10 @@ internal fun restoreBiometricPreferenceAndRelock(
     preferences: android.content.SharedPreferences,
     originalBiometric: Boolean,
     originalBiometricPresent: Boolean = true,
+    forceStop: () -> Unit = {
+        UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+            .executeShellCommand("am force-stop ${context.packageName}")
+    },
     relaunch: () -> Unit = {
         context.startActivity(
             Intent(context, MainActivity::class.java).addFlags(
@@ -100,6 +104,7 @@ internal fun restoreBiometricPreferenceAndRelock(
     }
 ) {
     var failure: Throwable? = null
+    var preferenceRestored = false
     try {
         val editor = preferences.edit()
         if (originalBiometricPresent) {
@@ -110,6 +115,7 @@ internal fun restoreBiometricPreferenceAndRelock(
         check(editor.commit()) {
             "Could not restore biometric preference after UI smoke test"
         }
+        preferenceRestored = true
     } catch (error: Throwable) {
         failure = error
     } finally {
@@ -117,6 +123,15 @@ internal fun restoreBiometricPreferenceAndRelock(
             relaunch()
         } catch (relaunchFailure: Throwable) {
             if (failure == null) failure = relaunchFailure else failure!!.addSuppressed(relaunchFailure)
+        }
+        if (!preferenceRestored || failure != null) {
+            try {
+                // A failed restore or relaunch must not leave an existing Activity in
+                // its remembered unlocked state while the recovery snapshot is pending.
+                forceStop()
+            } catch (forceStopFailure: Throwable) {
+                if (failure == null) failure = forceStopFailure else failure!!.addSuppressed(forceStopFailure)
+            }
         }
     }
     if (failure != null) throw failure!!
