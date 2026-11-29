@@ -21,7 +21,11 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.After
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TestRule
+import org.junit.runner.Description
+import org.junit.runners.model.Statement
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
@@ -30,9 +34,34 @@ class MainActivitySmokeTest {
     private var originalBiometric = false
     private var originalBiometricPresent = false
     private var preferenceCaptured = false
+    private var teardownObserved = false
+
+    @get:Rule
+    val teardownAssertion = object : TestRule {
+        override fun apply(base: Statement, description: Description): Statement = object : Statement() {
+            override fun evaluate() {
+                try {
+                    base.evaluate()
+                } finally {
+                    if (description.methodName == "startupDiagnosticsRetainGatesWhenSafeHierarchyCaptureFails") {
+                        assertTrue("JUnit @After must execute the real biometric restoration", teardownObserved)
+                        val prefs = InstrumentationRegistry.getInstrumentation().targetContext
+                            .getSharedPreferences("glafira_prefs", Context.MODE_PRIVATE)
+                        assertEquals("JUnit teardown must restore the original preference presence",
+                            originalBiometricPresent, prefs.contains("biometric_enabled"))
+                        if (originalBiometricPresent) {
+                            assertEquals("JUnit teardown must restore the original biometric value",
+                                originalBiometric, prefs.getBoolean("biometric_enabled", false))
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     @Before
     fun captureBiometricPreference() {
+        teardownObserved = false
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         UiSmokeTestPreferenceLock.acquire()
         try {
@@ -59,6 +88,7 @@ class MainActivitySmokeTest {
                 originalBiometric,
                 originalBiometricPresent
             )
+            teardownObserved = true
         } finally {
             preferenceCaptured = false
             UiSmokeTestPreferenceLock.release()
@@ -98,9 +128,11 @@ class MainActivitySmokeTest {
         val intent = Intent(context, MainActivity::class.java).addFlags(
             Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
         )
-        context.startActivity(intent)
-        return UiDevice.getInstance(instrumentation).also {
-            awaitHomeScreen(it, context)
+        return withRecoveryLaunchGuard(context) {
+            context.startActivity(intent)
+            UiDevice.getInstance(instrumentation).also {
+                awaitHomeScreen(it, context)
+            }
         }
     }
 
@@ -144,6 +176,18 @@ class MainActivitySmokeTest {
         assertEquals(170, contentThatFitsWithoutNotice.length)
         assertFalse("Notice space must not be reserved when the full hierarchy fits",
             contentThatFitsWithoutNotice.contains("hierarchy summary bounded"))
+        assertThrows(IllegalArgumentException::class.java) {
+            formatHierarchySummary(emptyList(), maximumNodes = 2, maximumCharacters = 0, nodesOmitted = false)
+        }
+        val minimalNotice = "<hierarchy summary bounded; nodes=1>\n"
+        val minimalBounded = formatHierarchySummary(
+            lines = listOf("xyz"),
+            maximumNodes = 1,
+            maximumCharacters = minimalNotice.length + 1,
+            nodesOmitted = true
+        )
+        assertEquals("x$minimalNotice", minimalBounded)
+        assertEquals(minimalNotice.length + 1, minimalBounded.length)
 
         val notice = "<hierarchy summary bounded; nodes=2>\n"
         val characterExact = formatHierarchySummary(
@@ -522,14 +566,8 @@ class MainActivitySmokeTest {
         assertTrue(diagnostics.contains("hierarchy unavailable: IllegalStateException"))
         assertFalse("Diagnostic output must not expose exception text", diagnostics.contains("injected hierarchy capture failure"))
 
-        // Exercise the exact JUnit teardown method: a skipped @After must fail this test.
-        restoreBiometricPreferenceAndRelock(context, preferences, originalBiometric, originalBiometricPresent)
-        assertEquals("Teardown must restore the original biometric preference presence",
-            originalBiometricPresent, preferences.contains("biometric_enabled"))
-        if (originalBiometricPresent) {
-            assertEquals("Teardown must restore the original biometric value",
-                originalBiometric, preferences.getBoolean("biometric_enabled", false))
-        }
+        // The enclosing TestRule verifies that JUnit actually ran @After and that the
+        // persisted biometric setting was restored after this test method returned.
     }
 
     @Test
