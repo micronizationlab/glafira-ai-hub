@@ -20,6 +20,10 @@ class BackupSettingsSmokeTest {
     private var originalBiometric = false
     private var originalBiometricPresent = false
     private var preferenceCaptured = false
+    private lateinit var backupPreferences: android.content.SharedPreferences
+    private var originalBackupFolder: String? = null
+    private var originalBackupFolderPresent = false
+    private var backupFolderCaptured = false
 
     @Before
     fun captureBiometricPreference() {
@@ -27,6 +31,12 @@ class BackupSettingsSmokeTest {
         UiSmokeTestPreferenceLock.acquire()
         try {
             resetRecoveryJournalForUiSmokeTest(context)
+            backupPreferences = context.getSharedPreferences(
+                GlafiraBackupWorker.BACKUP_PREFS, android.content.Context.MODE_PRIVATE
+            )
+            originalBackupFolderPresent = backupPreferences.contains(GlafiraBackupWorker.KEY_TREE_URI)
+            originalBackupFolder = backupPreferences.getString(GlafiraBackupWorker.KEY_TREE_URI, null)
+            backupFolderCaptured = true
             preferences = context.getSharedPreferences("glafira_prefs", android.content.Context.MODE_PRIVATE)
             recoverInterruptedBiometricPreference(context, preferences)
             originalBiometricPresent = preferences.contains("biometric_enabled")
@@ -50,8 +60,21 @@ class BackupSettingsSmokeTest {
                 originalBiometricPresent
             )
         } finally {
-            preferenceCaptured = false
-            UiSmokeTestPreferenceLock.release()
+            try {
+                if (backupFolderCaptured) {
+                    val editor = backupPreferences.edit()
+                    if (originalBackupFolderPresent) {
+                        editor.putString(GlafiraBackupWorker.KEY_TREE_URI, originalBackupFolder)
+                    } else {
+                        editor.remove(GlafiraBackupWorker.KEY_TREE_URI)
+                    }
+                    check(editor.commit()) { "Could not restore the original backup destination after UI smoke test." }
+                }
+            } finally {
+                backupFolderCaptured = false
+                preferenceCaptured = false
+                UiSmokeTestPreferenceLock.release()
+            }
         }
     }
     @Test
@@ -70,15 +93,15 @@ class BackupSettingsSmokeTest {
                 android.content.Context.MODE_PRIVATE
             ).edit().remove(GlafiraBackupWorker.KEY_TREE_URI).commit()
         )
-        resetRecoveryJournalForUiSmokeTest(context)
-        val scenario = ActivityScenario.launch<MainActivity>(
-            Intent(context, MainActivity::class.java).addFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
-            )
-        )
+        val device = UiDevice.getInstance(instrumentation)
+        val scenario = withRecoveryLaunchGuard(context) {
+            ActivityScenario.launch<MainActivity>(
+                Intent(context, MainActivity::class.java).addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+                )
+            ).also { awaitHomeScreen(device, context) }
+        }
         try {
-            val device = UiDevice.getInstance(instrumentation)
-            awaitHomeScreen(device, context)
             assertTrue(
                 "Settings action did not become accessible after workspace readiness",
                 device.wait(Until.hasObject(By.descContains("Открыть настройки")), 10_000)
