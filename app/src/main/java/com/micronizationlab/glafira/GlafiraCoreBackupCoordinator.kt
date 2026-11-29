@@ -98,9 +98,10 @@ class GlafiraCoreBackupCoordinator internal constructor(
                     prepareRollback(passphrase)
                     var completedVerification: BackupVerification? = null
                     try {
-                        val verification = BackupArchive.restore(app, selected, passphrase)
+                        val verification = BackupArchive.restore(app, selected, passphrase) { changedPaths ->
+                            syncRestoredFiles(changedPaths)
+                        }
                         completedVerification = verification
-                        syncRestoredFiles()
                         portable.restore(snapshot)
                         recoverPendingAfterRestore(app)
                         runtimeHooks.pauseForRestore(app)
@@ -269,10 +270,11 @@ class GlafiraCoreBackupCoordinator internal constructor(
             if (encryptedRollback) rollbackCipherForJournal().decrypt(safetyDatabase, rollbackDatabase)
             taskStore.verifyConsistentSnapshot(rollbackDatabase)
             BackupArchive.verify(app, safetyArchive, passphrase)
-            BackupArchive.restore(app, safetyArchive, passphrase)
-            // The rollback archive's files must be durable before SQLite is checkpointed
-            // and the committed marker makes this recovery irreversible.
-            syncRestoredFiles()
+            BackupArchive.restore(app, safetyArchive, passphrase) { changedPaths ->
+                // Only files changed by this archive are synced. Unrelated retained files
+                // (including read-only .tmp files) must not be opened or block recovery.
+                syncRestoredFiles(changedPaths)
+            }
             taskStore.restoreConsistentSnapshot(rollbackDatabase)
             runtimeHooks.pauseForRestore(app)
             checkpointDatabase()
@@ -358,17 +360,57 @@ class GlafiraCoreBackupCoordinator internal constructor(
         syncDirectory(app.noBackupFilesDir)
     }
 
-    /** Make restored payload and directory entries durable before publishing COMMITTED_MARKER. */
-    private fun syncRestoredFiles() {
-        // Safe preferences are restored under dataDir/shared_prefs, not filesDir.
-        // Their contents and directory entries must be durable before COMMITTED is published.
-        val roots = listOf(
-            app.filesDir,
-            File(app.applicationInfo.dataDir, "shared_prefs")
-        ).filter { it.exists() && it.isDirectory }
-        roots.forEach { root ->
-            root.walkTopDown().filter { it.isFile }.toList().forEach(::sync)
-            root.walkTopDown().filter { it.isDirectory }.toList().asReversed().forEach(::syncDirectory)
+    /** Make only the archive-mutated payload and its directory entries durable. */
+    private fun syncRestoredFiles(changedPaths: Set<String>) {
+        val filesRoot = app.filesDir.canonicalFile
+        val rootPath = filesRoot.toPath().toAbsolutePath().normalize()
+        val changedDirectories = linkedSetOf<File>()
+        changedPaths.forEach { relative ->
+            require(relative.isNotBlank() && !relative.startsWith("/") &&
+                relative.split("/").none { it.isBlank() || it == "." || it == ".." }
+            ) { "Архив восстановления содержит недопустимый изменённый путь." }
+            val candidate = File(filesRoot, relative).toPath().toAbsolutePath().normalize()
+            check(candidate.startsWith(rootPath)) { "Путь восстановления вышел за пределы filesDir." }
+            var component: java.nio.file.Path? = candidate
+            while (component != null && component.startsWith(rootPath)) {
+                check(!Files.isSymbolicLink(component)) {
+                    "В пути восстановленного файла обнаружена символическая ссылка."
+                }
+                if (component == rootPath) break
+                component = component.parent
+            }
+            if (Files.isRegularFile(candidate, LinkOption.NOFOLLOW_LINKS)) {
+                sync(candidate.toFile())
+            } else {
+                check(!Files.exists(candidate, LinkOption.NOFOLLOW_LINKS)) {
+                    "Изменённый путь восстановления не является обычным файлом."
+                }
+            }
+            var directory = candidate.parent
+            while (directory != null && directory.startsWith(rootPath)) {
+                if (Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
+                    changedDirectories += directory.toFile()
+                }
+                if (directory == rootPath) break
+                directory = directory.parent
+            }
+        }
+        changedDirectories += filesRoot
+        changedDirectories.sortedByDescending { it.absolutePath.length }.forEach(::syncDirectory)
+
+        // BackupArchive restores only the safe glafira_prefs preferences file here.
+        // Do not scan unrelated files in shared_prefs or the rest of dataDir.
+        val dataRoot = File(app.applicationInfo.dataDir)
+        val preferencesRoot = File(dataRoot, "shared_prefs")
+        val preferencesFile = File(preferencesRoot, "glafira_prefs.xml")
+        if (Files.exists(preferencesFile.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+            check(!Files.isSymbolicLink(dataRoot.toPath()) &&
+                !Files.isSymbolicLink(preferencesRoot.toPath()) &&
+                Files.isRegularFile(preferencesFile.toPath(), LinkOption.NOFOLLOW_LINKS)
+            ) { "Файл безопасных настроек восстановления небезопасен." }
+            sync(preferencesFile)
+            syncDirectory(preferencesRoot)
+            syncDirectory(dataRoot)
         }
     }
 
