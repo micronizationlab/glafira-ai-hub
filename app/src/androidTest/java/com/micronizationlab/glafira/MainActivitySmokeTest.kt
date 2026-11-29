@@ -81,7 +81,8 @@ class MainActivitySmokeTest {
     }
 
     private fun prepareUnlockedHome(context: Context) {
-        resetRecoveryJournalForUiSmokeTest(context)
+        // The @Before guard has already run before teardown is armed; do not repeat
+        // a recovery-evidence check from the test body where @After would relaunch.
         assertTrue(
             "Could not disable biometric lock for the home-screen smoke test",
             context.getSharedPreferences("glafira_prefs", Context.MODE_PRIVATE)
