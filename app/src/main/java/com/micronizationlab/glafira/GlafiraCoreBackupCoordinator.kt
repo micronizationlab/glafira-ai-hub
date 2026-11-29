@@ -206,8 +206,9 @@ class GlafiraCoreBackupCoordinator internal constructor(
 
     private fun rollbackCipherForJournal(): GlafiraRollbackSnapshotCipher {
         if (!Files.exists(rollbackKeyAliasMarker.toPath(), LinkOption.NOFOLLOW_LINKS)) {
-            // Backward compatibility for journals created before the writer alias was recorded.
-            return rollbackCipher
+            // Legacy V3 journals were encrypted with the stable installation alias.
+            // V2 journals are plaintext and cleanup must never delete any Keystore key.
+            return GlafiraRollbackSnapshotCipher(GlafiraRollbackSnapshotCipher.PRODUCTION_KEY_ALIAS)
         }
         if (Files.isSymbolicLink(rollbackKeyAliasMarker.toPath()) ||
             !Files.isRegularFile(rollbackKeyAliasMarker.toPath(), LinkOption.NOFOLLOW_LINKS)
@@ -321,9 +322,13 @@ class GlafiraCoreBackupCoordinator internal constructor(
             "Не удалось удалить снимок отката; журнал завершения сохранён."
         }
         syncDirectory(journal)
-        // The rollback key is no longer needed because the restored DB was checkpointed before
-        // the durable commit marker was published. A key-delete failure leaves COMMITTED_MARKER.
-        committedRollbackCipher.deleteKey()
+        // V2 journals contain a plaintext SQLite snapshot and never owned a rollback key.
+        // Only delete a key when a V3 pending marker proves this journal used encrypted rollback.
+        // If the pending marker is already gone, a previous cleanup pass already handled key
+        // ownership; do not guess from the receiving coordinator's injected cipher.
+        if (marker.isFile && marker.readText(Charsets.UTF_8).trim() == "GLAFIRA_RESTORE_ROLLBACK_V3") {
+            committedRollbackCipher.deleteKey()
+        }
         check(!marker.exists() || marker.delete()) {
             "Не удалось удалить маркер восстановления; маркер завершения сохранён."
         }
