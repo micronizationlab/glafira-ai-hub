@@ -649,4 +649,47 @@ class MainActivitySmokeTest {
         assertTrue("Empty-question guidance was not shown",
             device.wait(Until.hasObject(By.textContains("Сначала напиши вопрос")), 10_000))
     }
+
+    @Test
+    fun pendingRestoreBlocksTheActualLaunchGuardWithoutDeletingItsJournal() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        prepareUnlockedHome(context)
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
+        val pending = File(journal, "restore.pending")
+        val markerValue = "GLAFIRA_RESTORE_ROLLBACK_V3"
+        withCoreMaintenanceLock {
+            check(journal.mkdirs())
+            pending.writeText(markerValue)
+            try {
+                context.startActivity(
+                    Intent(context, MainActivity::class.java).addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+                    )
+                )
+                val device = UiDevice.getInstance(instrumentation)
+                assertTrue(
+                    "The actual MainActivity launch guard must show the recovery action",
+                    device.wait(Until.hasObject(By.text("ПРОВЕРИТЬ И ПРОДОЛЖИТЬ")), 10_000)
+                )
+                assertTrue("The launch guard must preserve the pending journal", pending.isFile)
+                assertEquals("The launch guard must not rewrite recovery evidence", markerValue, pending.readText())
+            } finally {
+                check(!pending.exists() || pending.delete())
+                check(!journal.exists() || journal.delete())
+            }
+        }
+    }
+
+    @Test
+    fun recoveryDiagnosticsFailClosedWhenCacheInspectionIsUnavailable() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val unavailableCache = File(context.cacheDir, "missing-diagnostic-cache-${System.nanoTime()}")
+        assertFalse(unavailableCache.exists())
+        val failure = assertThrows(java.io.IOException::class.java) {
+            recoveryPendingForDiagnostics(context, cacheDirectory = unavailableCache)
+        }
+        assertTrue(failure.message.orEmpty().contains("Could not inspect rollback recovery cache directory"))
+    }
+
 }
