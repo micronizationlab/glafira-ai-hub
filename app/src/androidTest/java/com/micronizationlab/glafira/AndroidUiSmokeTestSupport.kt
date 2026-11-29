@@ -59,13 +59,20 @@ internal fun recoverInterruptedBiometricPreference(
     val state = context.getSharedPreferences(UI_SMOKE_RECOVERY_PREFS, Context.MODE_PRIVATE)
     if (!state.getBoolean("pending", false)) return
     val original = state.getBoolean("original_biometric", false)
-    restoreBiometricPreferenceAndRelock(context, preferences, original)
+    // Older recovery snapshots predate the presence bit and always captured a value.
+    val originalPresent = state.getBoolean("original_biometric_present", true)
+    restoreBiometricPreferenceAndRelock(context, preferences, original, originalPresent)
 }
 
-internal fun persistOriginalBiometricPreference(context: Context, originalBiometric: Boolean) {
+internal fun persistOriginalBiometricPreference(
+    context: Context,
+    originalBiometric: Boolean,
+    originalBiometricPresent: Boolean = true
+) {
     check(context.getSharedPreferences(UI_SMOKE_RECOVERY_PREFS, Context.MODE_PRIVATE)
         .edit()
         .putBoolean("original_biometric", originalBiometric)
+        .putBoolean("original_biometric_present", originalBiometricPresent)
         .putBoolean("pending", true)
         .commit()) {
         "Could not persist the original biometric preference before UI smoke-test mutation."
@@ -77,6 +84,7 @@ internal fun restoreBiometricPreferenceAndRelock(
     context: Context,
     preferences: android.content.SharedPreferences,
     originalBiometric: Boolean,
+    originalBiometricPresent: Boolean = true,
     relaunch: () -> Unit = {
         context.startActivity(
             Intent(context, MainActivity::class.java).addFlags(
@@ -88,7 +96,13 @@ internal fun restoreBiometricPreferenceAndRelock(
 ) {
     var failure: Throwable? = null
     try {
-        check(preferences.edit().putBoolean("biometric_enabled", originalBiometric).commit()) {
+        val editor = preferences.edit()
+        if (originalBiometricPresent) {
+            editor.putBoolean("biometric_enabled", originalBiometric)
+        } else {
+            editor.remove("biometric_enabled")
+        }
+        check(editor.commit()) {
             "Could not restore biometric preference after UI smoke test"
         }
     } catch (error: Throwable) {
@@ -146,6 +160,13 @@ internal fun formatHierarchySummary(
     nodesOmitted: Boolean
 ): String {
     require(maximumNodes > 0) { "Hierarchy node limit must be positive." }
+    val retained = lines.take(maximumNodes)
+    val retainedLength = retained.fold(0L) { total, line ->
+        (total + line.length).coerceAtMost(maximumCharacters.toLong() + 1L)
+    }
+    val needsNotice = nodesOmitted || lines.size > maximumNodes || retainedLength > maximumCharacters
+    if (!needsNotice) return retained.joinToString("")
+
     val noticePrefix = "<hierarchy summary bounded; nodes="
     val noticeSuffix = ">\n"
     val noticeReserve = noticePrefix.length + maximumNodes.toString().length + noticeSuffix.length
@@ -156,8 +177,11 @@ internal fun formatHierarchySummary(
     val output = StringBuilder()
     var visited = 0
     var charactersOmitted = false
-    for ((index, line) in lines.take(maximumNodes).withIndex()) {
-        if (visited >= maximumNodes) break
+    for ((index, line) in retained.withIndex()) {
+        if (output.length >= bodyLimit) {
+            if (index < retained.lastIndex) charactersOmitted = true
+            break
+        }
         visited++
         val remaining = bodyLimit - output.length
         if (line.length > remaining) {
@@ -166,17 +190,9 @@ internal fun formatHierarchySummary(
             break
         }
         output.append(line)
-        if (output.length == bodyLimit && index < lines.lastIndex) {
-            charactersOmitted = true
-            break
-        }
     }
     val truncated = nodesOmitted || lines.size > maximumNodes || charactersOmitted
-    return if (truncated) {
-        output.toString() + noticePrefix + visited + noticeSuffix
-    } else {
-        output.toString()
-    }
+    return if (truncated) output.toString() + noticePrefix + visited + noticeSuffix else output.toString()
 }
 
 internal fun captureSafeWindowHierarchy(maximumNodes: Int = 300, maximumCharacters: Int = 12_000): String {
