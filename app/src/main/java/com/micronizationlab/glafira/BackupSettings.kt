@@ -327,28 +327,18 @@ fun BackupSettingsSection() {
                         busy = true
                         scope.launch {
                             try {
-                                val recoveryResult = withContext(Dispatchers.IO) {
+                                withContext(Dispatchers.IO) {
                                     withCoreBackupCoordinator(context) { it.recover(recoveryPassphrase) }
                                 }
-                                status = when (recoveryResult) {
-                                    GlafiraBackupRecoveryResult.ROLLBACK_COMPLETED ->
-                                        "Откат завершён. Можно продолжить работу."
-                                    GlafiraBackupRecoveryResult.COMMITTED_CLEANUP_COMPLETED ->
-                                        "Очистка журнала завершена. Восстановленные данные сохранены; можно продолжить работу."
-                                    GlafiraBackupRecoveryResult.NO_RECOVERY_NEEDED ->
-                                        "Незавершённое восстановление не найдено."
-                                }
+                                status = "Откат завершён. Можно продолжить работу."
                             } catch (error: Exception) {
-                                status = "Ошибка завершения восстановления: ${error.message}"
+                                status = "Ошибка отката: ${error.message}"
                             } finally {
                                 recoveryPassphrase.fill('\u0000')
                                 busy = false
                             }
                         }
-                    }, enabled = !busy && (
-                        GlafiraCoreBackupCoordinator.hasCommittedRestoreCleanup(context) ||
-                            passphrase.length >= 12
-                        ), modifier = Modifier.fillMaxWidth()) {
+                    }, enabled = !busy && passphrase.length >= 12, modifier = Modifier.fillMaxWidth()) {
                         Text("Завершить прерванное восстановление")
                     }
                 }
@@ -402,12 +392,7 @@ fun BackupSettingsSection() {
                                     }
                                 }
                             }
-                            status = when (val failure = result.exceptionOrNull()) {
-                                is CommittedRestoreCleanupPendingException ->
-                                    "Данные восстановлены: ${failure.verification.fileCount} файлов. Очистка журнала ожидает recovery; Core остаётся заблокирован до завершения."
-                                null -> result.getOrThrow()
-                                else -> "Ошибка восстановления: ${failure.message ?: "неизвестная ошибка"}"
-                            }
+                            status = result.getOrElse { "Ошибка восстановления: ${it.message ?: "неизвестная ошибка"}" }
                             busy = false
                         }
                     }
