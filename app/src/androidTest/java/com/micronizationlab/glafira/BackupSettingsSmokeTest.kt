@@ -15,6 +15,23 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class BackupSettingsSmokeTest {
     @Test
+    fun committedRestoreCleanupPendingStatusRetainsVerificationAndRequestsCleanupRetry() {
+        val verification = BackupVerification(
+            createdAt = "2026-11-29T03:00:00Z",
+            fileCount = 3,
+            totalBytes = 2048L
+        )
+        val status = committedRestoreCleanupPendingStatus(verification)
+
+        assertTrue(status.contains("Данные восстановлены: 3 файлов"))
+        assertTrue(status.contains(verification.createdAt))
+        assertTrue(status.contains("Очистка журнала не завершена"))
+        assertTrue(status.contains("Завершить прерванное восстановление"))
+        assertTrue(status.contains("Повторно импортировать архив не нужно"))
+        assertFalse(status.startsWith("Ошибка"))
+    }
+
+    @Test
     fun manualBackupActionRemainsEnabledAndExplainsMissingFolder() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
