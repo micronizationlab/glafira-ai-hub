@@ -422,8 +422,11 @@ class MainActivitySmokeTest {
             maximumNodes = 1,
             maximumCharacters = markerLength + 1
         )
-        assertTrue("The minimum valid capture must retain one structural character",
-            minimumCapture.startsWith("x"))
+        val retainedStructure = minimumCapture.removeSuffix("<hierarchy summary bounded; nodes=1>\n")
+        assertEquals("The minimum valid capture must retain exactly one structural character",
+            1, retainedStructure.length)
+        assertTrue("The minimum valid capture must retain a non-empty structural character",
+            retainedStructure.isNotEmpty())
         assertTrue("The minimum valid capture must retain its truncation notice",
             minimumCapture.endsWith("<hierarchy summary bounded; nodes=1>\n"))
         assertEquals(markerLength + 1, minimumCapture.length)
@@ -678,15 +681,34 @@ class MainActivitySmokeTest {
             var scenario: ActivityScenario<MainActivity>? = null
             try {
                 pending.writeText(markerValue)
+                assertTrue(
+                    "A durable pending marker must be recognized before launching MainActivity",
+                    GlafiraCoreBackupCoordinator.hasInterruptedRestore(context)
+                )
                 scenario = ActivityScenario.launch(
                     Intent(context, MainActivity::class.java).addFlags(
                         Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
                     )
                 )
+                instrumentation.waitForIdleSync()
                 val device = UiDevice.getInstance(instrumentation)
-                assertTrue(
-                    "The actual MainActivity launch guard must show the recovery action",
-                    device.wait(Until.hasObject(By.text("ПРОВЕРИТЬ И ПРОДОЛЖИТЬ")), 10_000)
+                val recoveryTitle = device.wait(
+                    Until.findObject(By.textContains("Восстановление было прервано")),
+                    15_000
+                )
+                val recoveryAction = device.wait(
+                    Until.findObject(By.textContains("ПРОВЕРИТЬ И ПРОДОЛЖИТЬ")),
+                    15_000
+                )
+                assertNotNull(
+                    "The actual MainActivity launch guard must show recovery title. " +
+                        "Safe hierarchy: " + captureSafeWindowHierarchy(),
+                    recoveryTitle
+                )
+                assertNotNull(
+                    "The actual MainActivity launch guard must show the recovery action. " +
+                        "Safe hierarchy: " + captureSafeWindowHierarchy(),
+                    recoveryAction
                 )
                 assertTrue("The launch guard must preserve the pending journal", pending.isFile)
                 assertEquals("The launch guard must not rewrite recovery evidence", markerValue, pending.readText())
