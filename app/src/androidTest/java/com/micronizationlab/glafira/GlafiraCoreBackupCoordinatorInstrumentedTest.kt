@@ -50,6 +50,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     private class FixtureBackupRuntimeHooks : GlafiraBackupRuntimeHooks {
         var failCommittedCleanupOnce = false
         var failCommittedCleanupCount = 0
+        var beforeCommittedCleanupAction: (() -> Unit)? = null
         var failCommitMarkerDirectorySyncOnce = false
         var commitMarkerDirectorySyncAttempts = 0
         var pauseCount = 0
@@ -69,6 +70,9 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             syncedPreferenceFiles += file.canonicalFile
         }
         override fun beforeCommittedJournalCleanup() {
+            val action = beforeCommittedCleanupAction
+            beforeCommittedCleanupAction = null
+            action?.invoke()
             if (failCommittedCleanupOnce || failCommittedCleanupCount > 0) {
                 failCommittedCleanupOnce = false
                 if (failCommittedCleanupCount > 0) failCommittedCleanupCount--
@@ -2204,6 +2208,52 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             clearFixtureKeyAliasOwner(rollbackCipher.keyAlias, testRunId)
             source.delete()
             encrypted.delete()
+        }
+    }
+
+    @Test
+    fun committedRestoreRemovesKnownPlaintextButPreservesUnexpectedStagingData() = runBlocking {
+        val coordinator = isolatedCoordinator()
+        val passphrase = "preserve-unexpected-staging-data".toCharArray()
+        val archive = coordinator.create(passphrase)
+        val snapshotDirectory = File(context.filesDir, ".glafira-core-snapshot")
+        val plaintextExport = File(snapshotDirectory, "core-portable-v2.json")
+        val unexpected = File(snapshotDirectory, "unexpected-canary.bin")
+        try {
+            store.enqueue(task("created-after-backup"))
+            fixtureRuntimeHooks.beforeCommittedCleanupAction = {
+                check(snapshotDirectory.isDirectory)
+                unexpected.writeText("preserve-this-unexpected-data")
+            }
+
+            assertThrows(CommittedRestoreCleanupPendingException::class.java) {
+                runBlocking { coordinator.restore(archive, passphrase) }
+            }
+
+            assertFalse("Committed cleanup removes the known plaintext export", plaintextExport.exists())
+            assertTrue("Unexpected staging data is preserved", unexpected.isFile)
+            assertEquals("preserve-this-unexpected-data", unexpected.readText(Charsets.UTF_8))
+            assertTrue("The staging directory remains while unexpected data is present", snapshotDirectory.isDirectory)
+            assertTrue(
+                "Committed recovery evidence remains while cleanup is pending",
+                File(context.noBackupFilesDir, "glafira-restore-journal/restore.committed").isFile
+            )
+            assertNull("Restore still applies the selected archive", store.getTask("created-after-backup"))
+
+            check(unexpected.delete())
+            assertEquals(
+                GlafiraBackupRecoveryResult.COMMITTED_CLEANUP_COMPLETED,
+                coordinator.recover(passphrase)
+            )
+            assertFalse("The staging directory is removed after the unknown data is cleared", snapshotDirectory.exists())
+            assertFalse(
+                "The committed journal is removed after cleanup succeeds",
+                File(context.noBackupFilesDir, "glafira-restore-journal").exists()
+            )
+        } finally {
+            fixtureRuntimeHooks.beforeCommittedCleanupAction = null
+            archive.delete()
+            passphrase.fill(0.toChar())
         }
     }
 
