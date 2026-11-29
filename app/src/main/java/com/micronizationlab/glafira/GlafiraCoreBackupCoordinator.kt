@@ -20,6 +20,12 @@ class CommittedRestoreCleanupPendingException(
     cause
 )
 
+enum class GlafiraBackupRecoveryResult {
+    NO_RECOVERY_NEEDED,
+    ROLLBACK_COMPLETED,
+    COMMITTED_CLEANUP_COMPLETED
+}
+
 /** Runtime boundary used by backup maintenance. The production implementation pauses pending delivery and the Core runtime. Only tests that explicitly inject fixture-local hooks bypass those production side effects; tests using the public two-argument constructor still exercise the real pause behavior. */
 internal interface GlafiraBackupRuntimeHooks {
     suspend fun <T> withPaused(block: () -> T): T
@@ -71,13 +77,14 @@ class GlafiraCoreBackupCoordinator internal constructor(
             }
         }
 
-    suspend fun recover(passphrase: CharArray) = GlafiraCoreMaintenanceGate.withExclusive {
-        runtimeHooks.withPaused {
-            GlafiraFileMaintenance.withExclusive { synchronized(taskStore) {
-                recoverInterruptedRestore(passphrase)
-            } }
+    suspend fun recover(passphrase: CharArray): GlafiraBackupRecoveryResult =
+        GlafiraCoreMaintenanceGate.withExclusive {
+            runtimeHooks.withPaused {
+                GlafiraFileMaintenance.withExclusive { synchronized(taskStore) {
+                    recoverInterruptedRestore(passphrase)
+                } }
+            }
         }
-    }
 
     suspend fun restore(archive: File, passphrase: CharArray): BackupVerification = GlafiraCoreMaintenanceGate.withExclusive {
         runtimeHooks.withPaused {
@@ -243,7 +250,7 @@ class GlafiraCoreBackupCoordinator internal constructor(
     private fun recoverInterruptedRestore(
         passphrase: CharArray,
         onCommitted: () -> Unit = {}
-    ) {
+    ): GlafiraBackupRecoveryResult {
         cleanupStaleDecryptedRollbackSnapshots()
         if (committedMarker.exists()) {
             // Re-sync this exact journal before deleting rollback evidence, including
@@ -251,9 +258,9 @@ class GlafiraCoreBackupCoordinator internal constructor(
             syncDirectory(journal)
             onCommitted()
             cleanupCommittedJournal()
-            return
+            return GlafiraBackupRecoveryResult.COMMITTED_CLEANUP_COMPLETED
         }
-        if (!marker.exists()) return
+        if (!marker.exists()) return GlafiraBackupRecoveryResult.NO_RECOVERY_NEEDED
         require(safetyArchive.isFile && safetyDatabase.isFile) { "Повреждён журнал восстановления; Core заблокирован." }
         val markerVersion = marker.readText(Charsets.UTF_8).trim()
         val encryptedRollback = markerVersion == "GLAFIRA_RESTORE_ROLLBACK_V3"
@@ -279,6 +286,7 @@ class GlafiraCoreBackupCoordinator internal constructor(
             runtimeHooks.pauseForRestore(app)
             checkpointDatabase()
             clearJournal()
+            return GlafiraBackupRecoveryResult.ROLLBACK_COMPLETED
         } catch (error: Exception) {
             throw IllegalStateException("Не удалось проверить или восстановить safety snapshot. Core остаётся заблокирован до успешного отката.", error)
         } finally {
@@ -453,6 +461,14 @@ class GlafiraCoreBackupCoordinator internal constructor(
         private const val COMMITTED_VALUE = "GLAFIRA_RESTORE_COMMITTED_V1"
         // Marker durability is re-confirmed by fsyncing its exact journal directory
         // whenever a committed marker is observed, including from a fresh coordinator.
+
+        fun hasCommittedRestoreCleanup(context: Context): Boolean {
+            val app = context.applicationContext
+            val committed = File(File(app.noBackupFilesDir, JOURNAL_DIRECTORY), COMMITTED_MARKER)
+            return Files.isRegularFile(committed.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+                !Files.isSymbolicLink(committed.toPath()) &&
+                runCatching { committed.readText(Charsets.UTF_8) == COMMITTED_VALUE }.getOrDefault(false)
+        }
 
         fun hasInterruptedRestore(context: Context): Boolean {
             val app = context.applicationContext
