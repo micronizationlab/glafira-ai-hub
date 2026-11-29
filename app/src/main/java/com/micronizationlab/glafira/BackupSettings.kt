@@ -386,7 +386,7 @@ fun BackupSettingsSection() {
                                         } ?: error("Не удалось прочитать выбранный файл.")
                                         val verification = withCoreBackupCoordinator(context) { it.restore(temp, recoveryPassphrase) }
                                         if (verification.recoveryRequired && GlafiraCoreBackupCoordinator.hasInterruptedRestore(context)) {
-                                            "Данные восстановлены: ${verification.fileCount} файлов из копии от ${verification.createdAt}. Очистка журнала не завершена; Core временно заблокирован. Нажмите «Завершить прерванное восстановление» для очистки журнала. Повторно импортировать архив не нужно."
+                                            committedRestoreCleanupPendingStatus(verification)
                                         } else {
                                             "Восстановлено: ${verification.fileCount} файлов из копии от ${verification.createdAt}."
                                         }
@@ -396,7 +396,13 @@ fun BackupSettingsSection() {
                                     }
                                 }
                             }
-                            status = result.getOrElse { "Ошибка восстановления: ${it.message ?: "неизвестная ошибка"}" }
+                            status = result.getOrElse { error ->
+                                when (error) {
+                                    is CommittedRestoreCleanupPendingException ->
+                                        committedRestoreCleanupPendingStatus(error.verification)
+                                    else -> "Ошибка восстановления: ${error.message ?: "неизвестная ошибка"}"
+                                }
+                            }
                             busy = false
                         }
                     }
@@ -409,6 +415,11 @@ fun BackupSettingsSection() {
     }
 }
 
+
+internal fun committedRestoreCleanupPendingStatus(verification: BackupVerification): String =
+    "Данные восстановлены: ${verification.fileCount} файлов из копии от ${verification.createdAt}. " +
+        "Очистка журнала не завершена; Core временно заблокирован. Нажмите «Завершить прерванное восстановление» " +
+        "для очистки журнала. Повторно импортировать архив не нужно."
 
 private fun formatBackupSize(bytes: Long): String = when {
     bytes < 1024 -> "$bytes Б"
