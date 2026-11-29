@@ -9,6 +9,8 @@ import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption
 
 internal object UiSmokeTestPreferenceLock {
     private val lock = java.util.concurrent.locks.ReentrantLock(true)
@@ -74,7 +76,15 @@ internal fun persistOriginalBiometricPreference(context: Context, originalBiomet
 internal fun restoreBiometricPreferenceAndRelock(
     context: Context,
     preferences: android.content.SharedPreferences,
-    originalBiometric: Boolean
+    originalBiometric: Boolean,
+    relaunch: () -> Unit = {
+        context.startActivity(
+            Intent(context, MainActivity::class.java).addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+            )
+        )
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+    }
 ) {
     var failure: Throwable? = null
     try {
@@ -85,14 +95,9 @@ internal fun restoreBiometricPreferenceAndRelock(
         failure = error
     } finally {
         try {
-            context.startActivity(
-                Intent(context, MainActivity::class.java).addFlags(
-                    Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
-                )
-            )
-            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
-        } catch (relaunch: Throwable) {
-            if (failure == null) failure = relaunch else failure!!.addSuppressed(relaunch)
+            relaunch()
+        } catch (relaunchFailure: Throwable) {
+            if (failure == null) failure = relaunchFailure else failure!!.addSuppressed(relaunchFailure)
         }
     }
     if (failure != null) throw failure!!
@@ -142,7 +147,7 @@ internal fun formatHierarchySummary(
 ): String {
     require(maximumNodes > 0) { "Hierarchy node limit must be positive." }
     val noticePrefix = "<hierarchy summary bounded; nodes="
-    val noticeSuffix = ">\\n"
+    val noticeSuffix = ">\n"
     val noticeReserve = noticePrefix.length + maximumNodes.toString().length + noticeSuffix.length
     require(maximumCharacters >= noticeReserve + 2) {
         "Hierarchy character limit must leave room for content and the truncation notice."
