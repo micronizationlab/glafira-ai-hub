@@ -11,6 +11,11 @@ import androidx.test.uiautomator.Until
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.nio.file.NoSuchFileException
+import java.nio.file.Path
+import java.nio.file.attribute.BasicFileAttributes
+import java.io.IOException
+import kotlinx.coroutines.runBlocking
 
 internal object UiSmokeTestPreferenceLock {
     private val lock = java.util.concurrent.locks.ReentrantLock(true)
@@ -18,25 +23,43 @@ internal object UiSmokeTestPreferenceLock {
     fun release() = lock.unlock()
 }
 
+internal fun <T> withCoreMaintenanceLock(block: () -> T): T =
+    runBlocking { GlafiraCoreMaintenanceGate.withExclusive { block() } }
+
+internal fun <T> withRecoveryLaunchGuard(context: Context, block: () -> T): T =
+    withCoreMaintenanceLock {
+        resetRecoveryJournalForUiSmokeTest(context)
+        block()
+    }
+
+private fun pathExistsNoFollowOrThrow(path: Path): Boolean = try {
+    Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+    true
+} catch (_: NoSuchFileException) {
+    false
+} catch (error: Exception) {
+    throw IOException("Could not inspect recovery artifact: $path", error)
+}
+
 internal fun resetRecoveryJournalForUiSmokeTest(context: Context) {
     val app = context.applicationContext
     val journal = File(app.noBackupFilesDir, "glafira-restore-journal")
     val snapshot = File(app.filesDir, ".glafira-core-snapshot")
     val registry = File(app.noBackupFilesDir, ".glafira-restore-temp-registry.json")
-    check(!Files.exists(journal.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+    check(!pathExistsNoFollowOrThrow(journal.toPath())) {
         "Unexpected recovery journal; UI smoke-test setup will not delete recovery evidence."
     }
-    check(!Files.exists(snapshot.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+    check(!pathExistsNoFollowOrThrow(snapshot.toPath())) {
         "Unexpected plaintext snapshot; UI smoke-test setup will not delete recovery evidence."
     }
-    check(!Files.exists(registry.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+    check(!pathExistsNoFollowOrThrow(registry.toPath())) {
         "Unexpected restore-temp registry; UI smoke-test setup will not delete recovery evidence."
     }
     val replacementTemps = runCatching {
         Files.walk(app.filesDir.toPath()).use { paths ->
             paths.anyMatch { path ->
                 path.fileName?.toString()?.endsWith(".restore-tmp") == true &&
-                    Files.exists(path, LinkOption.NOFOLLOW_LINKS)
+                    pathExistsNoFollowOrThrow(path)
             }
         }
     }.getOrDefault(true)
@@ -46,12 +69,12 @@ internal fun resetRecoveryJournalForUiSmokeTest(context: Context) {
             file.name.startsWith("glafira-committed-rollback-verify-") ||
             file.name.startsWith("glafira-uncommitted-rollback-verify-")) && file.name.endsWith(".tmp")
     }
-    check(stale != null && stale.none { Files.exists(it.toPath(), LinkOption.NOFOLLOW_LINKS) }) {
+    check(stale != null && stale.none { pathExistsNoFollowOrThrow(it.toPath()) }) {
         "Unexpected decrypted rollback temp; UI smoke-test setup will not delete it."
     }
 }
 
-/** Preference file holding the original biometric value until relaunch succeeds. */
+/** Preference file holding the original biometric value until restoration and task shutdown are confirmed. */
 private const val UI_SMOKE_RECOVERY_PREFS = "glafira_ui_smoke_recovery"
 
 internal fun recoverInterruptedBiometricPreference(
@@ -144,16 +167,16 @@ internal fun recoveryPendingForDiagnostics(
         File(journalDirectory, "restore.committed"),
         snapshotDirectory
     )
-    if (Files.exists(journalDirectory.toPath(), LinkOption.NOFOLLOW_LINKS) ||
-        markers.any { Files.exists(it.toPath(), LinkOption.NOFOLLOW_LINKS) } ||
-        Files.exists(registryFile.toPath(), LinkOption.NOFOLLOW_LINKS)
+    if (pathExistsNoFollowOrThrow(journalDirectory.toPath()) ||
+        markers.any { pathExistsNoFollowOrThrow(it.toPath()) } ||
+        pathExistsNoFollowOrThrow(registryFile.toPath())
     ) return true
-    // Let inspection failures propagate to collectHomeScreenDiagnostics. An unreadable
-    // directory is not proof that a recovery artifact exists.
+    // Only NoSuchFileException means absence. Permission/inspection failures propagate
+    // to diagnostics instead of being misreported as a clean recovery state.
     val replacementTemps = Files.walk(filesDirectory.toPath()).use { paths ->
         paths.anyMatch { path ->
             path.fileName?.toString()?.endsWith(".restore-tmp") == true &&
-                Files.exists(path, LinkOption.NOFOLLOW_LINKS)
+                pathExistsNoFollowOrThrow(path)
         }
     }
     if (replacementTemps) return true
@@ -162,7 +185,7 @@ internal fun recoveryPendingForDiagnostics(
             file.name.startsWith("glafira-committed-rollback-verify-") ||
             file.name.startsWith("glafira-uncommitted-rollback-verify-")) && file.name.endsWith(".tmp")
     } ?: throw java.io.IOException("Could not inspect rollback recovery cache directory.")
-    return stale.any { Files.exists(it.toPath(), LinkOption.NOFOLLOW_LINKS) }
+    return stale.any { pathExistsNoFollowOrThrow(it.toPath()) }
 }
 
 /** Capture only structural accessibility metadata; never read text or content descriptions. */
@@ -173,6 +196,7 @@ internal fun formatHierarchySummary(
     nodesOmitted: Boolean
 ): String {
     require(maximumNodes > 0) { "Hierarchy node limit must be positive." }
+    require(maximumCharacters > 0) { "Hierarchy character limit must be positive." }
     val retained = lines.take(maximumNodes)
     val retainedLength = retained.fold(0L) { total, line ->
         (total + line.length).coerceAtMost(maximumCharacters.toLong() + 1L)
@@ -184,7 +208,7 @@ internal fun formatHierarchySummary(
     // Do not reserve notice space unless the complete retained hierarchy exceeds the real output cap.
     val needsNotice = nodesOmitted || lines.size > maximumNodes || retainedLength > maximumCharacters
     if (!needsNotice) return retained.joinToString("")
-    require(maximumCharacters >= noticeReserve + 2) {
+    require(maximumCharacters >= noticeReserve + 1) {
         "Hierarchy character limit must leave room for content and the truncation notice."
     }
     val output = StringBuilder()
