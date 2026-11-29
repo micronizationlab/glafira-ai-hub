@@ -1870,12 +1870,15 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val committed = File(journal, "restore.committed").apply { writeText("GLAFIRA_RESTORE_COMMITTED_V1") }
         File(journal, "database.db").writeText("legacy plaintext placeholder")
         File(journal, "files.glb").writeText("legacy archive placeholder")
+        val plaintextSnapshotDirectory = File(context.filesDir, ".glafira-core-snapshot").apply { check(mkdirs()) }
+        File(plaintextSnapshotDirectory, "core-portable-v2.json").writeText("decrypted-sensitive-fixture")
         val passphrase = "v2-cleanup-key-isolation".toCharArray()
         try {
             rollbackCipher.encrypt(source, encrypted)
             assertTrue(rollbackCipher.keyExists())
             isolatedCoordinator().recover(passphrase)
             assertTrue("A plaintext V2 journal must not delete the injected coordinator key", rollbackCipher.keyExists())
+            assertFalse("Committed recovery must remove the decrypted Core snapshot", plaintextSnapshotDirectory.exists())
             assertFalse(pending.exists())
             assertFalse(committed.exists())
             assertFalse(journal.exists())
