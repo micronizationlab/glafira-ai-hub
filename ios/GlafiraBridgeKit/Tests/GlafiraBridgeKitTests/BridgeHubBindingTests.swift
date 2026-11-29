@@ -129,6 +129,19 @@ final class BridgeHubBindingTests: XCTestCase {
         XCTAssertThrowsError(try binding(expiresAt: enrolledAt + 365 * 24 * 60 * 60 * 1_000 + 1))
     }
 
+    func testPublicSourceDoesNotExposeAnUnboundedDecoderInitializer() throws {
+        let testDirectory = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        let packageRoot = testDirectory.deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let sourceURL = packageRoot.appendingPathComponent(
+            "Sources/GlafiraBridgeKit/BridgeCredentialStore.swift"
+        )
+        let source = try String(contentsOf: sourceURL, encoding: .utf8)
+        XCTAssertFalse(source.contains("public init(from decoder: Decoder)"))
+        XCTAssertFalse(source.contains("public init(from: Decoder)"))
+    }
+
     func testBoundedPersistenceAPIIsTheOnlySupportedBindingCodec() throws {
         let bindingType: Any.Type = BridgeHubBinding.self
         XCTAssertFalse(bindingType is Encodable.Type)
