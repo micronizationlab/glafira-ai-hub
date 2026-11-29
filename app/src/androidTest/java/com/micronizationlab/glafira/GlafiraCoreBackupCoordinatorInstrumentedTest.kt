@@ -136,8 +136,12 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                     }
                     val installationMarker = rollbackOwnerMarker()
                     val fixtureJournal = File(testRoot, "no-backup/glafira-restore-journal")
-                    check(!installationMarker.exists() && !fixtureJournal.exists()) {
-                        "Preserving fixture root because rollback ownership/recovery evidence remains."
+                    check(hasNoSymbolicLinkComponents(fixtureJournal.toPath(), testRoot.toPath()) &&
+                        hasNoSymbolicLinkComponents(installationMarker.toPath(), testRoot.toPath()) &&
+                        !Files.exists(installationMarker.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+                        !Files.exists(fixtureJournal.toPath(), LinkOption.NOFOLLOW_LINKS)
+                    ) {
+                        "Preserving fixture root because rollback ownership/recovery evidence or a symlink remains."
                     }
                     checkFixtureRootOwnership(testRunId, testRoot)
                     deleteFixtureKeyIfOwned(rollbackCipher.keyAlias, testRunId)
@@ -541,8 +545,11 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             val journal = File(root, "no-backup/glafira-restore-journal")
             // A dangling link or a symlink in any parent component is recovery evidence,
             // not proof that the journal is absent. Preserve the key and fixture.
+            val recoveryOwner = File(root, "no-backup/glafira-backup-instrumentation-owner")
             if (!hasNoSymbolicLinkComponents(journal.toPath(), root.toPath()) ||
-                Files.exists(journal.toPath(), LinkOption.NOFOLLOW_LINKS)
+                !hasNoSymbolicLinkComponents(recoveryOwner.toPath(), root.toPath()) ||
+                Files.exists(journal.toPath(), LinkOption.NOFOLLOW_LINKS) ||
+                Files.exists(recoveryOwner.toPath(), LinkOption.NOFOLLOW_LINKS)
             ) return@forEach
             GlafiraRollbackSnapshotCipher(alias).deleteKey()
             if (root.exists()) {
@@ -574,8 +581,11 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 owner.readText(Charsets.UTF_8) != "$runId\n$alias"
             ) return@forEach
             val journal = File(root, "no-backup/glafira-restore-journal")
+            val recoveryOwner = File(root, "no-backup/glafira-backup-instrumentation-owner")
             if (!hasNoSymbolicLinkComponents(journal.toPath(), root.toPath()) ||
-                Files.exists(journal.toPath(), LinkOption.NOFOLLOW_LINKS)
+                !hasNoSymbolicLinkComponents(recoveryOwner.toPath(), root.toPath()) ||
+                Files.exists(journal.toPath(), LinkOption.NOFOLLOW_LINKS) ||
+                Files.exists(recoveryOwner.toPath(), LinkOption.NOFOLLOW_LINKS)
             ) return@forEach
             // This directory-only pass has no independent Keystore alias claim. The
             // per-alias owner-marker pass above is the sole authority to delete keys.
