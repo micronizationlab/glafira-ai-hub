@@ -2110,12 +2110,14 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val journal = File(context.noBackupFilesDir, "glafira-restore-journal").apply { check(mkdirs()) }
         val pending = File(journal, "restore.pending").apply { writeText("GLAFIRA_RESTORE_ROLLBACK_V2") }
         val committed = File(journal, "restore.committed").apply { writeText("GLAFIRA_RESTORE_COMMITTED_V1") }
+        val injectedAliasMarker = File(journal, "rollback-key-alias").apply { writeText(rollbackCipher.keyAlias) }
         File(journal, "database.db").writeText("legacy plaintext placeholder")
         File(journal, "files.glb").writeText("legacy archive placeholder")
         val plaintextSnapshotDirectory = File(context.filesDir, ".glafira-core-snapshot").apply { check(mkdirs()) }
         File(plaintextSnapshotDirectory, "core-portable-v2.json").writeText("decrypted-sensitive-fixture")
         try {
             rollbackCipher.encrypt(source, encrypted)
+            registerFixtureKeyAlias(rollbackCipher.keyAlias, testRunId)
             assertTrue(rollbackCipher.keyExists())
             assertTrue("A committed journal can be cleaned without a passphrase",
                 GlafiraCoreBackupCoordinator.hasCommittedRestoreCleanup(context))
@@ -2126,8 +2128,11 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             assertFalse("Committed recovery must remove the decrypted Core snapshot", plaintextSnapshotDirectory.exists())
             assertFalse(pending.exists())
             assertFalse(committed.exists())
+            assertFalse(injectedAliasMarker.exists())
             assertFalse(journal.exists())
         } finally {
+            rollbackCipher.deleteKey()
+            clearFixtureKeyAliasOwner(rollbackCipher.keyAlias, testRunId)
             source.delete()
             encrypted.delete()
         }
