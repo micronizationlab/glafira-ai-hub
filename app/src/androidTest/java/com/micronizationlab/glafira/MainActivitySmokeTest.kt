@@ -238,7 +238,9 @@ class MainActivitySmokeTest {
         assertTrue("Known text fixture must be visible before hierarchy capture", device.hasObject(By.text(knownText)))
         assertTrue("Known description fixture must be visible before hierarchy capture",
             device.hasObject(By.descContains(knownDescription)))
-        val stale = File(context.cacheDir, "glafira-rollback-recovery-ui-diagnostic-" + System.nanoTime() + ".tmp")
+        val fixtureCache = File(context.cacheDir, "ui-diagnostic-fixture-" + System.nanoTime())
+        check(fixtureCache.mkdir()) { "Could not exclusively reserve isolated diagnostic cache." }
+        val stale = File(fixtureCache, "glafira-rollback-recovery-ui-diagnostic.tmp")
         val sentinel = File(stale, "preserve-this-undeletable-fixture")
         var createdStaleFixture = false
         try {
@@ -249,7 +251,8 @@ class MainActivitySmokeTest {
             val formattedDiagnostics = collectHomeScreenDiagnostics(
                 device,
                 context,
-                captureHierarchy = { "safe structural fixture" }
+                captureHierarchy = { "safe structural fixture" },
+                recoveryState = { recoveryPendingForDiagnostics(context, cacheDirectory = fixtureCache) }
             )
             assertTrue(
                 "Formatted startup diagnostics must report actual pending recovery, not a hard-coded false",
@@ -265,6 +268,7 @@ class MainActivitySmokeTest {
             assertFalse("Known accessibility description must not enter diagnostics", hierarchy.contains(knownDescription))
         } finally {
             if (createdStaleFixture) check(!stale.exists() || stale.deleteRecursively())
+            check(!fixtureCache.exists() || fixtureCache.deleteRecursively())
         }
     }
 
