@@ -40,10 +40,14 @@ class MainActivitySmokeTest {
     val teardownAssertion = object : TestRule {
         override fun apply(base: Statement, description: Description): Statement = object : Statement() {
             override fun evaluate() {
+                var primaryFailure: Throwable? = null
                 try {
                     base.evaluate()
-                } finally {
-                    if (description.methodName == "startupDiagnosticsRetainGatesWhenSafeHierarchyCaptureFails") {
+                } catch (failure: Throwable) {
+                    primaryFailure = failure
+                }
+                if (description.methodName == "startupDiagnosticsRetainGatesWhenSafeHierarchyCaptureFails") {
+                    try {
                         assertTrue("JUnit @After must execute the real biometric restoration", teardownObserved)
                         val prefs = InstrumentationRegistry.getInstrumentation().targetContext
                             .getSharedPreferences("glafira_prefs", Context.MODE_PRIVATE)
@@ -53,8 +57,12 @@ class MainActivitySmokeTest {
                             assertEquals("JUnit teardown must restore the original biometric value",
                                 originalBiometric, prefs.getBoolean("biometric_enabled", false))
                         }
+                    } catch (assertionFailure: Throwable) {
+                        if (primaryFailure == null) primaryFailure = assertionFailure
+                        else primaryFailure!!.addSuppressed(assertionFailure)
                     }
                 }
+                primaryFailure?.let { throw it }
             }
         }
     }
@@ -124,7 +132,6 @@ class MainActivitySmokeTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         prepareUnlockedHome(context)
-        resetRecoveryJournalForUiSmokeTest(context)
         val intent = Intent(context, MainActivity::class.java).addFlags(
             Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
         )
@@ -411,9 +418,13 @@ class MainActivitySmokeTest {
         assertTrue("Home window must expose at least one child for the truncation fixture",
             device.hasObject(By.descContains("Открыть очередь задач")))
         val markerLength = "<hierarchy summary bounded; nodes=1>\n".length
-        assertThrows(IllegalArgumentException::class.java) {
-            captureSafeWindowHierarchy(maximumNodes = 1, maximumCharacters = markerLength + 1)
-        }
+        val minimumCapture = captureSafeWindowHierarchy(
+            maximumNodes = 1,
+            maximumCharacters = markerLength + 1
+        )
+        assertTrue("The minimum valid capture must retain one structural character and its notice",
+            minimumCapture.endsWith("x<hierarchy summary bounded; nodes=1>\n"))
+        assertEquals(markerLength + 1, minimumCapture.length)
         val maximumCharacters = 200
         val hierarchy = captureSafeWindowHierarchy(maximumNodes = 1, maximumCharacters = maximumCharacters)
         assertTrue("Truncated hierarchy must retain an explicit notice: $hierarchy",
@@ -474,6 +485,7 @@ class MainActivitySmokeTest {
                         journalDirectory = journal,
                         snapshotDirectory = File(fixtureRoot, "snapshot"),
                         registryFile = File(fixtureRoot, "registry"),
+                        cleanupMarkerFile = File(fixtureRoot, "cleanup-pending"),
                         filesDirectory = missingFilesDirectory,
                         cacheDirectory = cache
                     )
@@ -610,11 +622,13 @@ class MainActivitySmokeTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         prepareUnlockedHome(context)
         resetRecoveryJournalForUiSmokeTest(context)
-        val scenario = ActivityScenario.launch<MainActivity>(
-            Intent(context, MainActivity::class.java).addFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+        val scenario = withRecoveryLaunchGuard(context) {
+            ActivityScenario.launch<MainActivity>(
+                Intent(context, MainActivity::class.java).addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+                )
             )
-        )
+        }
         try {
             scenario.onActivity { activity ->
                 assertTrue("MainActivity unexpectedly finished", !activity.isFinishing)
@@ -660,8 +674,8 @@ class MainActivitySmokeTest {
         val markerValue = "GLAFIRA_RESTORE_ROLLBACK_V3"
         withCoreMaintenanceLock {
             check(journal.mkdirs())
-            pending.writeText(markerValue)
             try {
+                pending.writeText(markerValue)
                 context.startActivity(
                     Intent(context, MainActivity::class.java).addFlags(
                         Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
