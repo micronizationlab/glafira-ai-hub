@@ -1659,6 +1659,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val passphrase = "GLAFIRA-committed-cleanup-pending".toCharArray()
         val archive = coordinator.create(passphrase)
         val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
+        store.enqueue(task("created-after-cleanup-backup"))
+        assertNotNull(store.getTask("created-after-cleanup-backup"))
         try {
             withOwnedRollbackKey {
                 // Fail both the initial cleanup and its immediate recovery retry. The
@@ -1676,6 +1678,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 isolatedCoordinator().recover(passphrase)
                 assertFalse("A later recovery pass removes the committed journal", journal.exists())
                 assertTrue("The selected archive's task remains restored", store.getTask("restore-cleanup-pending") != null)
+                assertNull("A task created after the archive must remain absent after restore and recovery",
+                    store.getTask("created-after-cleanup-backup"))
             }
         } finally {
             fixtureRuntimeHooks.failCommittedCleanupCount = 0
