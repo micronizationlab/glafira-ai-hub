@@ -698,20 +698,33 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val runId = UUID.randomUUID().toString()
         val existing = File(appContext.cacheDir, "glafira-backup-test-$runId")
         val staging = File(appContext.cacheDir, ".glafira-backup-test-staging-$runId")
+        val emptyExisting = File(appContext.cacheDir, "glafira-backup-empty-test-$runId")
+        val emptyStaging = File(appContext.cacheDir, ".glafira-backup-empty-staging-$runId")
         assertTrue(existing.mkdir())
         assertTrue(staging.mkdir())
+        assertTrue(emptyExisting.mkdir())
+        assertTrue(emptyStaging.mkdir())
         val canary = File(existing, "unowned.txt").apply { writeText("must-survive") }
         try {
-            // This is the exact final-root publication guard used by setUp().
+            // Exercise both non-empty and empty existing destinations. On POSIX, rename
+            // may replace an empty directory unless the explicit ownership guard rejects it.
             assertThrows(IllegalStateException::class.java) {
                 publishFixtureRoot(staging, existing)
             }
             assertTrue("Pre-existing fixture canary must survive setup collision", canary.isFile)
             assertTrue("Failed publication must leave the pre-existing root intact", existing.isDirectory)
             assertTrue("The staging directory remains available for owned failure cleanup", staging.isDirectory)
+            assertThrows(IllegalStateException::class.java) {
+                publishFixtureRoot(emptyStaging, emptyExisting)
+            }
+            assertTrue("Empty pre-existing destination must not be replaced", emptyExisting.isDirectory)
+            assertTrue("Staging must remain after rejected empty-destination publication", emptyStaging.isDirectory)
+            assertTrue(emptyExisting.list().isNullOrEmpty())
         } finally {
             deleteTreeWithoutFollowingLinks(staging.toPath())
             deleteTreeWithoutFollowingLinks(existing.toPath())
+            deleteTreeWithoutFollowingLinks(emptyStaging.toPath())
+            deleteTreeWithoutFollowingLinks(emptyExisting.toPath())
         }
     }
 
@@ -1997,13 +2010,12 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         File(journal, "files.glb").writeText("legacy archive placeholder")
         val plaintextSnapshotDirectory = File(context.filesDir, ".glafira-core-snapshot").apply { check(mkdirs()) }
         File(plaintextSnapshotDirectory, "core-portable-v2.json").writeText("decrypted-sensitive-fixture")
-        val passphrase = "v2-cleanup-key-isolation".toCharArray()
         try {
             rollbackCipher.encrypt(source, encrypted)
             assertTrue(rollbackCipher.keyExists())
             assertTrue("A committed journal can be cleaned without a passphrase",
                 GlafiraCoreBackupCoordinator.hasCommittedRestoreCleanup(context))
-            val recoveryResult = isolatedCoordinator().recover(passphrase)
+            val recoveryResult = isolatedCoordinator().recover(charArrayOf())
             assertEquals(GlafiraBackupRecoveryResult.COMMITTED_CLEANUP_COMPLETED, recoveryResult)
             assertFalse(GlafiraCoreBackupCoordinator.hasCommittedRestoreCleanup(context))
             assertTrue("A plaintext V2 journal must not delete the injected coordinator key", rollbackCipher.keyExists())
@@ -2014,7 +2026,6 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         } finally {
             source.delete()
             encrypted.delete()
-            passphrase.fill(0.toChar())
         }
     }
 
@@ -2022,6 +2033,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     fun committedJournalCleanupCanBeReenteredWithoutRollbackKey() = runBlocking {
         val journal = File(context.noBackupFilesDir, "glafira-restore-journal").apply { check(mkdirs()) }
         val pending = File(journal, "restore.pending").apply { writeText("GLAFIRA_RESTORE_ROLLBACK_V3") }
+        File(journal, "rollback-key-alias").writeText(rollbackCipher.keyAlias)
         val committed = File(journal, "restore.committed").apply { writeText("GLAFIRA_RESTORE_COMMITTED_V1") }
         val database = File(journal, "database.db").apply { writeText("encrypted-fixture-placeholder") }
         val archive = File(journal, "files.glb").apply { writeText("encrypted-fixture-placeholder") }
