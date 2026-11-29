@@ -222,8 +222,13 @@ public enum BridgeHubBindingPersistenceError: Error, Equatable, Sendable {
 }
 
 /// Versioned migration replacement for the former Codable model API.
-/// Replace JSONEncoder encoding with `encode(_:)` and JSONDecoder decoding with `decode(_:)`;
-/// callers must not decode persisted bindings directly through JSONDecoder.
+/// This codec handles one standalone binding payload, not an enclosing record.
+/// For an enclosing record, preserve the exact raw JSON byte range of its binding value
+/// and pass only that value to decode(_:); do not pass the entire record or round-trip
+/// through JSONSerialization before duplicate-key validation.
+/// The encoded schema-v1 envelope is not readable by older root-object Codable clients.
+/// Preserve an immutable legacy-format backup before rewriting if downgrade recovery is
+/// required; otherwise treat this as a forward-only, versioned breaking data migration.
 public enum BridgeHubBindingPersistence {
     public static let currentSchemaVersion = 1
     static let maximumPayloadBytes = 4_096
