@@ -239,10 +239,10 @@ class GlafiraCoreBackupCoordinator internal constructor(
         ) {
             throw IOException("Идентификатор ключа отката повреждён; журнал сохранён.")
         }
-        if (alias != rollbackCipher.keyAlias) {
-            throw IOException("Идентификатор ключа отката не принадлежит текущему Core; журнал сохранён.")
-        }
-        return rollbackCipher
+        // The journal alias is only a Keystore lookup hint, not proof of ownership.
+        // Callers must authenticate the encrypted rollback snapshot before deleting
+        // this key. This also lets a different coordinator instance recover the writer's key.
+        return GlafiraRollbackSnapshotCipher(alias)
     }
 
     private fun cleanupStaleDecryptedRollbackSnapshots() {
@@ -372,7 +372,40 @@ class GlafiraCoreBackupCoordinator internal constructor(
             }
         } else null
         val committedRollbackCipher = if (pendingMarkerVersion == "GLAFIRA_RESTORE_ROLLBACK_V3") {
-            rollbackCipherForJournal()
+            rollbackCipherForJournal().also { cipher ->
+                // A plaintext alias marker alone must never authorize deleting a Keystore key.
+                // Authenticate the journal's encrypted SQLite snapshot with that exact key.
+                // If the key is already absent, a prior committed cleanup may have deleted it
+                // before process death; committed state makes the remaining cleanup safe.
+                if (cipher.keyExists()) {
+                    val verificationSnapshot = File(
+                        app.cacheDir,
+                        "glafira-committed-rollback-verify-${UUID.randomUUID()}.tmp"
+                    )
+                    var verificationFailure: Throwable? = null
+                    try {
+                        cipher.decrypt(safetyDatabase, verificationSnapshot)
+                        taskStore.verifyConsistentSnapshot(verificationSnapshot)
+                    } catch (error: Throwable) {
+                        verificationFailure = error
+                    }
+                    try {
+                        check(!verificationSnapshot.exists() || verificationSnapshot.delete()) {
+                            "Не удалось удалить временный проверочный снимок отката; журнал сохранён."
+                        }
+                    } catch (cleanup: Throwable) {
+                        val primary = verificationFailure
+                        if (primary != null) primary.addSuppressed(cleanup) else verificationFailure = cleanup
+                    }
+                    verificationFailure?.let {
+                        throw IOException("Ключ отката не подтверждён зашифрованным снимком журнала; журнал сохранён.", it)
+                    }
+                    // Delete only after the encrypted snapshot proves this key owns the journal.
+                    // Do this before deleting the snapshot so a retry after process death can
+                    // distinguish an already-deleted key from an unverified live alias.
+                    cipher.deleteKey()
+                }
+            }
         } else null
         runtimeHooks.beforeCommittedJournalCleanup()
         // A process can die after COMMITTED is durable but before restore's finally block.
@@ -399,9 +432,8 @@ class GlafiraCoreBackupCoordinator internal constructor(
         // Only delete a key when a V3 pending marker proves this journal used encrypted rollback.
         // If the pending marker is already gone, a previous cleanup pass already handled key
         // ownership; do not guess from the receiving coordinator's injected cipher.
-        if (pendingMarkerVersion == "GLAFIRA_RESTORE_ROLLBACK_V3") {
-            checkNotNull(committedRollbackCipher).deleteKey()
-        }
+        // The authenticated V3 key was deleted before its encrypted snapshot.
+        // A retry may observe the key already absent and safely finish committed cleanup.
         if (pendingMarkerVersion != null) check(marker.delete()) {
             "Не удалось удалить маркер восстановления; маркер завершения сохранён."
         }
