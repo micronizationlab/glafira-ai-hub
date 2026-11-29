@@ -177,16 +177,15 @@ internal fun formatHierarchySummary(
     val retainedLength = retained.fold(0L) { total, line ->
         (total + line.length).coerceAtMost(maximumCharacters.toLong() + 1L)
     }
-    val needsNotice = nodesOmitted || lines.size > maximumNodes || retainedLength > maximumCharacters
-    if (!needsNotice) return retained.joinToString("")
-
     val noticePrefix = "<hierarchy summary bounded; nodes="
     val noticeSuffix = ">\n"
     val noticeReserve = noticePrefix.length + maximumNodes.toString().length + noticeSuffix.length
+    val bodyLimit = maximumCharacters - noticeReserve
+    val needsNotice = nodesOmitted || lines.size > maximumNodes || retainedLength > bodyLimit
+    if (!needsNotice) return retained.joinToString("")
     require(maximumCharacters >= noticeReserve + 2) {
         "Hierarchy character limit must leave room for content and the truncation notice."
     }
-    val bodyLimit = maximumCharacters - noticeReserve
     val output = StringBuilder()
     var visited = 0
     var charactersOmitted = false
