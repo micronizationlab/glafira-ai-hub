@@ -469,12 +469,14 @@ class GlafiraCoreBackupCoordinator internal constructor(
                         }
                         Files.notExists(path, LinkOption.NOFOLLOW_LINKS) -> true
                         Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) -> {
-                            Files.delete(path)
+                            // Recovery may have removed the entry after this status probe.
+                            // deleteIfExists treats that race as successful cleanup.
+                            Files.deleteIfExists(path)
                             true
                         }
                         Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS) -> {
                             val empty = Files.newDirectoryStream(path).use { !it.iterator().hasNext() }
-                            if (empty) Files.delete(path)
+                            if (empty) Files.deleteIfExists(path)
                             empty
                         }
                         else -> false
