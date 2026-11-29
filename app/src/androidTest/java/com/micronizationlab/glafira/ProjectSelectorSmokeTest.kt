@@ -35,7 +35,7 @@ class ProjectSelectorSmokeTest {
             preferences = context.getSharedPreferences("glafira_prefs", android.content.Context.MODE_PRIVATE)
             recoverInterruptedBiometricPreference(context, preferences)
             originalProjects = loadProjects(context)
-            originalDeletedProjects = deletedProjectStore(context.filesDir).read(emptySet())
+            originalDeletedProjects = deletedProjectStore(context.filesDir).read { emptySet() }
             originalGlafiraPreferences = preferences.all.mapValues { (_, value) ->
                 if (value is Set<*>) value.toSet() else value
             }
