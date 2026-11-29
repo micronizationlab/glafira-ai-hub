@@ -1936,6 +1936,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val passphrase = "readonly-retained-file-test".toCharArray()
         val archive = coordinator.create(passphrase)
         val retained = File(context.filesDir, "retained.tmp")
+        var primaryFailure: Throwable? = null
         try {
             retained.writeText("must-remain-readable")
             Os.chmod(retained.absolutePath, OsConstants.S_IRUSR)
@@ -1951,11 +1952,20 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             assertNull(store.getTask("readonly-retained-after-marker"))
             assertEquals("must-remain-readable", retained.readText())
             assertEquals(originalMode, Os.stat(retained.absolutePath).st_mode and 0x1ff)
+        } catch (failure: Throwable) {
+            primaryFailure = failure
+            throw failure
         } finally {
-            Os.chmod(retained.absolutePath, OsConstants.S_IRUSR or OsConstants.S_IWUSR)
-            retained.delete()
-            archive.delete()
-            passphrase.fill(0.toChar())
+            try {
+                if (retained.exists()) {
+                    Os.chmod(retained.absolutePath, OsConstants.S_IRUSR or OsConstants.S_IWUSR)
+                    check(retained.delete()) { "Could not remove read-only test fixture." }
+                }
+                archive.delete()
+                passphrase.fill(0.toChar())
+            } catch (cleanup: Throwable) {
+                if (primaryFailure != null) primaryFailure!!.addSuppressed(cleanup) else throw cleanup
+            }
         }
     }
 
