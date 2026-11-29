@@ -31,6 +31,7 @@ internal interface GlafiraBackupRuntimeHooks {
     suspend fun <T> withPaused(block: () -> T): T
     fun pauseForRestore(context: Context)
     fun beforeCommittedJournalCleanup()
+    fun beforeCommittedMarkerDirectorySync() = Unit
     fun safePreferencesFile(context: Context): File
 }
 
@@ -336,6 +337,7 @@ class GlafiraCoreBackupCoordinator internal constructor(
         check(temporary.renameTo(committedMarker)) {
             "Не удалось зафиксировать завершение восстановления; журнал сохранён."
         }
+        runtimeHooks.beforeCommittedMarkerDirectorySync()
         syncDirectory(journal)
         onCommitted()
     }
