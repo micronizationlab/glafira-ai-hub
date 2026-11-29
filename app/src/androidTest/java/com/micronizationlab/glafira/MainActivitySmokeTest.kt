@@ -81,8 +81,8 @@ class MainActivitySmokeTest {
     }
 
     private fun prepareUnlockedHome(context: Context) {
-        // The @Before guard has already run before teardown is armed; do not repeat
-        // a recovery-evidence check from the test body where @After would relaunch.
+        // launch() rechecks recovery evidence immediately before startActivity. Teardown
+        // only finishes existing tasks; it never relaunches MainActivity.
         assertTrue(
             "Could not disable biometric lock for the home-screen smoke test",
             context.getSharedPreferences("glafira_prefs", Context.MODE_PRIVATE)
@@ -112,14 +112,17 @@ class MainActivitySmokeTest {
         val device = UiDevice.getInstance(instrumentation)
         val injectedFailure = IllegalStateException("injected accessibility wait failure")
         val failure = assertThrows(IllegalStateException::class.java) {
-            awaitHomeScreen(device, context, waitForWorkspace = {
-                throw injectedFailure
-            })
+            awaitHomeScreen(
+                device, context,
+                waitForWorkspace = { throw injectedFailure },
+                captureHierarchy = { "wait-failure-hierarchy" }
+            )
         }
         assertSame(injectedFailure, failure.cause)
         assertTrue(failure.message.orEmpty().contains("recoveryArtifact=false"))
         assertTrue(failure.message.orEmpty().contains("biometricPreference=false"))
         assertFalse("Diagnostic output must not expose injected exception text", failure.message.orEmpty().contains("injected accessibility wait failure"))
+        assertTrue("Wait failure must retain the captured hierarchy", failure.message.orEmpty().contains("wait-failure-hierarchy"))
     }
 
     @Test
@@ -190,13 +193,15 @@ class MainActivitySmokeTest {
                 device = device,
                 context = context,
                 waitForIdle = { throw idleFailure },
-                waitForWorkspace = { throw accessibilityFailure }
+                waitForWorkspace = { throw accessibilityFailure },
+                captureHierarchy = { "dual-wait-hierarchy" }
             )
         }
 
         assertSame(accessibilityFailure, failure.cause)
         assertTrue("The idle failure must remain attached when both waits fail",
             failure.suppressed.any { it === idleFailure })
+        assertTrue("Wait failure must retain the captured hierarchy", failure.message.orEmpty().contains("dual-wait-hierarchy"))
         assertTrue(failure.message.orEmpty().contains("idle=error: IllegalStateException"))
         assertFalse("Diagnostic output must not expose the idle exception message", failure.message.orEmpty().contains("injected idle timeout"))
         assertTrue(failure.message.orEmpty().contains("accessibility=error: IllegalArgumentException"))
@@ -213,13 +218,15 @@ class MainActivitySmokeTest {
                 UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()),
                 context,
                 waitForIdle = { throw idleFailure },
-                waitForWorkspace = { false }
+                waitForWorkspace = { false },
+                captureHierarchy = { "idle-timeout-hierarchy" }
             )
         }
         assertSame(idleFailure, failure.cause)
         assertTrue(failure.message.orEmpty().contains("idle=error: TimeoutException"))
         assertFalse("Diagnostic output must not expose the idle exception message", failure.message.orEmpty().contains("injected idle wait timeout"))
         assertTrue(failure.message.orEmpty().contains("accessibility=timed out"))
+        assertTrue("Wait failure must retain the captured hierarchy", failure.message.orEmpty().contains("idle-timeout-hierarchy"))
     }
 
     @Test
@@ -404,7 +411,7 @@ class MainActivitySmokeTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val fixtureRoot = File(context.cacheDir, "ui-diagnostic-scan-" + System.nanoTime())
         check(fixtureRoot.mkdir())
-        val journal = File(fixtureRoot, "journal").apply { check(mkdir()) }
+        val journal = File(fixtureRoot, "missing-journal")
         val cache = File(fixtureRoot, "cache").apply { check(mkdir()) }
         val missingFilesDirectory = File(fixtureRoot, "missing-files")
         try {
