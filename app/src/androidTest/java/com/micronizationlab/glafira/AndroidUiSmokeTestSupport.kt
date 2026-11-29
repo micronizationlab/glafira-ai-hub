@@ -207,11 +207,16 @@ internal fun formatHierarchySummary(
     return if (truncated) output.toString() + noticePrefix + visited + noticeSuffix else output.toString()
 }
 
+internal fun noActiveAccessibilityRootSummary(maximumCharacters: Int): String {
+    require(maximumCharacters > 0) { "Hierarchy character limit must be positive." }
+    return "<no active accessibility root>".take(maximumCharacters)
+}
+
 internal fun captureSafeWindowHierarchy(maximumNodes: Int = 300, maximumCharacters: Int = 12_000): String {
     require(maximumNodes > 0) { "Hierarchy node limit must be positive." }
     require(maximumCharacters > 0) { "Hierarchy character limit must be positive." }
     val root = InstrumentationRegistry.getInstrumentation().uiAutomation.rootInActiveWindow
-        ?: return "<no active accessibility root>".take(maximumCharacters)
+        ?: return noActiveAccessibilityRootSummary(maximumCharacters)
     val lines = ArrayList<String>(maximumNodes)
     var nodesOmitted = false
     fun visit(node: AccessibilityNodeInfo, depth: Int) {
