@@ -209,28 +209,28 @@ Implementation is not complete merely because this roadmap and training contract
 
 ## Commercial GLAFIRA Network — business and token-economy track
 
-The product is a commercial distributed AI + VPN ecosystem. The owner-operated GLAFIRA-Mother is the initial authoritative account registry, network control plane and token issuer. Users can earn internal utility tokens through voluntarily contributed, verified compute and spend them on AI services and VPN access; users can also transfer tokens to another member by unique username, including when the recipient is offline.
+This is a deferred commercial/network concept, not an active implementation track. Only non-issuing research, calculator and specification work may proceed without a separate written owner approval. No wallet, ledger, token issuance, transfer/settlement, compute rewards, token-based VPN tariff, paid provisioning or external marketplace work is dispatchable under the current P5 gate. Mother/account identity work may be considered only where it is independently required by P1 Core and has its own accepted WBS scope.
 
 The detailed design, unresolved owner decisions, threat model, API candidates and acceptance gates are in [GLAFIRA Network — commercial product, registration, token economy and VPN](GLAFIRA_NETWORK_BUSINESS_AND_TOKEN_ECONOMY.md).
 
-This track may proceed **in parallel at the specification, threat-model and contract-definition level**, but implementation must respect the Core → Bridge → Applications dependency order above.
+Only bounded non-issuing specification/research may proceed, and only when it does not displace ready P1–P4 work. Implementation remains deferred until separate written owner approval; this section is not an alternate dispatch queue.
 
 ### Tracked work
 - **#114 — Mother registration, account registry and device enrollment (P1 Core):** authoritative account ID, unique username, passkey/password and recovery, device enrollment/revocation, user isolation.
 - **#115 — Wallet and token ledger (DEFERRED; P5 owner-approval gate):** central double-entry journal, issuance, transfers and recipient synchronization are not authorized for implementation. Keep this item deferred until separate written owner approval explicitly authorizes the wallet/ledger/issuance scope; calculator/specification work only.
 - **#116 — Distributed compute contribution (DEFERRED; P5 owner-approval gate):** opt-in resource budgets, signed sandboxed tasks, verification, reputation and rewards remain specification-only until separate written owner approval.
 - **#117 — VPN control plane and tariffs (DEFERRED; P5 owner-approval gate):** token billing, production provisioning and per-device paid entitlements remain deferred until separate written owner approval, capacity/security benchmarks and legal review.
-- **#109 — VPN app and self-hosted infrastructure:** client UX, server BOM, deployment, security and connectivity tests.
+- **#109 — VPN app and self-hosted infrastructure (DEFERRED, P5):** no implementation, deployment, provisioning or billing until separate written owner approval and capacity/security/legal review.
 - **#112 — Account-owned replication and encrypted recovery:** required for trustworthy multi-device onboarding.
-- **#113 — Independent GLAFIRA peer network:** mutual trust, scoped task exchange and later external work settlement.
+- **#113 — Independent GLAFIRA peer network (DEFERRED, P5):** non-issuing concept/specification only; no peer settlement, wallet, issuance or transfer implementation until separate written owner approval.
 
 ### Delivery order
 1. Continue Core queue and Bridge stabilization; preserve the current Core PR stack.
 2. Define and validate shared identity/device/task contracts without creating a second task queue; wallet contracts remain deferred until owner approval.
-3. Implement Mother registration and account/device registry.
+3. **P1 Core only:** implement Mother registration and account/device registry only if an independently approved Core WBS item requires it; do not couple it to wallet/issuer implementation.
 4. DEFERRED: implement an authoritative wallet ledger and offline username-based transfers only after separate written owner approval.
-5. Implement voluntary compute contribution and verified rewards after Core/Bridge leases and recovery are stable.
+5. **DEFERRED, P5:** voluntary compute contribution, rewards and marketplace implementation require separate written owner approval; specification only until then.
 6. DEFERRED: implement VPN token tariffs and provisioning only after separate written owner approval plus server cost, capacity, security and jurisdiction reviews.
-7. Open the external project marketplace and inter-owner settlement only after the earlier controls pass acceptance.
+7. **DEFERRED, P5:** external project marketplace and inter-owner settlement require separate written owner approval; no dispatch or implementation under the current authorization.
 
 Token issuance rates, VPN prices, supply policy and any cash/blockchain redemption remain undecided. Wallet, ledger, issuance, transfers and payment implementation remain DEFERRED until separate written owner approval, device/server benchmarks and legal/accounting review. Do not promise guaranteed earnings, cash value, unlimited VPN or zero-cost service.
