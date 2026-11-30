@@ -544,10 +544,17 @@ class GlafiraCoreBackupCoordinator internal constructor(
         if (pathExistsNoFollow(journal.toPath()) && Files.isSymbolicLink(journal.toPath())) {
             throw IOException("Обнаружена символическая ссылка вместо журнала восстановления; чтение и очистка остановлены.")
         }
-        if ((pathExistsNoFollow(marker.toPath()) && Files.isSymbolicLink(marker.toPath())) ||
-            (pathExistsNoFollow(committedMarker.toPath()) && Files.isSymbolicLink(committedMarker.toPath()))
+        if (pathExistsNoFollow(marker.toPath()) &&
+            (Files.isSymbolicLink(marker.toPath()) ||
+                !Files.isRegularFile(marker.toPath(), LinkOption.NOFOLLOW_LINKS))
         ) {
-            throw IOException("Обнаружена символическая ссылка вместо маркера восстановления; откатные данные сохранены.")
+            throw IOException("Маркер начала восстановления не является обычным файлом; откатные данные сохранены.")
+        }
+        if (pathExistsNoFollow(committedMarker.toPath()) &&
+            (Files.isSymbolicLink(committedMarker.toPath()) ||
+                !Files.isRegularFile(committedMarker.toPath(), LinkOption.NOFOLLOW_LINKS))
+        ) {
+            throw IOException("Маркер завершения восстановления не является обычным файлом; откатные данные сохранены.")
         }
         // Validate the independent cleanup evidence before deleting any recovery
         // artifacts or key metadata. A leftover temp is also validated and atomically
@@ -608,6 +615,12 @@ class GlafiraCoreBackupCoordinator internal constructor(
                         syncDirectory(journal)
                     }
                     if (temporaryIsCommitted) {
+                        // A directory fsync cannot make previously buffered marker contents durable.
+                        // Force the validated file itself before publishing its final name.
+                        FileChannel.open(
+                            republishTemporary.toPath(),
+                            StandardOpenOption.WRITE
+                        ).use { channel -> channel.force(true) }
                         check(republishTemporary.renameTo(committedMarker)) { "Не удалось восстановить committed-маркер из временного файла." }
                         syncDirectory(journal)
                         validateCommittedMarker()
@@ -871,11 +884,10 @@ class GlafiraCoreBackupCoordinator internal constructor(
     }
 
     /**
-     * Validate only the rollback-generation marker; this method does not perform cleanup and may
-     * run before commit. Accepts the legacy V2 and current V3 marker values. After commit,
-     * [cleanupCommittedJournal] retains this marker and the encrypted rollback evidence until
-     * the committed journal cleanup barriers succeed; retries revalidate it before deleting the
-     * journal. A missing marker is valid only for a markerless committed-cleanup retry.
+     * Validate the rollback-generation marker before commit. Accepts the legacy V2 and current V3
+     * marker values. This validator does not describe or guarantee post-commit cleanup ordering;
+     * [cleanupCommittedJournal] owns that lifecycle and its retry barriers. A missing marker is
+     * valid only for a markerless committed-cleanup retry.
      */
     private fun validatePendingMarker() {
         if (!Files.isRegularFile(marker.toPath(), LinkOption.NOFOLLOW_LINKS)) {
