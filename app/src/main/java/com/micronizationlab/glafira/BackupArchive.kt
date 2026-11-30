@@ -262,7 +262,9 @@ object BackupArchive {
                 replacement.delete()
                 throw IllegalStateException("Не удалось восстановить файл ${staged.relativePath}")
             }
-            recordChanged(target)
+            // Keep the original app-relative path (not canonicalFile): the durability
+            // guard must still be able to detect symlinked components during fsync.
+            recordChanged(File(context.filesDir, staged.relativePath))
         }
 
         context.filesDir.walkTopDown()
