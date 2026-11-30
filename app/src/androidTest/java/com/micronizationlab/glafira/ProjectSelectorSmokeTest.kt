@@ -19,11 +19,13 @@ class ProjectSelectorSmokeTest {
     fun homeProjectPickerShowsReadableNamesAndSwitchesBuiltInWorkspaces() = withUiSmokePreferenceLock {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
+        recoverInterruptedBiometricPreference(context)
         requireNoPendingRecoveryForUiSmokeTest(context)
 
         val biometricPreferences = context.getSharedPreferences("glafira_prefs", Context.MODE_PRIVATE)
         val originalBiometricPresent = biometricPreferences.contains("biometric_enabled")
         val originalBiometric = biometricPreferences.getBoolean("biometric_enabled", false)
+        persistBiometricPreferenceSnapshot(context, originalBiometricPresent, originalBiometric)
         val managedProjectFiles = context.filesDir.listFiles().orEmpty().filter { file ->
             file.name == "projects.json" || file.name.startsWith("projects.json.") ||
                 file.name == "deleted_projects.json" || file.name.startsWith("deleted_projects.json.") ||
@@ -102,10 +104,14 @@ class ProjectSelectorSmokeTest {
                         restored = runCatching { File(context.filesDir, name).writeBytes(bytes); true }
                             .getOrDefault(false) && restored
                     }
-                    val editor = biometricPreferences.edit()
-                    if (originalBiometricPresent) editor.putBoolean("biometric_enabled", originalBiometric)
-                    else editor.remove("biometric_enabled")
-                    editor.commit() && restored
+                    val biometricRestored = runCatching {
+                        val editor = biometricPreferences.edit()
+                        if (originalBiometricPresent) editor.putBoolean("biometric_enabled", originalBiometric)
+                        else editor.remove("biometric_enabled")
+                        check(editor.commit()) { "Could not restore biometric preference after project selector smoke test." }
+                        clearBiometricPreferenceSnapshot(context)
+                    }.isSuccess
+                    restored && biometricRestored
                 }
             )
         }
