@@ -181,7 +181,7 @@ jobs:
                 :
               else
                 validation_detail="$(redacted_detail "$validation_error")"
-                printf 'UNKNOWN: GraphQL page validation failed; no subsequent cursor was requested. %s\n' \
+                printf 'UNKNOWN: GraphQL response validation failed for page; no subsequent cursor was requested. %s\n' \
                   "${validation_detail:-jq rejected the page without stderr.}" >&2
                 graphql_failure_kind="validation"
                 return 1
