@@ -50,6 +50,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         var failCommittedCleanupOnce = false
         var failCommittedCleanupCount = 0
         var beforeCommittedCleanupAction: (() -> Unit)? = null
+        var blockPortableSnapshotFinallyCleanup = false
+        var portableSnapshotFinallyCleanupBlocked = false
         var pauseCount = 0
         var failPauseForRestoreCount = 0
         var failPlaintextSnapshotDirectorySyncOnce = false
@@ -65,6 +67,12 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             if (failPauseForRestoreCount > 0) {
                 failPauseForRestoreCount--
                 throw IOException("injected pause failure after restore")
+            }
+        }
+        override fun beforePortableSnapshotFinallyCleanup() {
+            if (blockPortableSnapshotFinallyCleanup) {
+                portableSnapshotFinallyCleanupBlocked = true
+                throw IOException("injected final portable snapshot cleanup block")
             }
         }
         override fun beforeCommittedJournalCleanup() {
@@ -842,9 +850,15 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         try {
             withOwnedRollbackKey {
                 fixtureRuntimeHooks.failPauseForRestoreCount = 2
+                fixtureRuntimeHooks.blockPortableSnapshotFinallyCleanup = true
+                fixtureRuntimeHooks.portableSnapshotFinallyCleanupBlocked = false
                 val failure = assertThrows(IOException::class.java) {
                     runBlocking { coordinator.restore(archive, passphrase) }
                 }
+                assertTrue("The test must block finally cleanup so the assertion exercises the catch path",
+                    fixtureRuntimeHooks.portableSnapshotFinallyCleanupBlocked)
+                assertFalse("Catch-path cleanup removes the plaintext export before finally is blocked",
+                    File(snapshotDirectory, "core-portable-v2.json").exists())
                 assertTrue("The rollback failure remains attached to the original restore failure",
                     failure.suppressed.any { it is IllegalStateException })
                 assertFalse("Failed restore must not leave its plaintext snapshot directory", snapshotDirectory.exists())
@@ -863,6 +877,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             }
         } finally {
             fixtureRuntimeHooks.failPauseForRestoreCount = 0
+            fixtureRuntimeHooks.blockPortableSnapshotFinallyCleanup = false
             archive.delete()
             passphrase.fill(0.toChar())
         }
@@ -1638,6 +1653,27 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             if (blockedDirectory.exists()) check(blockedDirectory.deleteRecursively())
             if (emptyDirectory.exists()) check(emptyDirectory.delete())
             if (laterSnapshot.exists()) check(laterSnapshot.delete())
+        }
+    }
+
+    @Test
+    fun unknownMarkerlessJournalEntriesBlockStatusAndRecoveryWithoutDeletion() = runBlocking {
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal").apply { check(mkdir()) }
+        val unexpected = File(journal, "owner-unrecognized-data.bin").apply { writeText("preserve-me") }
+        val passphrase = "GLAFIRA-unknown-journal-entry".toCharArray()
+        try {
+            assertTrue("Startup status must surface a markerless journal with unknown data",
+                GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
+            val failure = assertThrows(IOException::class.java) {
+                runBlocking { isolatedCoordinator().recover(passphrase) }
+            }
+            assertTrue("Recovery must identify the unknown journal entry",
+                failure.message.orEmpty().contains(unexpected.name))
+            assertTrue("Unknown journal data is preserved for owner inspection", unexpected.isFile)
+            assertEquals("preserve-me", unexpected.readText())
+        } finally {
+            check(!journal.exists() || journal.deleteRecursively())
+            passphrase.fill(0.toChar())
         }
     }
 
