@@ -252,6 +252,46 @@ class GlafiraPortableSnapshotInstrumentedTest {
         }
     }
 
+    @Test
+    fun restoreTempSweepPreservesUnknownSnapshotStagingAndCleansOnlyExactExportReplacement() = runBlocking {
+        val snapshotDirectory = File(context.filesDir, ".glafira-core-snapshot").apply { check(mkdir()) }
+        val export = File(context.filesDir, GlafiraPortableCoreSnapshot.PATH)
+        val expectedReplacement = File(snapshotDirectory, export.name + ".restore-tmp").apply {
+            writeText("owned portable export replacement")
+        }
+        val unknownSnapshotTemp = File(snapshotDirectory, "unexpected.restore-tmp").apply {
+            writeText("unknown snapshot staging must survive")
+        }
+        val unrelatedTemp = File(context.filesDir, "unrelated.restore-tmp").apply {
+            writeText("ordinary restore replacement")
+        }
+        val passphrase = "portable-snapshot-staging-guard".toCharArray()
+        try {
+            BackupArchive.cleanupRestoreReplacementTemps(context)
+            assertFalse("The ordinary restore sweep should remove regular replacement temps outside snapshot staging",
+                unrelatedTemp.exists())
+            assertTrue("The broad sweep must preserve the exact portable export replacement for owner-aware cleanup",
+                expectedReplacement.isFile)
+            assertTrue("The broad sweep must preserve unknown snapshot staging",
+                unknownSnapshotTemp.isFile)
+
+            val failure = assertThrows(IOException::class.java) {
+                runBlocking { coordinator().recover(passphrase) }
+            }
+            assertTrue("Unknown snapshot data must keep recovery blocked",
+                failure.message.orEmpty().contains("неизвестные данные"))
+            assertFalse("Recovery may remove only the exact portable export replacement",
+                expectedReplacement.exists())
+            assertTrue("Unknown snapshot staging must remain untouched", unknownSnapshotTemp.isFile)
+        } finally {
+            passphrase.fill(0.toChar())
+            unrelatedTemp.delete()
+            expectedReplacement.delete()
+            unknownSnapshotTemp.delete()
+            snapshotDirectory.delete()
+        }
+    }
+
     @Test fun missingTablesAreRejectedBeforeAnyReplacement() {
         store.enqueue(task("unchanged"))
         val portable = GlafiraPortableCoreSnapshot(store)
