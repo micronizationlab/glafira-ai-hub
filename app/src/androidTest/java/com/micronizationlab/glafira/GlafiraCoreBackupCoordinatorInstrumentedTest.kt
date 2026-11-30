@@ -2008,6 +2008,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 readerKeyCanary.delete()
                 readerKeyCiphertext.delete()
                 if (readerCipher.keyExists()) readerCipher.deleteKey()
+                clearFixtureKeyAliasOwner(readerCipher.keyAlias, runId)
                 if (ownsFixture) try {
                     withFixtureLocks {
                         run {
