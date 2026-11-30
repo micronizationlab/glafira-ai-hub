@@ -39,6 +39,7 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -57,14 +58,7 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
-// Classic ICQ / Windows XP light palette
-val Bg = Color(0xFFF4F4F4)
-val Gr = Color(0xFF1767A8)
-val GrD = Color(0xFFE2E2E2)
-val Tx = Color(0xFF626262)
-val Line = Color(0xFFB8B8B8)
-val Red = Color(0xFFC62828)
-val XpBlue = Color(0xFF2F73B7)
+// Shared semantic palette and theme are defined in GlafiraDesignSystem.kt.
 
 
 enum class AgentGroup(val title: String) {
@@ -83,7 +77,7 @@ data class Msg(val text: String, val isUser: Boolean, val time: String, val date
 class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { App() }
+        setContent { GlafiraTheme { App() } }
     }
 }
 
@@ -250,6 +244,38 @@ private fun WorkspaceApp() {
 }
 
 @Composable
+fun GlafiraFlowerLogo(size: Dp = 24.dp) {
+    Canvas(Modifier.size(size)) {
+        val unit = size.toPx()
+        if (unit <= 0f) return@Canvas
+        val petalRadius = unit * 0.22f
+        val orbit = unit * 0.17f
+        repeat(5) { index ->
+            val angle = (index * 72f - 90f) * PI / 180
+            val petalCenter = Offset(
+                x = center.x + cos(angle).toFloat() * orbit,
+                y = center.y + sin(angle).toFloat() * orbit
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color(0xFFDDF5AC), Color(0xFF83BF46), Color(0xFF3E6F20)),
+                    center = Offset(petalCenter.x - petalRadius * 0.28f, petalCenter.y - petalRadius * 0.3f),
+                    radius = petalRadius * 1.7f
+                ),
+                radius = petalRadius,
+                center = petalCenter
+            )
+            drawCircle(
+                color = Color.White.copy(alpha = 0.22f),
+                radius = petalRadius * 0.2f,
+                center = Offset(petalCenter.x - petalRadius * 0.28f, petalCenter.y - petalRadius * 0.3f)
+            )
+        }
+        drawCircle(Color(0xFFFFF3C6), radius = unit * 0.07f, center = center)
+    }
+}
+
+@Composable
 fun StatusFlower(isOnline: Boolean, size: Dp = 12.dp) {
     Canvas(Modifier.size(size)) {
         val c = if (isOnline) Color(0xFF55B84A) else Color(0xFF9A9A9A)
@@ -272,7 +298,7 @@ fun StatusFlower(isOnline: Boolean, size: Dp = 12.dp) {
 @Composable
 fun GroupHeader(title: String, count: Int, expanded: Boolean, onToggle: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().background(GrD).clickable { onToggle() }.padding(horizontal = 8.dp, vertical = 6.dp),
+        Modifier.fillMaxWidth().background(GlafiraPalette.groupHeader).clickable { onToggle() }.padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(if (expanded) "▼" else "▶", color = Gr, fontSize = 10.sp)
@@ -394,16 +420,15 @@ fun ContactList(
 
     Column(Modifier.fillMaxSize().background(Bg)) {
         Row(
-            Modifier.fillMaxWidth().background(XpBlue).padding(horizontal = 10.dp, vertical = 8.dp),
+            Modifier.fillMaxWidth().background(GlafiraPalette.brandBrush).padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("✿", color = Color.White, fontSize = 17.sp)
+            GlafiraFlowerLogo(22.dp)
             Spacer(Modifier.width(8.dp))
             Column(Modifier.weight(1f)) {
                 Text("GLAFIRA AI HUB", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                Text("СЕТЬ АГЕНТОВ · 2003", color = Color.White.copy(alpha = 0.88f), fontSize = 9.sp)
+                Text("ЛИЧНОЕ ПРОСТРАНСТВО", color = Color.White.copy(alpha = 0.92f), fontSize = 9.sp)
             }
-            Text("—  □  ×", color = Color.White, fontSize = 12.sp)
         }
         Row(Modifier.fillMaxWidth().background(GrD).border(1.dp, Line).padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Проект: ", color = Tx, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
@@ -1067,7 +1092,8 @@ fun ChatScreen(
             }
 
             if (!isSearching) {
-                Column(Modifier.fillMaxWidth().background(GrD)) {
+                // Keep the white message field visually distinct from its composer surface.
+                Column(Modifier.fillMaxWidth().background(GlafiraPalette.groupHeader)) {
                     selectedPhotoUri?.let {
                         Row(
                             Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
@@ -1273,7 +1299,7 @@ fun TypingIndicator(agentName: String = "Глафира") {
 @Composable
 fun ProfileScreen(agent: A, onBack: () -> Unit) {
     Column(Modifier.fillMaxSize().background(Bg)) {
-        Row(Modifier.fillMaxWidth().background(XpBlue).padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().background(GlafiraPalette.brandBrush).padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("←", color = Color.White, fontSize = 20.sp, modifier = Modifier.clickable { onBack() }.padding(end = 10.dp))
             Text("ПРОФИЛЬ АГЕНТА", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
         }
