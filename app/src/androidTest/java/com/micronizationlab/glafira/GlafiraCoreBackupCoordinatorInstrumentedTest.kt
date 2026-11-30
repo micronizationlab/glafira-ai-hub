@@ -824,7 +824,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
-    fun prepareRollbackPreservesAnExistingCommittedJournal() = runBlocking {
+    fun prepareRollbackPreservesAnExistingCommittedJournal() = runBlocking<Unit> {
         val passphrase = disposablePassphrase()
         val coordinator = isolatedCoordinator()
         val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
