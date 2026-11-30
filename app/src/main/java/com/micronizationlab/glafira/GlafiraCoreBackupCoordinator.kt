@@ -253,8 +253,18 @@ class GlafiraCoreBackupCoordinator internal constructor(
             return true
         }
         if (!Files.exists(marker.toPath(), LinkOption.NOFOLLOW_LINKS)) {
-            val hasOrphanedEntries = Files.newDirectoryStream(journal.toPath()).use { entries ->
-                entries.iterator().hasNext()
+            val hasOrphanedEntries = try {
+                if (Files.notExists(journal.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                    false
+                } else {
+                    Files.newDirectoryStream(journal.toPath()).use { entries ->
+                        entries.iterator().hasNext()
+                    }
+                }
+            } catch (_: NoSuchFileException) {
+                // Another safe cleanup may have removed the empty journal after the
+                // no-follow probe. Absence is a clean state; other I/O failures still fail closed.
+                false
             }
             if (hasOrphanedEntries) {
                 throw IOException("Журнал восстановления содержит данные без pending/committed-маркера; Core заблокирован.")
@@ -519,7 +529,9 @@ class GlafiraCoreBackupCoordinator internal constructor(
                 it.name.startsWith("glafira-rollback-recovery-") && it.name.endsWith(".tmp")
             } ?: return false
             var allRemoved = true
-            matches.forEach { file ->
+            // Stable order makes cleanup behavior deterministic: a blocked directory
+            // must not prevent later independently-owned plaintext files from being removed.
+            matches.sortedBy { it.name }.forEach { file ->
                 val removed = runCatching {
                     val path = file.toPath()
                     when {
