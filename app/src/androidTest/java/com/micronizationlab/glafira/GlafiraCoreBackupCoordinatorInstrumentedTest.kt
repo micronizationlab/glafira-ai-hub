@@ -795,6 +795,57 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
+    fun suffixOwnerMarkerVisitedBeforePrimaryStillReclaimsBothKeysAndRoot() {
+        val runId = UUID.randomUUID().toString()
+        val primaryAlias = "glafira_test_rollback_" + runId.replace("-", "")
+        val suffixAlias = primaryAlias + "_second"
+        val root = File(appContext.cacheDir, "glafira-backup-test-$runId")
+        val noBackup = File(root, "no-backup")
+        val ownerDirectory = appContext.noBackupFilesDir
+        val suffixMarker = File(ownerDirectory, "glafira-test-key-owner-$runId-second")
+        val primaryMarker = File(ownerDirectory, "glafira-test-key-owner-$runId-primary")
+        assertTrue(root.mkdir())
+        assertTrue(noBackup.mkdir())
+        writeFixtureRootOwnerMarker(runId, root, primaryAlias)
+        // Publish the suffixed record first; the sweep must still validate the root
+        // against the primary alias and must not strand the primary marker afterward.
+        suffixMarker.writeText(suffixAlias)
+        primaryMarker.writeText(primaryAlias)
+        try {
+            cleanupOwnedLeftoverRollbackFixture()
+            assertFalse("The owned orphan fixture root must be reclaimed", root.exists())
+            assertFalse("The suffixed alias marker must be reclaimed", suffixMarker.exists())
+            assertFalse("The primary alias marker must be reclaimed", primaryMarker.exists())
+        } finally {
+            if (root.exists()) deleteTreeWithoutFollowingLinks(root.toPath())
+            suffixMarker.delete()
+            primaryMarker.delete()
+        }
+    }
+
+    @Test
+    fun orphanFixtureWithNonDirectoryNoBackupEntryIsSkippedWithoutAbortingSweep() {
+        val runId = UUID.randomUUID().toString()
+        val alias = "glafira_test_rollback_" + runId.replace("-", "")
+        val root = File(appContext.cacheDir, "glafira-backup-test-$runId")
+        val noBackup = File(root, "no-backup")
+        val ownerMarker = File(appContext.noBackupFilesDir, "glafira-test-key-owner-$runId-primary")
+        assertTrue(root.mkdir())
+        writeFixtureRootOwnerMarker(runId, root, alias)
+        noBackup.writeText("not a directory")
+        ownerMarker.writeText(alias)
+        try {
+            cleanupOwnedLeftoverRollbackFixture()
+            assertTrue("A malformed no-backup entry must not be treated as an absent child directory", noBackup.isFile)
+            assertTrue("The orphan root must be preserved when its recovery subtree is malformed", root.isDirectory)
+            assertTrue("The key-owner record must remain available for a later safe sweep", ownerMarker.isFile)
+        } finally {
+            if (root.exists()) deleteTreeWithoutFollowingLinks(root.toPath())
+            ownerMarker.delete()
+        }
+    }
+
+    @Test
     fun finalDirectoryCollisionPreservesPreexistingRootAndCleansOnlyStaging() {
         val runId = UUID.randomUUID().toString()
         val staging = File(appContext.cacheDir, ".glafira-backup-test-staging-$runId")
