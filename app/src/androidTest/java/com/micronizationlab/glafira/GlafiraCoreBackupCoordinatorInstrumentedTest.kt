@@ -698,20 +698,38 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                     kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
                         withFixtureLocks {
                             val marker = rollbackOwnerMarker()
-                            if (marker.isFile && marker.readText(Charsets.UTF_8) == runId) {
+                            val markerExists = Files.exists(marker.toPath(), LinkOption.NOFOLLOW_LINKS)
+                            if (markerExists) {
+                                check(Files.isRegularFile(marker.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+                                    !Files.isSymbolicLink(marker.toPath())
+                                ) { "Refusing to follow a linked or non-regular rollback owner marker." }
+                            }
+                            if (markerExists && marker.readText(Charsets.UTF_8) == runId) {
                                 val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
-                                                    if (primaryFailure != null && (journal.exists() || rollbackKeyExists())) {
+                                val journalExists = Files.exists(journal.toPath(), LinkOption.NOFOLLOW_LINKS)
+                                if (primaryFailure != null && (journalExists || rollbackKeyExists())) {
                                     throw IllegalStateException(
                                         "Preserving fixture root, journal and fixture key after a failed test."
                                     )
                                 }
-                                if (journal.exists()) {
-                                    check(journalOwner.isFile && journalOwner.readText(Charsets.UTF_8) == runId) {
-                                        "Refusing to claim or delete a rollback journal without matching fixture ownership."
+                                if (journalExists) {
+                                    check(Files.isDirectory(journal.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+                                        !Files.isSymbolicLink(journal.toPath())
+                                    ) { "Refusing to traverse a linked or non-directory rollback journal." }
+                                    Files.newDirectoryStream(journal.toPath()).use { entries ->
+                                        check(entries.all { entry ->
+                                            entry.fileName.toString() in setOf(
+                                                "restore.pending", "restore.committed", "database.db", "files.glb",
+                                                "restore.pending.tmp", "restore.committed.tmp",
+                                                "restore.committed.republish.tmp"
+                                            ) && !Files.isSymbolicLink(entry) &&
+                                                Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS)
+                                        }) { "Refusing to delete a rollback journal with unknown or linked entries." }
                                     }
-                                    // Keep the ownership journal until Keystore deletion succeeds.
+                                    // Keep the ownership marker until Keystore deletion and no-follow journal cleanup succeed.
                                     if (rollbackKeyExists()) deleteFixtureRollbackKey()
-                                    check(journal.deleteRecursively()) { "Could not remove test-owned rollback journal." }
+                                    deleteTreeWithoutFollowingLinks(journal.toPath())
+                                    syncDirectory(context.noBackupFilesDir)
                                 } else {
                                     check(!rollbackKeyExists()) {
                                         "A fixture owner marker without its journal cannot authorize deletion of its fixture key."
