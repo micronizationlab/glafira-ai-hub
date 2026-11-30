@@ -1086,7 +1086,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val marker = rollbackOwnerMarker(runId)
         assertFalse(marker.exists())
         assertThrows(IOException::class.java) {
-            writeRollbackOwnerMarker(runId) { throw IOException("injected before atomic publish") }
+            writeRollbackOwnerMarker(runId, beforePublish = { throw IOException("injected before atomic publish") })
         }
         assertFalse(marker.exists())
         assertTrue(marker.parentFile?.listFiles { file -> file.name.startsWith(".${marker.name}.") }?.isEmpty() != false)
