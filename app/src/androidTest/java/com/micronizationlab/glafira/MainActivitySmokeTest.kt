@@ -752,6 +752,71 @@ class MainActivitySmokeTest {
     }
 
     @Test
+    fun validEmptyRestoreTempRegistryAllowsLaunchAndRemainsUnchanged() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val registry = File(context.noBackupFilesDir, ".glafira-restore-temp-registry.json")
+        val cleanRegistry = """{"format":1,"paths":[]}""".toByteArray(Charsets.UTF_8)
+        registry.writeBytes(cleanRegistry)
+        try {
+            assertFalse(
+                "A valid empty registry is the clean-state sentinel",
+                recoveryPendingForDiagnostics(context)
+            )
+            val device = launch()
+            assertTrue(
+                "A valid empty registry must not block the normal workspace launch",
+                device.wait(Until.hasObject(By.descContains("Открыть очередь задач")), 10_000)
+            )
+            assertTrue(
+                "The launch guard must preserve the valid empty registry byte-for-byte",
+                cleanRegistry.contentEquals(registry.readBytes())
+            )
+        } finally {
+            // Keep the canonical clean-state sentinel for subsequent smoke tests.
+            if (!registry.exists()) registry.writeBytes(cleanRegistry)
+        }
+    }
+
+    @Test
+    fun nonRegularRestoreTempRegistryIsReportedInsteadOfTreatedAsAbsent() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val registryDirectory = File(context.cacheDir, "restore-registry-directory-${System.nanoTime()}")
+        assertTrue(registryDirectory.mkdir())
+        try {
+            val failure = assertThrows(java.io.IOException::class.java) {
+                recoveryPendingForDiagnostics(context, registryFile = registryDirectory)
+            }
+            assertTrue(
+                "A present non-regular registry must be reported as unsafe, not as an absent clean registry",
+                failure.message.orEmpty().contains("небезопасен")
+            )
+        } finally {
+            assertTrue(registryDirectory.delete())
+        }
+    }
+
+    @Test
+    fun oversizedRestoreTempRegistryIsBoundedAndPreservedAsRecoveryEvidence() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val registry = File(context.cacheDir, "oversized-restore-registry-${System.nanoTime()}.json")
+        val oversized = ByteArray(1024 * 1024 + 1) { 'x'.code.toByte() }
+        registry.writeBytes(oversized)
+        try {
+            val failure = assertThrows(java.io.IOException::class.java) {
+                recoveryPendingForDiagnostics(context, registryFile = registry)
+            }
+            assertTrue(
+                "Oversized registry diagnostics must identify the size bound",
+                failure.message.orEmpty().contains("превышает допустимый размер")
+            )
+            assertEquals("Oversized registry bytes must remain untouched", oversized.size.toLong(), registry.length())
+            assertTrue("Oversized registry content must be preserved", oversized.contentEquals(registry.readBytes()))
+        } finally {
+            registry.delete()
+        }
+    }
+
+    @Test
     fun recoveryDiagnosticsFailClosedWhenCacheInspectionIsUnavailable() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val unavailableCache = File(context.cacheDir, "missing-diagnostic-cache-${System.nanoTime()}")
