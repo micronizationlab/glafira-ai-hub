@@ -754,6 +754,32 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
+    fun untrustedJournalAliasCannotSelectAnArbitraryKeystoreEntry() = runBlocking {
+        val passphrase = disposablePassphrase()
+        val coordinator = isolatedCoordinator()
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
+        val aliasFile = File(journal, "rollback-key.alias")
+        try {
+            coordinator.prepareRollback(passphrase)
+            aliasFile.writeText("unrelated_application_key", Charsets.UTF_8)
+            val freshCoordinator = GlafiraCoreBackupCoordinator(
+                context, store, GlafiraRollbackSnapshotCipher(), fixtureRuntimeHooks
+            )
+            val failure = runCatching { freshCoordinator.recover(passphrase) }.exceptionOrNull()
+            assertNotNull("An untrusted alias must block recovery", failure)
+            assertEquals("unrelated_application_key", aliasFile.readText(Charsets.UTF_8))
+            assertTrue("The journal-owned rollback key is preserved", rollbackCipher.keyExists())
+            assertTrue("Safety archive remains available", File(journal, "files.glb").isFile)
+            assertFalse("The default production alias is not created or deleted",
+                GlafiraRollbackSnapshotCipher().keyExists())
+        } finally {
+            if (journal.exists()) check(journal.deleteRecursively())
+            rollbackCipher.deleteKey()
+            passphrase.fill(0.toChar())
+        }
+    }
+
+    @Test
     fun malformedCleanupMarkerIsValidatedBeforeCommittedMarkerPublication() = runBlocking {
         val passphrase = disposablePassphrase()
         val marker = File(context.noBackupFilesDir, ".glafira-restore-cleanup.pending")
