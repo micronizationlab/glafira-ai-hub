@@ -317,6 +317,15 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             .getBoolean("runtime_enabled", false)
     }
 
+    // Use a no-follow attribute read so dangling links count as present, while a truly
+    // absent path is the only state treated as safe to reclaim.
+    private fun existsNoFollowOrFail(path: Path): Boolean = try {
+        Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+        true
+    } catch (_: java.nio.file.NoSuchFileException) {
+        false
+    }
+
     private fun rollbackOwnerMarker(runId: String? = null): File {
         val name = if (runId == null || runId == testRunId) {
             "glafira-backup-instrumentation-owner"
