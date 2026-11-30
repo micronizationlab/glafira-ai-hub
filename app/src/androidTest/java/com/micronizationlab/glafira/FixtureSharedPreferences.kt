@@ -4,6 +4,9 @@ import android.content.SharedPreferences
 import java.io.DataOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.util.UUID
 
 /**
  * Fixture-local SharedPreferences for instrumentation contexts. The backing file lives under
@@ -58,35 +61,44 @@ internal class FixtureSharedPreferences(private val file: File) : SharedPreferen
         synchronized(lock) { listeners -= listener }
     }
 
-    private fun persistLocked(): Boolean = try {
-        file.parentFile?.mkdirs()
-        FileOutputStream(file, false).use { stream ->
-            val output = DataOutputStream(stream)
-            output.writeInt(0x474C4650) // GLFP
-            output.writeInt(values.size)
-            values.forEach { (key, value) ->
-                output.writeUTF(key)
-                when (value) {
-                    is String -> { output.writeByte(1); output.writeUTF(value) }
-                    is Boolean -> { output.writeByte(2); output.writeBoolean(value) }
-                    is Int -> { output.writeByte(3); output.writeInt(value) }
-                    is Long -> { output.writeByte(4); output.writeLong(value) }
-                    is Float -> { output.writeByte(5); output.writeFloat(value) }
-                    is Set<*> -> {
-                        output.writeByte(6)
-                        val strings = value.filterIsInstance<String>()
-                        output.writeInt(strings.size)
-                        strings.forEach(output::writeUTF)
+    private fun persistLocked(candidate: Map<String, Any>): Boolean {
+        val parent = file.parentFile ?: return false
+        val temporary = File(parent, ".${file.name}.${UUID.randomUUID()}.tmp")
+        return try {
+            if (!parent.exists() && !parent.mkdirs()) return false
+            check(temporary.createNewFile()) { "Could not exclusively create fixture preference temp." }
+            FileOutputStream(temporary, false).use { stream ->
+                val output = DataOutputStream(stream)
+                output.writeInt(0x474C4650) // GLFP
+                output.writeInt(candidate.size)
+                candidate.forEach { (key, value) ->
+                    output.writeUTF(key)
+                    when (value) {
+                        is String -> { output.writeByte(1); output.writeUTF(value) }
+                        is Boolean -> { output.writeByte(2); output.writeBoolean(value) }
+                        is Int -> { output.writeByte(3); output.writeInt(value) }
+                        is Long -> { output.writeByte(4); output.writeLong(value) }
+                        is Float -> { output.writeByte(5); output.writeFloat(value) }
+                        is Set<*> -> {
+                            output.writeByte(6)
+                            val strings = value.filterIsInstance<String>()
+                            output.writeInt(strings.size)
+                            strings.forEach(output::writeUTF)
+                        }
+                        else -> error("Unsupported fixture preference type: ${value.javaClass.name}")
                     }
-                    else -> error("Unsupported fixture preference type: ${value.javaClass.name}")
                 }
+                output.flush()
+                stream.fd.sync()
             }
-            output.flush()
-            stream.fd.sync()
+            Files.move(temporary.toPath(), file.toPath(),
+                StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            true
+        } catch (_: Exception) {
+            false
+        } finally {
+            if (temporary.exists()) temporary.delete()
         }
-        true
-    } catch (_: Exception) {
-        false
     }
 
     private inner class Editor : SharedPreferences.Editor {
@@ -117,20 +129,25 @@ internal class FixtureSharedPreferences(private val file: File) : SharedPreferen
         override fun clear(): SharedPreferences.Editor = apply { clearFirst = true }
 
         override fun commit(): Boolean = synchronized(lock) {
+            val staged = values.mapValuesTo(linkedMapOf()) { (_, value) ->
+                if (value is Set<*>) value.toSet() else value
+            }
             val changed = linkedSetOf<String>()
             if (clearFirst) {
-                changed += values.keys
-                values.clear()
+                changed += staged.keys
+                staged.clear()
             }
             updates.forEach { (key, value) ->
                 if (value === RemovedValue) {
-                    if (values.remove(key) != null) changed += key
-                } else if (values[key] != value) {
-                    values[key] = value as Any
+                    if (staged.remove(key) != null) changed += key
+                } else if (staged[key] != value) {
+                    staged[key] = value as Any
                     changed += key
                 }
             }
-            if (!persistLocked()) return@synchronized false
+            if (!persistLocked(staged)) return@synchronized false
+            values.clear()
+            values.putAll(staged)
             listeners.toList().forEach { listener ->
                 changed.forEach { key -> listener.onSharedPreferenceChanged(this@FixtureSharedPreferences, key) }
             }
