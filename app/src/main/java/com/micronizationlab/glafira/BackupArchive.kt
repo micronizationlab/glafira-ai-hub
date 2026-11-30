@@ -14,6 +14,9 @@ import java.io.InputStream
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.nio.file.StandardOpenOption
+import java.nio.channels.Channels
+import java.nio.channels.FileChannel
 import java.io.OutputStream
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -229,7 +232,7 @@ object BackupArchive {
     /** Remove only regular files with the exact replacement-temp suffix while Core is exclusively paused. */
     internal fun cleanupRestoreReplacementTemps(context: Context) {
         val temps = Files.walk(context.filesDir.toPath()).use { paths ->
-            paths.filter { it.fileName?.toString()?.endsWith(".restore-tmp") == true }.toList()
+            paths.filter { it.fileName?.toString()?.endsWith(".restore-tmp") == true }.collect(java.util.stream.Collectors.toList())
         }
         temps.forEach { path ->
             if (Files.isSymbolicLink(path)) throw IOException("Временный файл восстановления заменён символической ссылкой.")
@@ -282,10 +285,17 @@ object BackupArchive {
                 !Files.notExists(replacementPath, LinkOption.NOFOLLOW_LINKS)
             ) throw IOException("Временный файл восстановления уже существует или имеет неопределённое состояние: ${replacement.name}")
             try {
-                staged.file.inputStream().use { input ->
-                    FileOutputStream(replacement, false).use { output ->
+                FileChannel.open(
+                    replacementPath,
+                    StandardOpenOption.CREATE_NEW,
+                    StandardOpenOption.WRITE,
+                    LinkOption.NOFOLLOW_LINKS
+                ).use { channel ->
+                    staged.file.inputStream().use { input ->
+                        val output = Channels.newOutputStream(channel)
                         input.copyTo(output)
-                        output.fd.sync()
+                        output.flush()
+                        channel.force(true)
                     }
                 }
             } catch (copyFailure: Exception) {
