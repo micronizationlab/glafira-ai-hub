@@ -1050,3 +1050,36 @@ This is a W08-only registration. PR #801 registers Bridge pairing UX only; it do
 - **Acceptance:** complete state/screen/control inventory; no trust based on device name or arbitrary LAN endpoint; SAS and ephemeral QR/manual-code proof are visible only in the controlled owner-approved enrollment flow; no reusable credentials or secrets logged/persisted; distinct paired/connected/offline/pending/revoked states; independent review and owner approval. No live LAN/two-PC acceptance is implied.
 - **Out of scope:** TLS, cryptography, protocol, permissions, runtime, database/schema, Android HTTPS server, Hub authority and security-policy changes.
 - **Lifecycle:** PR #801 merged successfully at `995c143c252fc93454c45c646af18a0657c9235e`; W08 READY → RESERVED is recorded against that exact merge SHA. The future design file remains blocked until a separate exact post-merge Main/path pin is recorded.
+
+
+## Append-only WBS reservation extension — GLAFIRA-S016-W03 — Core claim-to-handler interruption boundary
+
+### GLAFIRA-S016-W03 registry extension
+
+| Work Item ID | Registered parent | Step / executable leaf | Owner | Scope | Status | Evidence / next action |
+|---|---|---|---|---|---|---|
+| GLAFIRA-S016-W03 | `1.1.4.1.1.1` | `1.1.4.1.1.1.1` (subtask `1.1.4.1.1.1`) | GLAFIRA | Step 16 claim-to-handler interruption; issue #260 | READY | Reservation branch `wbs/GLAFIRA-S016-W03-claim-handler-handoff-20261130`; exact base `dc661ef219fb742c798b6b8c40db36ec38d47ed8`; docs-only reservation; implementation file is new and remains blocked until reservation merge + post-merge pin |
+
+### GLAFIRA-S016-W03 — detailed WBS record
+
+- **Hierarchy:** ancestor chain `1.1` → `1.1.4`; task `1.1.4.1`; subtask `1.1.4.1.1`; acceptance subtask `1.1.4.1.1.1`; seven-component executable leaf `1.1.4.1.1.1.1`. The registered parent is the immediate parent subtask `1.1.4.1.1.1`.
+- **Tracker:** issue #260; Program 150 Step 16. This is one bounded acceptance slice and does not close Step 16.
+- **Owner authorization:** current owner instruction on 2026-11-30 to continue across all 11 workstreams, with P1 Core first. This does not authorize production changes or merging.
+- **Accountable executor:** GLAFIRA coordinator.
+- **Independent reviewer:** Proofline (review-only); final merge and owner acceptance remain separate.
+- **Reservation PR:** branch `wbs/GLAFIRA-S016-W03-claim-handler-handoff-20261130`; exact base SHA `dc661ef219fb742c798b6b8c40db36ec38d47ed8`; PR number is recorded after creation.
+- **Reservation-PR allowed paths:** `docs/GLAFIRA_HIERARCHICAL_WBS_STANDARD.md` §18 and only the W03 registry row, detailed record and W03 lifecycle events in `docs/GLAFIRA_EXECUTION_LEDGER.md`. No other WBS row, prior event or history may be changed.
+- **Exclusive implementation path after reservation merge:** `app/src/androidTest/java/com/micronizationlab/glafira/GlafiraCoreClaimHandlerHandoffInstrumentedTest.kt` (new file). No production source or existing shared test file is authorized.
+- **Dependencies:** none. The current-Main executor already exposes the boundary through its authorizer call after durable claim. This test-only slice does not use #266/#366 recipient authority or any outbox/ACK path, and is independent of the blocked #827 → #828 chain.
+- **Scope:** after a READ_ONLY `project.read` task is durably claimed, the authorizer throws `CancellationException` before the handler call. The test proves the handler was not invoked, the task remains RUNNING, and a fresh executor after SQLite reopen safely recovers and executes the read handler once.
+- **Procedure:** enqueue; cancel from authorizer; assert no handler call and QUEUED → RUNNING history; close/reopen SQLite; start a new executor with an authorized fake read handler; assert one invocation, SUCCEEDED state, durable result and consistent history.
+- **Acceptance:** exact-head Android JVM, Debug APK, Shared Contracts, managed-emulator instrumentation, Security Scan, Project Dispatcher and independent review as applicable; inspect JUnit XML and full logs; skipped/cancelled jobs are not passes.
+- **Non-claims:** coroutine cancellation is a deterministic boundary simulation, not OS process-kill acceptance; this does not close all Step 16 failure boundaries or implement result delivery/ACK.
+- **Out of scope:** production executor changes, production test hooks, schema, provider routing, result outbox/ACK, UI, workflows, Backup/Restore and unrelated tests.
+- **Lifecycle:** PROPOSED → READY after the current-Main dependency/path review; READY → RESERVED only after the reservation PR merges and exact post-merge Main/path pin is recorded. No implementation before that pin. The first authorized implementation commit updates only the new test file and, in the same commit, only the W03 Status projection plus matching append-only lifecycle event. Final merge remains owner-controlled.
+
+### GLAFIRA-S016-W03 lifecycle
+
+| Sequence | Unique event ID | Transition | Timestamp | Actor | Reason / evidence |
+|---|---|---|---|---|---|
+| 0001 | `WBS-2026-11-30-GLAFIRA-S016-W03-PROPOSED-READY-001` | PROPOSED → READY | 2026-11-30T22:50:48Z | GLAFIRA | Fresh 11-workstream dependency-ready scan recorded in #548; Main `dc661ef219fb742c798b6b8c40db36ec38d47ed8`; exact test-only path is new and not claimed by the ledger; no predecessor required; scope is bounded to claim→handler interruption and safe-read recovery. |
