@@ -32,6 +32,11 @@ data class BackupVerification(
     val recoveryRequired: Boolean = false
 )
 
+internal data class BackupRestoreResult(
+    val verification: BackupVerification,
+    val changedPaths: Set<File>
+)
+
 object BackupArchive {
     private val MAGIC = byteArrayOf(71, 76, 65, 70, 73, 82, 65, 66) // GLAFIRAB
     private const val FORMAT_VERSION = 1
@@ -172,7 +177,14 @@ object BackupArchive {
         }
     }
 
-    fun restore(context: Context, file: File, passphrase: CharArray): BackupVerification {
+    fun restore(context: Context, file: File, passphrase: CharArray): BackupVerification =
+        restoreWithChangedPaths(context, file, passphrase).verification
+
+    internal fun restoreWithChangedPaths(
+        context: Context,
+        file: File,
+        passphrase: CharArray
+    ): BackupRestoreResult {
         // Keep a verified snapshot of the current state so a partial restore can be rolled back.
         val safetySnapshot = create(context, passphrase)
         val extracted = try {
@@ -186,8 +198,8 @@ object BackupArchive {
             require(extracted.appId == context.packageName) {
                 "Резервная копия создана для другого приложения."
             }
-            applyStaged(context, extracted.files, extracted.safePreferences)
-            return extracted.verification
+            val changedPaths = applyStaged(context, extracted.files, extracted.safePreferences)
+            return BackupRestoreResult(extracted.verification, changedPaths)
         } catch (restoreError: Exception) {
             safetySnapshotCanBeDeleted = false
             try {
@@ -195,7 +207,8 @@ object BackupArchive {
                 try {
                     val safePaths = rollback.files.map { it.relativePath }.toSet()
                     extracted.files.map { it.relativePath }.filter { it !in safePaths }.forEach { relative ->
-                        File(context.filesDir, relative).delete()
+                        val removed = File(context.filesDir, relative)
+                        if (removed.delete()) Unit
                     }
                     applyStaged(context, rollback.files, rollback.safePreferences)
                     safetySnapshotCanBeDeleted = true
@@ -215,7 +228,16 @@ object BackupArchive {
         }
     }
 
-    private fun applyStaged(context: Context, files: List<StagedFile>, safePreferences: JSONObject) {
+    private fun applyStaged(
+        context: Context,
+        files: List<StagedFile>,
+        safePreferences: JSONObject
+    ): Set<File> {
+        val changedPaths = linkedSetOf<File>()
+        fun recordChanged(path: File) {
+            changedPaths += path
+            path.parentFile?.let(changedPaths::add)
+        }
         val targetRoot = context.filesDir.canonicalFile
         val portableSnapshotPrefix = ".glafira-core-snapshot"
         fun isPortableSnapshotPath(relativePath: String): Boolean =
@@ -238,6 +260,7 @@ object BackupArchive {
                 replacement.delete()
                 throw IllegalStateException("Не удалось восстановить файл ${staged.relativePath}")
             }
+            recordChanged(target)
         }
 
         context.filesDir.walkTopDown()
@@ -248,12 +271,17 @@ object BackupArchive {
                     "Обнаружен файл вне каталога данных приложения."
                 }
                 val relative = canonical.relativeTo(targetRoot).invariantSeparatorsPath
-                if (!isPortableSnapshotPath(relative) && relative !in restoredPaths && !existing.delete()) {
-                    throw IllegalStateException("Не удалось удалить файл, отсутствующий в выбранной резервной копии: $relative")
+                if (!isPortableSnapshotPath(relative) && relative !in restoredPaths) {
+                    if (!existing.delete()) {
+                        throw IllegalStateException("Не удалось удалить файл, отсутствующий в выбранной резервной копии: $relative")
+                    }
+                    recordChanged(existing)
                 }
             }
 
         restoreSafePreferences(context, safePreferences)
+        recordChanged(File(context.applicationInfo.dataDir, "shared_prefs/glafira_prefs.xml"))
+        return changedPaths
     }
 
     private data class StagedFile(val relativePath: String, val file: File)
