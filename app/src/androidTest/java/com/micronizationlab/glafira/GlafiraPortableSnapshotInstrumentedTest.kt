@@ -48,7 +48,22 @@ class GlafiraPortableSnapshotInstrumentedTest {
         private val cache = File(root, "cache").apply { mkdirs() }
         private val sharedPreferencesDirectory = File(root, "shared_prefs")
         private val sharedPreferences = linkedMapOf<String, FixtureSharedPreferences>()
-        fun fixturePreferenceFile(name: String): File = File(sharedPreferencesDirectory, "$name.xml")
+        fun fixturePreferenceFile(name: String): File =
+            fixturePreferenceFile(sharedPreferencesDirectory, name)
+
+        override fun deleteSharedPreferences(name: String): Boolean {
+            val file = fixturePreferenceFile(name)
+            val path = file.toPath()
+            if (Files.exists(path, LinkOption.NOFOLLOW_LINKS)) {
+                check(Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) && !Files.isSymbolicLink(path)) {
+                    "Refusing to delete a non-file or linked fixture preference snapshot."
+                }
+                check(Files.deleteIfExists(path)) { "Could not delete fixture preference snapshot." }
+                syncFixtureDirectory(checkNotNull(file.parentFile))
+            }
+            synchronized(sharedPreferences) { sharedPreferences.remove(name) }
+            return true
+        }
         override fun getApplicationContext(): Context = this
         override fun getDatabasePath(name: String): File = File(databases, name)
         override fun openOrCreateDatabase(name: String, mode: Int, factory: SQLiteDatabase.CursorFactory?, errorHandler: DatabaseErrorHandler?): SQLiteDatabase =
@@ -85,105 +100,13 @@ class GlafiraPortableSnapshotInstrumentedTest {
         runId: String,
         parent: File = appContext.noBackupFilesDir,
         directoryName: String = "glafira-backup-test-key-owners"
-    ): File {
-        val ownerValue = "GLAFIRA_BACKUP_TEST_KEY_OWNERS_V1"
-        val directory = File(parent, directoryName)
-        val reservation = File(parent, ".$directoryName.portable.reservation")
-
-        if (Files.exists(reservation.toPath(), LinkOption.NOFOLLOW_LINKS)) {
-            check(Files.isRegularFile(reservation.toPath(), LinkOption.NOFOLLOW_LINKS) &&
-                !Files.isSymbolicLink(reservation.toPath())
-            ) { "Refusing to trust a non-file portable owner-directory reservation." }
-            val lines = reservation.readLines(Charsets.UTF_8)
-            val stagingPrefix = ".$directoryName.portable-staging-"
-            val stagingRunId = lines.getOrNull(1)?.removePrefix(stagingPrefix)
-            val parsedStagingRunId = stagingRunId?.let {
-                runCatching { java.util.UUID.fromString(it) }.getOrNull()
-            }
-            check(lines.size == 2 && lines[0] == ownerValue &&
-                lines[1].startsWith(stagingPrefix) &&
-                parsedStagingRunId?.toString() == stagingRunId
-            ) { "Portable owner-directory reservation is malformed." }
-            val staging = File(parent, lines[1])
-            if (Files.exists(directory.toPath(), LinkOption.NOFOLLOW_LINKS)) {
-                check(Files.isDirectory(directory.toPath(), LinkOption.NOFOLLOW_LINKS) &&
-                    !Files.isSymbolicLink(directory.toPath())
-                ) { "Portable owner directory is not a safe directory." }
-                val owner = File(directory, "directory.owner")
-                check(Files.isRegularFile(owner.toPath(), LinkOption.NOFOLLOW_LINKS) &&
-                    !Files.isSymbolicLink(owner.toPath()) && owner.readText(Charsets.UTF_8) == ownerValue
-                ) { "Published portable owner directory has invalid ownership." }
-                if (Files.exists(staging.toPath(), LinkOption.NOFOLLOW_LINKS)) {
-                    check(Files.isDirectory(staging.toPath(), LinkOption.NOFOLLOW_LINKS) &&
-                        !Files.isSymbolicLink(staging.toPath())
-                    ) { "Interrupted portable owner staging path is unsafe." }
-                    val stagingOwner = File(staging, "directory.owner")
-                    check(Files.isRegularFile(stagingOwner.toPath(), LinkOption.NOFOLLOW_LINKS) &&
-                        !Files.isSymbolicLink(stagingOwner.toPath()) &&
-                        stagingOwner.readText(Charsets.UTF_8) == ownerValue
-                    ) { "Preserving ambiguous portable staging directory without post-mkdir ownership evidence." }
-                    check(staging.deleteRecursively()) {
-                        "Could not remove the reserved staging directory after final publication."
-                    }
-                }
-            } else if (Files.exists(staging.toPath(), LinkOption.NOFOLLOW_LINKS)) {
-                check(Files.isDirectory(staging.toPath(), LinkOption.NOFOLLOW_LINKS) &&
-                    !Files.isSymbolicLink(staging.toPath())
-                ) { "Interrupted portable owner staging path is unsafe." }
-                val stagingOwner = File(staging, "directory.owner")
-                check(Files.isRegularFile(stagingOwner.toPath(), LinkOption.NOFOLLOW_LINKS) &&
-                    !Files.isSymbolicLink(stagingOwner.toPath()) &&
-                    stagingOwner.readText(Charsets.UTF_8) == ownerValue
-                ) { "Preserving ambiguous portable staging directory without post-mkdir ownership evidence." }
-                check(staging.deleteRecursively()) { "Could not reclaim interrupted portable owner staging." }
-            }
-            check(Files.deleteIfExists(reservation.toPath()))
-            syncFixtureDirectory(parent)
-        }
-
-        if (Files.exists(directory.toPath(), LinkOption.NOFOLLOW_LINKS)) {
-            check(Files.isDirectory(directory.toPath(), LinkOption.NOFOLLOW_LINKS) &&
-                !Files.isSymbolicLink(directory.toPath())
-            ) { "Refusing to use an unsafe portable key-owner directory." }
-            val owner = File(directory, "directory.owner")
-            check(Files.isRegularFile(owner.toPath(), LinkOption.NOFOLLOW_LINKS) &&
-                !Files.isSymbolicLink(owner.toPath()) && owner.readText(Charsets.UTF_8) == ownerValue
-            ) { "Refusing to use a portable key-owner directory without durable ownership." }
-            return directory
-        }
-
-        val stagingName = ".$directoryName.portable-staging-$runId"
-        val staging = File(parent, stagingName)
-        val reservationTemp = File(parent, ".${reservation.name}.$runId.tmp")
-        check(reservationTemp.createNewFile()) { "Could not reserve portable key-owner directory publication." }
-        FileOutputStream(reservationTemp, false).use { output ->
-            output.write("$ownerValue\n$stagingName".toByteArray(Charsets.UTF_8))
-            output.fd.sync()
-        }
-        check(reservationTemp.renameTo(reservation)) { "Could not publish portable owner-directory reservation." }
-        syncFixtureDirectory(parent)
-
-        if (!staging.mkdir()) {
-            check(Files.deleteIfExists(reservation.toPath())) {
-                "Could not clear portable owner reservation after staging creation failed."
-            }
-            syncFixtureDirectory(parent)
-            error("Could not exclusively create portable owner staging directory.")
-        }
-        val ownerTemp = File(staging, ".directory.owner.$runId.tmp")
-        check(ownerTemp.createNewFile())
-        FileOutputStream(ownerTemp, false).use { output ->
-            output.write(ownerValue.toByteArray(Charsets.UTF_8))
-            output.fd.sync()
-        }
-        check(ownerTemp.renameTo(File(staging, "directory.owner")))
-        syncFixtureDirectory(staging)
-        check(staging.renameTo(directory)) { "Could not atomically publish portable key-owner directory." }
-        syncFixtureDirectory(parent)
-        check(Files.deleteIfExists(reservation.toPath()))
-        syncFixtureDirectory(parent)
-        return directory
-    }
+    ): File = BackupFixtureDirectoryOwnership.ensureOwnedTestDirectory(
+        parent,
+        directoryName,
+        "GLAFIRA_BACKUP_TEST_KEY_OWNERS_V1",
+        ".$directoryName.reservation",
+        runId
+    )
 
     @Before fun prepare() {
         fixtureLifetimeLease = BackupFixtureLifetimeLock.acquire(appContext.noBackupFilesDir)
@@ -226,8 +149,10 @@ class GlafiraPortableSnapshotInstrumentedTest {
             if (::rollbackCipher.isInitialized) rollbackCipher.deleteKey()
             // Keep the durable alias-owner record until the owned fixture root is gone. If
             // root deletion fails, the orphan sweep still has evidence to recover safely.
-            if (ownsTestRoot && ::testRoot.isInitialized && testRoot.exists()) {
-                check(testRoot.deleteRecursively())
+            if (ownsTestRoot && ::testRoot.isInitialized &&
+                Files.exists(testRoot.toPath(), LinkOption.NOFOLLOW_LINKS)
+            ) {
+                BackupFixtureDirectoryOwnership.deleteTreeWithoutFollowingLinks(testRoot.toPath())
                 ownsTestRoot = false
             }
             if (::rollbackAliasOwnerMarker.isInitialized && rollbackAliasOwnerMarker.exists()) {
@@ -259,8 +184,8 @@ class GlafiraPortableSnapshotInstrumentedTest {
         }
         val directoryName = "glafira-backup-test-key-owners"
         val ownerValue = "GLAFIRA_BACKUP_TEST_KEY_OWNERS_V1"
-        val reservation = File(parent, ".$directoryName.portable.reservation")
-        val stagingName = ".$directoryName.portable-staging-$runId"
+        val reservation = File(parent, ".$directoryName.reservation")
+        val stagingName = ".$directoryName.staging-$runId"
         val staging = File(parent, stagingName)
         val sibling = File(parent, "unrelated-sibling").apply { writeText("preserve-me") }
         assertTrue(staging.mkdir())
@@ -284,10 +209,10 @@ class GlafiraPortableSnapshotInstrumentedTest {
         val parent = File(appContext.cacheDir, "portable-owner-unclaimed-$runId").apply { check(mkdir()) }
         val directoryName = "glafira-backup-test-key-owners"
         val ownerValue = "GLAFIRA_BACKUP_TEST_KEY_OWNERS_V1"
-        val stagingName = ".$directoryName.portable-staging-$runId"
+        val stagingName = ".$directoryName.staging-$runId"
         val staging = File(parent, stagingName).apply { check(mkdir()) }
         val canary = File(staging, "unowned-canary.txt").apply { writeText("preserve-me") }
-        val reservation = File(parent, ".$directoryName.portable.reservation").apply {
+        val reservation = File(parent, ".$directoryName.reservation").apply {
             writeText("$ownerValue\n$stagingName")
         }
         try {
@@ -311,12 +236,12 @@ class GlafiraPortableSnapshotInstrumentedTest {
         val ownerValue = "GLAFIRA_BACKUP_TEST_KEY_OWNERS_V1"
         val directory = File(parent, directoryName).apply { check(mkdir()) }
         File(directory, "directory.owner").writeText(ownerValue)
-        val stagingName = ".$directoryName.portable-staging-$runId"
+        val stagingName = ".$directoryName.staging-$runId"
         val staging = File(parent, stagingName).apply { check(mkdir()) }
         // Recovery may remove this exact staging directory only after its ownership marker
         // proves the directory was created for this run.
         File(staging, "directory.owner").writeText(ownerValue)
-        val reservation = File(parent, ".$directoryName.portable.reservation").apply {
+        val reservation = File(parent, ".$directoryName.reservation").apply {
             writeText("$ownerValue\n$stagingName")
         }
         val sibling = File(parent, "unrelated-sibling").apply { writeText("preserve-me") }
