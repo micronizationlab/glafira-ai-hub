@@ -897,7 +897,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                     pauseFailureCount++
                     if (pauseFailureCount == 2) {
                         check(snapshotDirectory.mkdir())
-                        File(snapshotDirectory, GlafiraPortableCoreSnapshot.PATH).writeText(
+                        File(context.filesDir, GlafiraPortableCoreSnapshot.PATH).writeText(
                             "plaintext export injected immediately before rollback failure"
                         )
                         plaintextExportInjectedBeforeSecondPauseFailure = true
@@ -913,7 +913,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 assertTrue("The test must block finally cleanup so the assertion exercises the catch path",
                     fixtureRuntimeHooks.portableSnapshotFinallyCleanupBlocked)
                 assertFalse("Catch-path cleanup removes the exact plaintext export before finally is blocked",
-                    File(snapshotDirectory, GlafiraPortableCoreSnapshot.PATH).exists())
+                    File(context.filesDir, GlafiraPortableCoreSnapshot.PATH).exists())
                 assertTrue("The rollback failure remains attached to the original restore failure",
                     failure.suppressed.any { it is IllegalStateException })
                 assertFalse("Failed restore must not leave its plaintext snapshot directory", snapshotDirectory.exists())
