@@ -729,7 +729,6 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                     // Keep the ownership marker until Keystore deletion and no-follow journal cleanup succeed.
                                     if (rollbackKeyExists()) deleteFixtureRollbackKey()
                                     deleteTreeWithoutFollowingLinks(journal.toPath())
-                                    syncDirectory(context.noBackupFilesDir)
                                 } else {
                                     check(!rollbackKeyExists()) {
                                         "A fixture owner marker without its journal cannot authorize deletion of its fixture key."
