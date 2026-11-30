@@ -39,7 +39,7 @@ Android's current destination path is the system document picker and an installe
 
 ### Empty and loading states
 
-- **No verified backup:** “No verified backup yet. Your data has not been backed up to this destination.” Primary action: **Back up now** or **Export archive to device**. Do not show an old timestamp or imply protection.
+- **No verified backup:** “No verified backup is recorded for this destination yet. An unverified archive may still exist; verify it before relying on it.” Primary action: **Back up now** or **Export archive to device**. Do not show an old timestamp or imply protection.
 - **No activity:** “No backup or restore activity yet.”
 - **Loading:** show “Checking backup status…” and keep stale values visibly labeled as last-known, not current. Do not show a verified state until the current source has been checked.
 - **Unknown:** if operation or provider state cannot be reconciled, label it unknown and offer a safe recheck; do not convert unknown into success or failure.
@@ -83,9 +83,9 @@ Show named phases only when the worker can support and durably record them: cons
 
 1. Owner selects **Export archive to device** and chooses a document destination.
 2. Create and authenticate the encrypted source archive.
-3. Write to the selected destination without overwriting an unrelated file.
-4. Read back the exact destination copy and authenticate its manifest/content.
-5. Show **Local export verified** only after destination read-back succeeds. If read-back is unavailable or fails, show **Export not verified** and do not describe the destination file as usable.
+3. Compute and retain the source archive's cryptographic digest, then write to the selected destination without overwriting an unrelated file.
+4. Read back the exact destination copy, require its digest to match the source archive, and authenticate that same read-back copy. Authentication alone is insufficient because a provider may return an older valid archive.
+5. Show **Local export verified** only after destination read-back, digest equality and authentication all succeed. If read-back is unavailable or fails, show **Export not verified** and do not describe the destination file as usable.
 
 ### Remote outcomes
 
