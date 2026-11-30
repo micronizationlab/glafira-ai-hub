@@ -676,8 +676,10 @@ class MainActivitySmokeTest {
         val pending = File(journal, "restore.pending")
         val markerValue = "GLAFIRA_RESTORE_ROLLBACK_V3"
         withCoreMaintenanceLock {
-            check(journal.isDirectory || journal.mkdirs())
+            // Exclusive creation proves this fixture owns the journal before it writes or cleans it.
+            check(journal.mkdir()) { "Could not exclusively reserve the recovery journal fixture." }
             var scenario: ActivityScenario<MainActivity>? = null
+            var primaryFailure: Throwable? = null
             try {
                 pending.writeText(markerValue)
                 assertTrue(
@@ -711,11 +713,30 @@ class MainActivitySmokeTest {
                 )
                 assertTrue("The launch guard must preserve the pending journal", pending.isFile)
                 assertEquals("The launch guard must not rewrite recovery evidence", markerValue, pending.readText())
+            } catch (failure: Throwable) {
+                primaryFailure = failure
             } finally {
-                scenario?.close()
-                check(!pending.exists() || pending.delete())
-                check(!journal.exists() || journal.delete())
+                fun recordCleanupFailure(cleanupFailure: Throwable) {
+                    if (primaryFailure == null) primaryFailure = cleanupFailure
+                    else primaryFailure!!.addSuppressed(cleanupFailure)
+                }
+                try {
+                    scenario?.close()
+                } catch (cleanupFailure: Throwable) {
+                    recordCleanupFailure(cleanupFailure)
+                }
+                try {
+                    if (pending.exists()) check(pending.delete()) { "Could not remove the owned pending-marker fixture." }
+                } catch (cleanupFailure: Throwable) {
+                    recordCleanupFailure(cleanupFailure)
+                }
+                try {
+                    if (journal.exists()) check(journal.delete()) { "Could not remove the owned recovery-journal fixture." }
+                } catch (cleanupFailure: Throwable) {
+                    recordCleanupFailure(cleanupFailure)
+                }
             }
+            primaryFailure?.let { throw it }
         }
     }
 
