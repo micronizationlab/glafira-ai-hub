@@ -183,7 +183,8 @@ object BackupArchive {
     internal fun restoreWithChangedPaths(
         context: Context,
         file: File,
-        passphrase: CharArray
+        passphrase: CharArray,
+        safePreferencesFile: File = File(context.applicationInfo.dataDir, "shared_prefs/glafira_prefs.xml")
     ): BackupRestoreResult {
         // Keep a verified snapshot of the current state so a partial restore can be rolled back.
         val safetySnapshot = create(context, passphrase)
@@ -198,7 +199,7 @@ object BackupArchive {
             require(extracted.appId == context.packageName) {
                 "Резервная копия создана для другого приложения."
             }
-            val changedPaths = applyStaged(context, extracted.files, extracted.safePreferences)
+            val changedPaths = applyStaged(context, extracted.files, extracted.safePreferences, safePreferencesFile)
             return BackupRestoreResult(extracted.verification, changedPaths)
         } catch (restoreError: Exception) {
             safetySnapshotCanBeDeleted = false
@@ -210,7 +211,7 @@ object BackupArchive {
                         val removed = File(context.filesDir, relative)
                         if (removed.delete()) Unit
                     }
-                    applyStaged(context, rollback.files, rollback.safePreferences)
+                    applyStaged(context, rollback.files, rollback.safePreferences, safePreferencesFile)
                     safetySnapshotCanBeDeleted = true
                 } finally {
                     rollback.directory.deleteRecursively()
@@ -231,7 +232,8 @@ object BackupArchive {
     private fun applyStaged(
         context: Context,
         files: List<StagedFile>,
-        safePreferences: JSONObject
+        safePreferences: JSONObject,
+        safePreferencesFile: File
     ): Set<File> {
         val changedPaths = linkedSetOf<File>()
         fun recordChanged(path: File) {
@@ -280,7 +282,7 @@ object BackupArchive {
             }
 
         restoreSafePreferences(context, safePreferences)
-        recordChanged(File(context.applicationInfo.dataDir, "shared_prefs/glafira_prefs.xml"))
+        recordChanged(safePreferencesFile)
         return changedPaths
     }
 
