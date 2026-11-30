@@ -227,7 +227,7 @@ class GlafiraPortableSnapshotInstrumentedTest {
         }
     }
 
-    @Test fun publishedPortableOwnerDirectoryRecoveryPreservesUnrelatedSibling() {
+    @Test fun publishedPortableOwnerDirectoryWithUnexpectedStagingIsPreservedForInspection() {
         val runId = java.util.UUID.randomUUID().toString()
         val parent = File(appContext.cacheDir, "portable-owner-published-$runId").apply {
             check(mkdir())
@@ -238,20 +238,18 @@ class GlafiraPortableSnapshotInstrumentedTest {
         File(directory, "directory.owner").writeText(ownerValue)
         val stagingName = ".$directoryName.staging-$runId"
         val staging = File(parent, stagingName).apply { check(mkdir()) }
-        // Recovery may remove this exact staging directory only after its ownership marker
-        // proves the directory was created for this run.
         File(staging, "directory.owner").writeText(ownerValue)
         val reservation = File(parent, ".$directoryName.reservation").apply {
-            writeText("$ownerValue\n$stagingName")
+            writeText("$ownerValue\\n$stagingName")
         }
         val sibling = File(parent, "unrelated-sibling").apply { writeText("preserve-me") }
         try {
-            val resolved = ensurePortableKeyOwnerDirectory(runId, parent, directoryName)
-            assertEquals(directory.canonicalPath, resolved.canonicalPath)
-            assertFalse("Only the reserved staging path is removed after publication", staging.exists())
-            assertTrue("Published owner directory remains", directory.isDirectory)
-            assertEquals("preserve-me", sibling.readText())
-            assertFalse(reservation.exists())
+            assertThrows(IllegalStateException::class.java) {
+                ensurePortableKeyOwnerDirectory(runId, parent, directoryName)
+            }
+            assertTrue("Ambiguous final and staging directories are both preserved", directory.isDirectory && staging.isDirectory)
+            assertTrue("Reservation remains for explicit recovery", reservation.isFile)
+            assertEquals("Unrelated sibling remains untouched", "preserve-me", sibling.readText())
         } finally {
             parent.deleteRecursively()
         }
