@@ -12,10 +12,85 @@ import java.io.RandomAccessFile
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.StandardCopyOption
+import java.nio.file.FileVisitResult
+import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
+import java.nio.file.attribute.BasicFileAttributes
 import java.util.concurrent.locks.ReentrantLock
 import android.system.Os
 import android.system.OsConstants
 import java.util.UUID
+
+private const val MAX_FIXTURE_PREFERENCE_ENTRIES = 10_000
+private const val MAX_FIXTURE_STRING_SET_MEMBERS = 10_000
+
+private fun verifyFixturePathAncestors(path: Path) {
+    var current: Path? = path.toAbsolutePath().normalize().parent
+    while (current != null) {
+        if (Files.exists(current, LinkOption.NOFOLLOW_LINKS)) {
+            check(!Files.isSymbolicLink(current) &&
+                Files.isDirectory(current, LinkOption.NOFOLLOW_LINKS)
+            ) { "Fixture preferences path contains a symlink or non-directory ancestor." }
+        }
+        current = current.parent
+    }
+}
+
+internal fun fixturePreferenceFile(sharedPreferencesDirectory: File, name: String): File {
+    require(name.isNotBlank() && name != "." && name != ".." &&
+        name.none { it == '/' || it == '\\' }
+    ) { "Fixture preference names must be one path component." }
+    val root = sharedPreferencesDirectory.toPath().toAbsolutePath().normalize()
+    verifyFixturePathAncestors(root.resolve("placeholder"))
+    if (Files.exists(root, LinkOption.NOFOLLOW_LINKS)) {
+        check(!Files.isSymbolicLink(root) && Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) {
+            "Fixture shared-preferences root is not a safe directory."
+        }
+    }
+    val result = root.resolve("$name.xml").normalize()
+    check(result.parent == root) { "Fixture preference name escapes its isolated root." }
+    return result.toFile()
+}
+
+/**
+ * One crash-safe publication/recovery protocol for the Core and Portable instrumentation
+ * suites. Both suites use the same owner marker, reservation name and staging-name format.
+ */
+internal object BackupFixtureDirectoryOwnership {
+${method}
+
+    fun deleteTreeWithoutFollowingLinks(root: Path) {
+        if (!Files.exists(root, LinkOption.NOFOLLOW_LINKS)) return
+        check(!Files.isSymbolicLink(root) && Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) {
+            "Refusing to traverse a missing, non-directory or symbolic-link fixture root."
+        }
+        Files.walkFileTree(root, object : SimpleFileVisitor<Path>() {
+            override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                Files.delete(file)
+                return FileVisitResult.CONTINUE
+            }
+
+            override fun postVisitDirectory(dir: Path, error: java.io.IOException?): FileVisitResult {
+                if (error != null) throw error
+                Files.delete(dir)
+                return FileVisitResult.CONTINUE
+            }
+        })
+    }
+
+    private fun syncDirectory(directory: File) {
+        val descriptor = Os.open(
+            directory.absolutePath,
+            OsConstants.O_RDONLY or OsConstants.O_DIRECTORY,
+            0
+        )
+        try {
+            Os.fsync(descriptor)
+        } finally {
+            Os.close(descriptor)
+        }
+    }
+}
 
 /**
  * Fixture-local SharedPreferences for instrumentation contexts. The backing file lives under
@@ -28,6 +103,7 @@ internal class FixtureSharedPreferences(private val file: File) : SharedPreferen
     private object RemovedValue
 
     init {
+        verifyFixturePathAncestors(file.toPath())
         val parent = checkNotNull(file.parentFile) { "Fixture preferences file has no parent directory." }
         if (!parent.exists()) {
             check(parent.mkdirs()) { "Could not create fixture preferences directory." }
@@ -51,6 +127,7 @@ internal class FixtureSharedPreferences(private val file: File) : SharedPreferen
     }
 
     private fun loadSnapshot() {
+        verifyFixturePathAncestors(file.toPath())
         if (!Files.exists(file.toPath(), LinkOption.NOFOLLOW_LINKS)) return
         check(Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS) &&
             !Files.isSymbolicLink(file.toPath())
@@ -58,7 +135,7 @@ internal class FixtureSharedPreferences(private val file: File) : SharedPreferen
         DataInputStream(FileInputStream(file)).use { input ->
             check(input.readInt() == 0x474C4650) { "Fixture preferences snapshot has an invalid header." }
             val count = input.readInt()
-            check(count in 0..10_000) { "Fixture preferences snapshot has an invalid entry count." }
+            check(count in 0..MAX_FIXTURE_PREFERENCE_ENTRIES) { "Fixture preferences snapshot has an invalid entry count." }
             repeat(count) {
                 val key = input.readUTF()
                 check(!values.containsKey(key)) { "Fixture preferences snapshot contains a duplicate key." }
@@ -70,7 +147,7 @@ internal class FixtureSharedPreferences(private val file: File) : SharedPreferen
                     5 -> input.readFloat()
                     6 -> {
                         val size = input.readInt()
-                        check(size in 0..10_000) { "Fixture preferences string set has an invalid size." }
+                        check(size in 0..MAX_FIXTURE_STRING_SET_MEMBERS) { "Fixture preferences string set has an invalid size." }
                         buildSet { repeat(size) { add(input.readUTF()) } }
                     }
                     else -> error("Fixture preferences snapshot contains an unknown value type.")
@@ -125,9 +202,16 @@ internal class FixtureSharedPreferences(private val file: File) : SharedPreferen
     }
 
     private fun persistSnapshot(snapshot: Map<String, Any>): Boolean {
+        if (snapshot.size > MAX_FIXTURE_PREFERENCE_ENTRIES ||
+            snapshot.values.any { value ->
+                value is Set<*> && (value.size > MAX_FIXTURE_STRING_SET_MEMBERS || value.any { it !is String })
+            }
+        ) return false
         val parent = file.parentFile ?: return false
         val temporary = File(parent, ".${file.name}.${UUID.randomUUID()}.tmp")
         return try {
+            verifyFixturePathAncestors(file.toPath())
+            check(!Files.exists(temporary.toPath(), LinkOption.NOFOLLOW_LINKS))
             check(parent.isDirectory && !Files.isSymbolicLink(parent.toPath())) {
                 "Fixture preferences directory is not a safe directory."
             }
@@ -226,6 +310,13 @@ internal class FixtureSharedPreferences(private val file: File) : SharedPreferen
                         changed += key
                     }
                 }
+                // Keep writer limits identical to the reader limits. An oversized commit
+                // must fail before replacing the last snapshot that can be reopened.
+                if (staged.size > MAX_FIXTURE_PREFERENCE_ENTRIES ||
+                    staged.values.any { value ->
+                        value is Set<*> && (value.size > MAX_FIXTURE_STRING_SET_MEMBERS || value.any { it !is String })
+                    }
+                ) return@synchronized null
                 // Persist a complete staged snapshot through a synced temp file and atomic
                 // replacement before making the new values visible to fixture readers.
                 if (!persistSnapshot(staged)) return@synchronized null
