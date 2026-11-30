@@ -773,6 +773,22 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
+    fun orphanSweepPreservesFinalFixtureDirectoryWithoutOwnerRecord() {
+        val runId = UUID.randomUUID().toString()
+        val root = File(ensureFixtureRootContainer(), "glafira-backup-test-$runId")
+        assertTrue(root.mkdir())
+        val payload = File(root, "unowned-payload.txt")
+        payload.writeText("must be preserved")
+        try {
+            cleanupOwnedLeftoverRollbackFixture()
+            assertTrue("A canonical-looking final directory without its owner record is unowned", root.isDirectory)
+            assertEquals("must be preserved", payload.readText())
+        } finally {
+            deleteTreeWithoutFollowingLinks(root.toPath())
+        }
+    }
+
+    @Test
     fun interruptedSharedContainerPublicationIsReclaimedFromDurableReservation() {
         val parent = appContext.cacheDir
         val suffix = UUID.randomUUID().toString()
