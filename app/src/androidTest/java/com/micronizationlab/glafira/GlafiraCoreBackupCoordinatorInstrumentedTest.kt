@@ -1671,6 +1671,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             assertEquals("must-survive-too", archive.readText())
         } finally {
             if (Files.isSymbolicLink(journal.toPath())) Files.delete(journal.toPath())
+            if (stalePlaintext.exists()) check(stalePlaintext.delete())
             check(target.deleteRecursively())
             passphrase.fill(0.toChar())
         }
@@ -1697,7 +1698,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             assertEquals("The linked target remains untouched", "must-survive", target.readText())
         } finally {
             if (Files.isSymbolicLink(database.toPath())) Files.delete(database.toPath())
-            marker.delete()
+            File(journal, "restore.pending").delete()
             File(journal, "files.glb").delete()
             target.delete()
             journal.delete()
