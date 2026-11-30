@@ -1644,6 +1644,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             .apply { writeText("decrypted snapshot") }
         val passphrase = "cleanup-all-matches-${UUID.randomUUID()}".toCharArray()
         try {
+            assertTrue("Fixture order must visit the non-empty blocker before later deletable entries",
+                blockedDirectory.name < emptyDirectory.name && emptyDirectory.name < laterSnapshot.name)
             assertThrows(IllegalStateException::class.java) {
                 runBlocking { isolatedCoordinator().recover(passphrase) }
             }
