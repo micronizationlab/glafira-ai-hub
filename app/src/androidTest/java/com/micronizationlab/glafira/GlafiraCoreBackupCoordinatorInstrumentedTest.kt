@@ -1074,21 +1074,34 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                     kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
                         withFixtureLocks {
                             val marker = rollbackOwnerMarker()
-                            if (marker.isFile && marker.readText(Charsets.UTF_8) == runId) {
+                            val markerExists = Files.exists(marker.toPath(), LinkOption.NOFOLLOW_LINKS)
+                            if (markerExists) {
+                                check(Files.isRegularFile(marker.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+                                    !Files.isSymbolicLink(marker.toPath())
+                                ) { "Refusing to follow a linked or non-regular rollback owner marker." }
+                            }
+                            if (markerExists && marker.readText(Charsets.UTF_8) == runId) {
                                 val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
                                 val journalOwner = File(journal, "test-owner")
-                                if (primaryFailure != null && (journal.exists() || rollbackKeyExists())) {
+                                val journalExists = Files.exists(journal.toPath(), LinkOption.NOFOLLOW_LINKS)
+                                if (primaryFailure != null && (journalExists || rollbackKeyExists())) {
                                     throw IllegalStateException(
                                         "Preserving fixture root, journal and fixture key after a failed test."
                                     )
                                 }
-                                if (journal.exists()) {
-                                    check(journalOwner.isFile && journalOwner.readText(Charsets.UTF_8) == runId) {
-                                        "Refusing to claim or delete a rollback journal without matching fixture ownership."
+                                if (journalExists) {
+                                    check(Files.isDirectory(journal.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+                                        !Files.isSymbolicLink(journal.toPath())
+                                    ) { "Refusing to traverse a linked or non-directory rollback journal." }
+                                    check(Files.isRegularFile(journalOwner.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+                                        !Files.isSymbolicLink(journalOwner.toPath()) &&
+                                        journalOwner.readText(Charsets.UTF_8) == runId
+                                    ) {
+                                        "Refusing to claim or delete a rollback journal without matching no-follow fixture ownership."
                                     }
                                     // Keep the ownership journal until Keystore deletion succeeds.
                                     if (rollbackKeyExists()) deleteFixtureRollbackKey()
-                                    check(journal.deleteRecursively()) { "Could not remove test-owned rollback journal." }
+                                    deleteTreeWithoutFollowingLinks(journal.toPath())
                                 } else {
                                     check(!rollbackKeyExists()) {
                                         "A fixture owner marker without its journal cannot authorize deletion of its fixture key."
@@ -1900,7 +1913,12 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             val knownGood = File(context.filesDir, "v3-reentry-known-good.txt")
             val createdAfterMarker = File(context.filesDir, "v3-reentry-created-after-marker.txt")
             val runId = testRunId
-                val passphrase = "GLAFIRA-${UUID.randomUUID()}-${UUID.randomUUID()}".toCharArray()
+            val readerCipher = GlafiraRollbackSnapshotCipher(
+                "glafira_test_rollback_" + runId.replace("-", "") + "_second"
+            )
+            val readerKeyCanary = File(context.cacheDir, "v3-reader-key-canary-$runId")
+            val readerKeyCiphertext = File(context.cacheDir, "v3-reader-key-canary-$runId.enc")
+            val passphrase = "GLAFIRA-${UUID.randomUUID()}-${UUID.randomUUID()}".toCharArray()
             var expectedTask: GlafiraTask? = null
             var ownsFixture = false
             var primaryFailure: Throwable? = null
@@ -1930,6 +1948,10 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                         store.enqueue(task)
                         expectedTask = checkNotNull(store.getTask(task.taskId))
                         writeRollbackOwnerMarker(runId)
+                        registerFixtureKeyAlias(readerCipher.keyAlias, runId)
+                        readerKeyCanary.writeText("reader-key-must-survive-writer-recovery")
+                        readerCipher.encrypt(readerKeyCanary, readerKeyCiphertext)
+                        assertTrue("Independent reader key must exist before recovery", readerCipher.keyExists())
                         owner.writeText(runId, Charsets.UTF_8)
                         ownsFixture = true
                         try {
@@ -1960,7 +1982,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 }
                 // The injected fixture runtime has no authority over the application scheduler.
                 withTimeout(MAINTENANCE_TIMEOUT_MILLIS) {
-                    isolatedCoordinator().recover(passphrase)
+                    GlafiraCoreBackupCoordinator(context, store, readerCipher, fixtureRuntimeHooks)
+                        .recover(passphrase)
                 }
                 assertEquals(expectedTask, store.getTask("known-good-before-marker"))
                 assertNull(store.getTask("mutated-after-marker"))
@@ -1968,7 +1991,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 assertFalse("Files created after the marker must be removed", createdAfterMarker.exists())
                 assertFalse("Successful recovery must clear the pending marker", marker.exists())
                 assertFalse("Successful recovery must remove the rollback journal", journal.exists())
-                assertFalse("Successful recovery must delete only this fixture's key", rollbackKeyExists())
+                assertFalse("Recovery must delete the writer's journal key", rollbackKeyExists())
+                assertTrue("Recovery must preserve the fresh coordinator's independent reader key", readerCipher.keyExists())
                 val remainingTemps = checkNotNull(context.cacheDir.listFiles { file ->
                     file.name.startsWith("glafira-rollback-recovery-") && file.name.endsWith(".tmp")
                 })
@@ -1981,6 +2005,9 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 throw error
             } finally {
                 passphrase.fill('\u0000')
+                readerKeyCanary.delete()
+                readerKeyCiphertext.delete()
+                if (readerCipher.keyExists()) readerCipher.deleteKey()
                 if (ownsFixture) try {
                     withFixtureLocks {
                         run {
