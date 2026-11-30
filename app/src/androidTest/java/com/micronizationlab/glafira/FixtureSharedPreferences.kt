@@ -6,8 +6,10 @@ import android.os.Looper
 import java.io.DataOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.RandomAccessFile
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.util.concurrent.locks.ReentrantLock
 import java.util.UUID
 
 /**
@@ -184,6 +186,51 @@ internal class FixtureSharedPreferences(private val file: File) : SharedPreferen
 
         override fun apply() {
             commit()
+        }
+    }
+}
+
+
+/**
+ * Serializes Core and Portable instrumentation fixtures across test classes and processes.
+ * The process lock prevents OverlappingFileLockException; the file lock protects shared app
+ * storage from independent instrumentation processes.
+ */
+internal object BackupFixtureLifetimeLock {
+    private val processLock = ReentrantLock(true)
+
+    fun acquire(noBackupFilesDir: File): AutoCloseable {
+        processLock.lock()
+        var file: RandomAccessFile? = null
+        var fileLock: java.nio.channels.FileLock? = null
+        try {
+            file = RandomAccessFile(File(noBackupFilesDir, "glafira-backup-fixture-lifetime.lock"), "rw")
+            fileLock = file.channel.lock()
+            check(fileLock.isValid) { "Could not hold shared backup fixture lifetime lock." }
+            val heldFile = file
+            val heldLock = fileLock
+            return AutoCloseable {
+                try {
+                    heldLock.release()
+                } finally {
+                    try {
+                        heldFile.close()
+                    } finally {
+                        processLock.unlock()
+                    }
+                }
+            }
+        } catch (error: Throwable) {
+            try {
+                fileLock?.release()
+            } finally {
+                try {
+                    file?.close()
+                } finally {
+                    processLock.unlock()
+                }
+            }
+            throw error
         }
     }
 }
