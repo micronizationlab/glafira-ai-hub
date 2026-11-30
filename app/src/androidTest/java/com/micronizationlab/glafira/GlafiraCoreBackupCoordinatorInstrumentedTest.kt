@@ -48,8 +48,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     private var createdFixtureStagingRoot = false
     private lateinit var fixtureStagingRoot: File
     private lateinit var testRunId: String
-    private var fixtureLifetimeFile: RandomAccessFile? = null
-    private var fixtureLifetimeFileLock: java.nio.channels.FileLock? = null
+    private var fixtureLifetimeLease: AutoCloseable? = null
     private class FixtureBackupRuntimeHooks : GlafiraBackupRuntimeHooks {
         var failCommittedCleanupOnce = false
         var failCommittedCleanupCount = 0
@@ -192,37 +191,13 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         }
     }
     private fun acquireFixtureLifetimeLock() {
-        FIXTURE_LIFETIME_PROCESS_LOCK.lock()
-        try {
-            val lockFile = File(appContext.noBackupFilesDir, "glafira-backup-fixture-lifetime.lock")
-            fixtureLifetimeFile = RandomAccessFile(lockFile, "rw")
-            fixtureLifetimeFileLock = fixtureLifetimeFile!!.channel.lock()
-            check(fixtureLifetimeFileLock!!.isValid) { "Could not hold backup fixture lifetime lock." }
-        } catch (error: Throwable) {
-            try {
-                fixtureLifetimeFile?.close()
-            } finally {
-                fixtureLifetimeFile = null
-                FIXTURE_LIFETIME_PROCESS_LOCK.unlock()
-            }
-            throw error
-        }
+        check(fixtureLifetimeLease == null) { "Backup fixture lifetime lock is already held." }
+        fixtureLifetimeLease = BackupFixtureLifetimeLock.acquire(appContext.noBackupFilesDir)
     }
 
     private fun releaseFixtureLifetimeLock() {
-        try {
-            fixtureLifetimeFileLock?.release()
-        } finally {
-            fixtureLifetimeFileLock = null
-            try {
-                fixtureLifetimeFile?.close()
-            } finally {
-                fixtureLifetimeFile = null
-                if (FIXTURE_LIFETIME_PROCESS_LOCK.isHeldByCurrentThread) {
-                    FIXTURE_LIFETIME_PROCESS_LOCK.unlock()
-                }
-            }
-        }
+        fixtureLifetimeLease?.close()
+        fixtureLifetimeLease = null
     }
 
     private fun isolatedCoordinator() =
@@ -2054,6 +2029,5 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
 
     companion object {
         private const val MAINTENANCE_TIMEOUT_MILLIS = 10_000L
-        private val FIXTURE_LIFETIME_PROCESS_LOCK = java.util.concurrent.locks.ReentrantLock(true)
     }
 }
