@@ -63,10 +63,11 @@ jobs:
             else
               matching="$(jq -c --arg sha "$sha" --arg base "$base_sha" --argjson number "$number" '
                 [.[] |
-                  select(.headSha == $sha) |
-                  select($base != "" and any((.pullRequests // [])[]?; .number == $number and (.base.sha // "") != "" and .base.sha == $base)) |
+                  select(($sha | type) == "string" and $sha != "" and (.headSha | type) == "string" and .headSha != "" and .headSha == $sha) |
+                  select(($number | type) == "number" and $number > 0 and $number == ($number | floor)) |
+                  select(($base | type) == "string" and $base != "" and any((.pullRequests // [])[]?; (.number | type) == "number" and .number == $number and (.base.sha | type) == "string" and .base.sha != "" and .base.sha == $base)) |
                   select((.workflowName // .name // "") != "GLAFIRA Java Format Check" or ((.displayTitle // "") | startswith("METADATA_ONLY -") | not))
-                ] | sort_by(.createdAt // "") | reverse | group_by(.workflowName // .name // "unknown") | map(.[0])
+                ] | sort_by(.createdAt // "") | reverse | group_by(if ((.workflowId // "") | tostring) != "" then ("id:" + ((.workflowId) | tostring)) elif ((.workflowPath // "") | type) == "string" and .workflowPath != "" then ("path:" + (.workflowPath | split("@")[0])) else ("name:" + (.workflowName // .name // "unknown")) end) | map(.[0])
               ' <<< "$runs")"
               if [[ "$(jq 'length' <<< "$matching")" -eq 0 ]]; then
                 ci="NO MATCHING RUN FOR EXACT PR/HEAD/BASE"
@@ -237,6 +238,8 @@ jobs:
             jq -c '.workflow_runs[]? | {
               headSha: .head_sha,
               workflowName: .name,
+              workflowPath: .path,
+              workflowId: .workflow_id,
               displayTitle: .display_title,
               status,
               conclusion,
