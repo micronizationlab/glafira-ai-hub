@@ -225,8 +225,8 @@ Only bounded non-issuing specification/research may proceed, and only when it do
 - **#113 — Independent GLAFIRA peer network (DEFERRED, P5):** non-issuing concept/specification only; no peer settlement, wallet, issuance or transfer implementation until separate written owner approval.
 
 ### Delivery order
-1. Continue Core queue and Bridge stabilization; preserve the current Core PR stack.
-2. Define and validate shared identity/device/task contracts without creating a second task queue; wallet contracts remain deferred until owner approval.
+1. Continue P1 Core and its acceptance gates, then P2 Backup & Recovery; only after those prerequisites may P3 Bridge/Hub stabilization proceed. Preserve predecessor-first PR dependencies.
+2. Define and validate shared identity/device/task contracts only in the current priority order and without creating a second task queue; wallet/issuer contracts remain deferred until separate written owner approval.
 3. **P1 Core only:** implement Mother registration and account/device registry only if an independently approved Core WBS item requires it; do not couple it to wallet/issuer implementation.
 4. DEFERRED: implement an authoritative wallet ledger and offline username-based transfers only after separate written owner approval.
 5. **DEFERRED, P5:** voluntary compute contribution, rewards and marketplace implementation require separate written owner approval; specification only until then.
