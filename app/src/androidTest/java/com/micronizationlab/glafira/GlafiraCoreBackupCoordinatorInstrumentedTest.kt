@@ -663,11 +663,27 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             val failure = assertThrows(IllegalStateException::class.java) {
                 resetRecoveryJournalForUiSmokeTest(appContext)
             }
+            assertEquals(
+                "Unexpected markerless cleanup indicator; UI smoke-test setup will not delete recovery evidence.",
+                failure.message
+            )
             assertTrue("Smoke reset must preserve the production recovery marker", marker.isFile)
             assertEquals(original, marker.readText(Charsets.UTF_8))
         } finally {
             if (createdHere) check(!marker.exists() || marker.delete())
         }
+    }
+
+    @Test
+    fun failedFixturePreferenceCommitDoesNotPublishUnpersistedValues() {
+        val backing = File(context.cacheDir, "fixture-preferences/atomic-commit.fixture")
+        val preferences = FixtureSharedPreferences(backing)
+        assertTrue(preferences.edit().putString("value", "durable-before-failure").commit())
+        assertFalse(preferences.edit().putString("value", "x".repeat(70_000)).commit())
+        assertEquals("durable-before-failure", preferences.getString("value", null))
+        assertTrue("Failed commit must not replace the previous durable file", backing.isFile)
+        assertEquals("Only the committed value remains visible", "durable-before-failure",
+            preferences.getString("value", null))
     }
 
     @Test
