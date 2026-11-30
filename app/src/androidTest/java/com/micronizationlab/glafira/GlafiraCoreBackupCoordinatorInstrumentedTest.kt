@@ -1646,23 +1646,26 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val runId = testRunId
         val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
         val target = File(context.cacheDir, "committed-journal-target-$runId").apply { check(mkdir()) }
-        val committed = File(target, "restore.committed").apply { writeText("GLAFIRA_RESTORE_COMMITTED_V1") }
+        val committed = File(target, "restore.committed")
         val database = File(target, "database.db").apply { writeText("must-survive") }
         val archive = File(target, "files.glb").apply { writeText("must-survive-too") }
         val stalePlaintext = File(context.cacheDir, "glafira-rollback-recovery-stale-$runId.tmp")
-            .apply { writeText("decrypted task data") }
         val passphrase = "GLAFIRA-committed-journal-link".toCharArray()
         try {
             Files.createSymbolicLink(journal.toPath(), target.toPath())
-            assertTrue("Startup must report a blocked recovery state without throwing",
+            assertTrue("Startup must report a blocked state from the journal symlink alone",
                 GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
-            assertFalse("Stale decrypted rollback data is removed before the journal is rejected",
+            assertFalse("Read-only status must not delete stale decrypted recovery data",
                 stalePlaintext.exists())
+            stalePlaintext.writeText("decrypted task data")
+            committed.writeText("GLAFIRA_RESTORE_COMMITTED_V1")
             val failure = assertThrows(IOException::class.java) {
                 runBlocking { isolatedCoordinator().recover(passphrase) }
             }
             assertTrue("Recovery must stop at the explicit journal symlink guard",
                 failure.message.orEmpty().contains("символическая ссылка"))
+            assertFalse("Recovery removes stale plaintext only while holding its maintenance lease",
+                stalePlaintext.exists())
             assertTrue("Committed marker in the symlink target is preserved", committed.isFile)
             assertEquals("must-survive", database.readText())
             assertEquals("must-survive-too", archive.readText())
@@ -1676,7 +1679,6 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     @Test
     fun recoveryRejectsSymlinkedRollbackDatabaseWithoutTouchingTarget() = runBlocking {
         val journal = File(context.noBackupFilesDir, "glafira-restore-journal").apply { check(mkdirs()) }
-        val marker = File(journal, "restore.pending").apply { writeText("GLAFIRA_RESTORE_ROLLBACK_V3") }
         File(journal, "files.glb").writeText("archive-fixture")
         val target = File(context.cacheDir, "journal-entry-target-$testRunId-database.db")
             .apply { writeText("must-survive") }
@@ -1684,8 +1686,9 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val passphrase = "GLAFIRA-journal-entry-link".toCharArray()
         try {
             Files.createSymbolicLink(database.toPath(), target.toPath())
-            assertTrue("Startup detects an unsafe journal entry",
+            assertTrue("Startup detects a symlinked journal entry without relying on markers",
                 GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
+            val marker = File(journal, "restore.pending").apply { writeText("GLAFIRA_RESTORE_ROLLBACK_V3") }
             val failure = assertThrows(IOException::class.java) {
                 runBlocking { isolatedCoordinator().recover(passphrase) }
             }
