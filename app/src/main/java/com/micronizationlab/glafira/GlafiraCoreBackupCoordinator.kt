@@ -190,17 +190,27 @@ class GlafiraCoreBackupCoordinator internal constructor(
             return
         }
         if (!marker.exists()) {
-            if (Files.exists(journal.toPath(), LinkOption.NOFOLLOW_LINKS)) {
-                require(journal.isDirectory) {
-                    "Путь журнала восстановления не является каталогом; Core заблокирован."
+            val journalPath = journal.toPath()
+            if (Files.exists(journalPath, LinkOption.NOFOLLOW_LINKS)) {
+                require(Files.isDirectory(journalPath, LinkOption.NOFOLLOW_LINKS) &&
+                    !Files.isSymbolicLink(journalPath)
+                ) { "Путь журнала восстановления не является безопасным каталогом; Core заблокирован." }
+                val preparationArtifacts = setOf(
+                    "database.db", "files.glb", "$JOURNAL_MARKER.tmp"
+                )
+                val entries = Files.newDirectoryStream(journalPath).use { stream -> stream.toList() }
+                require(entries.all { entry ->
+                    entry.fileName.toString() in preparationArtifacts &&
+                        !Files.isSymbolicLink(entry) &&
+                        Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS)
+                }) {
+                    "В каталоге журнала восстановления остались неизвестные или небезопасные данные; Core заблокирован."
                 }
-                val remaining = journal.listFiles()
-                    ?: error("Не удалось прочитать каталог журнала восстановления; Core заблокирован.")
-                require(remaining.isEmpty()) {
-                    "В каталоге журнала восстановления остались неизвестные данные; они сохранены, Core заблокирован."
-                }
+                // No pending marker means live state was never mutated. Remove only the
+                // exact regular files that prepareRollback may have left before publication.
+                entries.forEach(Files::delete)
                 runtimeHooks.beforeCommittedJournalDirectoryCleanup()
-                check(journal.delete()) { "Не удалось удалить пустой каталог журнала восстановления; Core заблокирован." }
+                Files.delete(journalPath)
                 syncDirectory(app.noBackupFilesDir)
             }
             return
