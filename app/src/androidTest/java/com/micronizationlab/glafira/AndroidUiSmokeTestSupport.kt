@@ -26,8 +26,11 @@ internal object UiSmokeTestPreferenceLock {
 internal fun <T> withCoreMaintenanceLock(block: () -> T): T =
     runBlocking { GlafiraCoreMaintenanceGate.withExclusive { block() } }
 
+internal fun <T> withCoreMaintenanceReadOnlyLock(block: () -> T): T =
+    runBlocking { GlafiraCoreMaintenanceGate.withExclusiveReadOnly { block() } }
+
 internal fun <T> withRecoveryLaunchGuard(context: Context, block: () -> T): T =
-    withCoreMaintenanceLock {
+    withCoreMaintenanceReadOnlyLock {
         resetRecoveryJournalForUiSmokeTest(context)
         assertNoRestoreReplacementTempsForUiLaunch(context)
         block()
