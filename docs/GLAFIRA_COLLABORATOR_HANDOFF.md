@@ -101,7 +101,7 @@ These are snapshot statuses, not permanent truths. Always fetch current PR metad
 - **#115 (DEFERRED, P5):** wallet, double-entry ledger, issuance and offline username transfers; no implementation until separate written owner approval.
 - **#116 (DEFERRED, P5):** distributed compute rewards and contribution marketplace; specification only until separate owner approval.
 - **#117 (DEFERRED, P5):** VPN token billing/tariffs and production provisioning; no implementation until separate owner approval, capacity/security and legal review.
-- Related existing work: **#106** shared project workspaces; **#107** AI-provider/energy-token research; **#109** VPN app/self-hosted infrastructure; **#110** native iOS and Windows Desktop; **#112** account-owned replication/recovery; **#113** trusted cooperation between independently owned GLAFIRAs.
+- Related existing work: **#106** shared project workspaces (evaluate under current Core/Bridge priority); **#107** AI-provider/energy-token research (research/specification only); **#109** VPN app/self-hosted infrastructure (**DEFERRED, P5**, no implementation or provisioning until separate owner approval and security/capacity review); **#110** native iOS and Windows Desktop (sequence under P3/P4 foundations); **#112** account-owned replication/recovery (P1/P2 dependency review); **#113** trusted cooperation between independently owned GLAFIRAs (**DEFERRED, P5**, specification only until separate owner approval).
 
 ## Mandatory PR size rules
 
