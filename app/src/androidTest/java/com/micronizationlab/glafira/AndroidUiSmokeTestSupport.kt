@@ -1,10 +1,14 @@
 package com.micronizationlab.glafira
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.graphics.Rect
+import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
@@ -119,6 +123,41 @@ internal fun persistOriginalBiometricPreference(
 }
 
 /** Restore persisted state and always invalidate the prior MainActivity task, even on failure. */
+private fun activeUiSmokeActivities(): Set<Activity> {
+    val instrumentation = InstrumentationRegistry.getInstrumentation()
+    var activities: Set<Activity> = emptySet()
+    instrumentation.runOnMainSync {
+        val monitor = ActivityLifecycleMonitorRegistry.getInstance()
+        activities = listOf(
+            Stage.PRE_ON_CREATE,
+            Stage.CREATED,
+            Stage.STARTED,
+            Stage.RESUMED,
+            Stage.PAUSED,
+            Stage.STOPPED,
+            Stage.RESTARTED
+        ).flatMap { monitor.getActivitiesInStage(it) }.toSet()
+    }
+    return activities
+}
+
+private fun awaitUiSmokeActivitiesDestroyed(activities: Set<Activity>) {
+    if (activities.isEmpty()) return
+    val instrumentation = InstrumentationRegistry.getInstrumentation()
+    val deadline = SystemClock.uptimeMillis() + 5_000L
+    while (true) {
+        var anyAlive = false
+        instrumentation.runOnMainSync {
+            anyAlive = activities.any { !it.isDestroyed }
+        }
+        if (!anyAlive) return
+        check(SystemClock.uptimeMillis() < deadline) {
+            "The previous UI smoke-test Activity did not reach destruction before its recovery snapshot was cleared."
+        }
+        SystemClock.sleep(50L)
+    }
+}
+
 internal fun restoreBiometricPreferenceAndRelock(
     context: Context,
     preferences: android.content.SharedPreferences,
@@ -130,7 +169,8 @@ internal fun restoreBiometricPreferenceAndRelock(
         // and test runner share the instrumented process, so force-stop kills the runner.
         val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
         activityManager.appTasks.forEach { task -> task.finishAndRemoveTask() }
-    }
+    },
+    awaitShutdown: (Set<Activity>) -> Unit = ::awaitUiSmokeActivitiesDestroyed
 ) {
     var failure: Throwable? = null
     var preferenceRestored = false
@@ -149,9 +189,11 @@ internal fun restoreBiometricPreferenceAndRelock(
         failure = error
     } finally {
         try {
-            // Never relaunch MainActivity from teardown: startup can consume recovery
-            // evidence that appeared after the test's setup guard. Stop the old task instead.
+            // A task-removal request is not proof that the previous Activity has finished.
+            // Keep the durable snapshot until every pre-existing Activity is destroyed.
+            val activities = activeUiSmokeActivities()
             forceStop()
+            awaitShutdown(activities)
         } catch (forceStopFailure: Throwable) {
             if (failure == null) failure = forceStopFailure else failure!!.addSuppressed(forceStopFailure)
         }
