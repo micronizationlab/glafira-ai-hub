@@ -646,8 +646,11 @@ class GlafiraCoreBackupCoordinator internal constructor(
         ) throw IOException("Запись alias ключа отката небезопасна.")
         val alias = readBoundedMarker(aliasFile, 180)?.trim()
             ?: throw IOException("Запись alias ключа отката повреждена.")
-        if (!alias.matches(Regex("[A-Za-z0-9_.-]{1,180}"))) {
-            throw IOException("Запись alias ключа отката имеет недопустимый формат.")
+        val allowedAlias = alias == GlafiraRollbackSnapshotCipher.PRODUCTION_KEY_ALIAS ||
+            alias.matches(Regex("glafira_test_rollback_[a-f0-9]{32}")) ||
+            alias.matches(Regex("glafira_test_portable_rollback_[a-f0-9]{32}"))
+        if (!allowedAlias) {
+            throw IOException("Запись alias ключа отката не принадлежит разрешённому пространству GLAFIRA.")
         }
         return GlafiraRollbackSnapshotCipher(alias)
     }
