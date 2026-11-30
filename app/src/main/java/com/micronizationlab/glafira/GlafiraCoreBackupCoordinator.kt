@@ -205,9 +205,20 @@ class GlafiraCoreBackupCoordinator internal constructor(
     }
 
     internal fun prepareRollback(passphrase: CharArray) {
-        check(!marker.exists())
-        if (journal.exists()) check(journal.deleteRecursively())
-        check(journal.mkdirs())
+        // Never erase a previous or partially committed journal while preparing a new restore.
+        check(pathPresenceNoFollow(cleanupPendingMarker.toPath()) == PathPresence.ABSENT) {
+            "Очистка предыдущего восстановления ещё не завершена; новый откат не создаётся."
+        }
+        when (pathPresenceNoFollow(journal.toPath())) {
+            PathPresence.ABSENT -> Unit
+            PathPresence.PRESENT -> throw IllegalStateException(
+                "Журнал предыдущего восстановления уже существует; сначала завершите восстановление."
+            )
+            PathPresence.UNKNOWN -> throw IOException(
+                "Не удалось проверить каталог предыдущего журнала; Core заблокирован."
+            )
+        }
+        check(journal.mkdir()) { "Не удалось эксклюзивно создать каталог журнала восстановления." }
         try {
             synchronized(taskStore) {
                 val consistentDatabase = taskStore.prepareConsistentSnapshotSource()
@@ -226,7 +237,10 @@ class GlafiraCoreBackupCoordinator internal constructor(
             syncDirectory(journal)
             syncDirectory(app.noBackupFilesDir)
         } catch (error: Exception) {
-            if (!marker.exists()) journal.deleteRecursively()
+            // This call created the directory; do not touch it once a recovery marker exists.
+            if (pathPresenceNoFollow(marker.toPath()) == PathPresence.ABSENT) {
+                journal.deleteRecursively()
+            }
             throw error
         }
     }
@@ -356,17 +370,21 @@ class GlafiraCoreBackupCoordinator internal constructor(
     }
 
     private fun readBoundedMarker(file: File, maximumBytes: Int): String? {
+        // Accept historical LF/CRLF writers without permitting unbounded marker reads.
         val bytes = Files.newInputStream(file.toPath(), LinkOption.NOFOLLOW_LINKS).use { input ->
-            val buffer = ByteArray(maximumBytes + 1)
+            val buffer = ByteArray(maximumBytes + 3)
             var count = 0
             while (count < buffer.size) {
                 val read = input.read(buffer, count, buffer.size - count)
                 if (read < 0) break
                 if (read > 0) count += read
             }
-            if (count > maximumBytes) return null
+            if (count > maximumBytes + 2) return null
             buffer.copyOf(count)
         }
+        if (bytes.size > maximumBytes &&
+            bytes.copyOfRange(maximumBytes, bytes.size).any { it != 0x0A.toByte() && it != 0x0D.toByte() }
+        ) return null
         return bytes.toString(Charsets.UTF_8)
     }
 
