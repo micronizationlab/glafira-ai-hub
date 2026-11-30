@@ -573,24 +573,22 @@ class MainActivitySmokeTest {
 
     @Test
     fun recoveryDiagnosticScanFailureIsReportedAsErrorNotRecoveryEvidence() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val fixtureRoot = File(context.cacheDir, "ui-diagnostic-scan-" + System.nanoTime())
-        check(fixtureRoot.mkdir())
-        val journal = File(fixtureRoot, "missing-journal")
-        val cache = File(fixtureRoot, "cache").apply { check(mkdir()) }
-        val missingFilesDirectory = File(fixtureRoot, "missing-files")
-        try {
+        val targetContext = InstrumentationRegistry.getInstrumentation().targetContext
+        withIsolatedDiagnosticContext(targetContext) { diagnosticContext ->
+            val journal = File(diagnosticContext.noBackupFilesDir, "missing-journal")
+            val cache = diagnosticContext.cacheDir
+            val missingFilesDirectory = File(diagnosticContext.filesDir, "missing-files")
             val diagnostics = collectHomeScreenDiagnostics(
                 UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()),
-                context,
+                diagnosticContext,
                 captureHierarchy = { "safe-hierarchy-fixture" },
                 recoveryState = {
                     recoveryPendingForDiagnostics(
-                        context,
+                        diagnosticContext,
                         journalDirectory = journal,
-                        snapshotDirectory = File(fixtureRoot, "snapshot"),
-                        registryFile = File(fixtureRoot, "registry"),
-                        cleanupMarkerFile = File(fixtureRoot, "cleanup-pending"),
+                        snapshotDirectory = File(diagnosticContext.filesDir, "snapshot"),
+                        registryFile = File(diagnosticContext.noBackupFilesDir, "registry"),
+                        cleanupMarkerFile = File(diagnosticContext.noBackupFilesDir, "cleanup-pending"),
                         filesDirectory = missingFilesDirectory,
                         cacheDirectory = cache
                     )
@@ -600,8 +598,6 @@ class MainActivitySmokeTest {
                 diagnostics.contains("recoveryArtifact=error:"))
             assertFalse("A scan failure is not proof that recovery is pending",
                 diagnostics.contains("recoveryArtifact=true"))
-        } finally {
-            check(!fixtureRoot.exists() || fixtureRoot.deleteRecursively())
         }
     }
 
@@ -627,20 +623,18 @@ class MainActivitySmokeTest {
 
     @Test
     fun startupDiagnosticsReportPendingRecoveryInsteadOfAlwaysReportingFalse() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val fixtureRoot = File(context.cacheDir, "ui-recovery-diagnostic-" + System.nanoTime())
-        check(fixtureRoot.mkdir()) { "Could not exclusively reserve isolated diagnostic fixture." }
-        val journal = File(fixtureRoot, "journal").apply { check(mkdir()) }
-        val snapshot = File(fixtureRoot, "snapshot")
-        val registry = File(fixtureRoot, "registry.json")
-        val files = File(fixtureRoot, "files").apply { check(mkdir()) }
-        val cache = File(fixtureRoot, "cache").apply { check(mkdir()) }
-        val marker = File(journal, "restore.pending")
-        try {
+        val targetContext = InstrumentationRegistry.getInstrumentation().targetContext
+        withIsolatedDiagnosticContext(targetContext) { diagnosticContext ->
+            val journal = File(diagnosticContext.noBackupFilesDir, "journal").apply { check(mkdir()) }
+            val snapshot = File(diagnosticContext.filesDir, "snapshot")
+            val registry = File(diagnosticContext.noBackupFilesDir, "registry.json")
+            val files = diagnosticContext.filesDir
+            val cache = diagnosticContext.cacheDir
+            val marker = File(journal, "restore.pending")
             marker.writeText("GLAFIRA_RESTORE_ROLLBACK_V3")
             val recoveryState = {
                 recoveryPendingForDiagnostics(
-                    context,
+                    diagnosticContext,
                     journalDirectory = journal,
                     snapshotDirectory = snapshot,
                     registryFile = registry,
@@ -650,41 +644,47 @@ class MainActivitySmokeTest {
             }
             val diagnostics = collectHomeScreenDiagnostics(
                 UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()),
-                context,
+                diagnosticContext,
                 waitStatus = "idle=completed, accessibility=timed out",
                 captureHierarchy = { "safe-hierarchy-fixture" },
                 recoveryState = recoveryState
             )
             assertTrue("Pending restore must be reflected in startup diagnostics: " + diagnostics,
                 diagnostics.contains("recoveryArtifact=true") && diagnostics.contains("workspaceGate=unknown"))
-        } finally {
-            check(!fixtureRoot.exists() || fixtureRoot.deleteRecursively())
+            assertTrue("The isolated journal marker must remain unchanged", marker.isFile)
+            assertEquals("GLAFIRA_RESTORE_ROLLBACK_V3", marker.readText())
         }
     }
 
     @Test
     fun startupDiagnosticsRetainGatesWhenSafeHierarchyCaptureFails() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val context = instrumentation.targetContext
-        val preferences = context.getSharedPreferences("glafira_prefs", Context.MODE_PRIVATE)
-        prepareUnlockedHome(context)
+        val targetContext = instrumentation.targetContext
         val diagnosticsBiometric = !originalBiometric
-        assertTrue(preferences.edit().putBoolean("biometric_enabled", diagnosticsBiometric).commit())
-        val diagnostics = collectHomeScreenDiagnostics(
-            UiDevice.getInstance(instrumentation),
-            context,
-            "idle=completed, accessibility=timed out",
-            captureHierarchy = { throw IllegalStateException("injected hierarchy capture failure") }
-        )
-        assertTrue("Recovery gate must be false in the prepared fixture: $diagnostics", diagnostics.contains("recoveryArtifact=false") && diagnostics.contains("workspaceGate=unknown"))
-        assertTrue("Biometric gate must reflect the changed fixture: $diagnostics",
-            diagnostics.contains("biometricPreference=$diagnosticsBiometric"))
-        assertTrue(diagnostics.contains("wait=idle=completed, accessibility=timed out"))
-        assertTrue(diagnostics.contains("hierarchy unavailable: IllegalStateException"))
-        assertFalse("Diagnostic output must not expose exception text", diagnostics.contains("injected hierarchy capture failure"))
-
-        // The enclosing TestRule verifies that JUnit actually ran @After and that the
-        // persisted biometric setting was restored after this test method returned.
+        withBiometricPreference(targetContext, diagnosticsBiometric) {
+            withIsolatedDiagnosticContext(targetContext) { diagnosticContext ->
+                val diagnostics = collectHomeScreenDiagnostics(
+                    UiDevice.getInstance(instrumentation),
+                    diagnosticContext,
+                    "idle=completed, accessibility=timed out",
+                    captureHierarchy = { throw IllegalStateException("injected hierarchy capture failure") },
+                    recoveryState = { false }
+                )
+                assertTrue("Recovery gate must be false in the isolated fixture: $diagnostics",
+                    diagnostics.contains("recoveryArtifact=false") && diagnostics.contains("workspaceGate=unknown"))
+                assertTrue("Biometric gate must reflect the changed fixture: $diagnostics",
+                    diagnostics.contains("biometricPreference=$diagnosticsBiometric"))
+                assertTrue(diagnostics.contains("wait=idle=completed, accessibility=timed out"))
+                assertTrue(diagnostics.contains("hierarchy unavailable: IllegalStateException"))
+                assertFalse("Diagnostic output must not expose exception text",
+                    diagnostics.contains("injected hierarchy capture failure"))
+            }
+        }
+        val preferences = targetContext.getSharedPreferences("glafira_prefs", Context.MODE_PRIVATE)
+        assertEquals("Diagnostic test must restore the original biometric value",
+            originalBiometric, preferences.getBoolean("biometric_enabled", false))
+        assertEquals("Diagnostic test must restore preference presence",
+            originalBiometricPresent, preferences.contains("biometric_enabled"))
     }
 
     @Test
