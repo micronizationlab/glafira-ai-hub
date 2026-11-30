@@ -725,6 +725,12 @@ jobs:
           exit 23
           FETCH_FAIL
           chmod +x "$tmp/fetch-same-prs.sh" "$tmp/fetch-failed-prs.sh"
+          if env -u FETCH_CALL_LOG bash "$tmp/fetch-failed-prs.sh" "$tmp/large-prs.json" > "$tmp/fetch-failed-without-log.out" 2> "$tmp/fetch-failed-without-log.err"; then
+            echo "fetch-failed fixture unexpectedly succeeded without an invocation log" >&2; exit 1
+          else
+            [[ "$?" -eq 23 ]]
+          fi
+          [[ ! -s "$tmp/fetch-failed-without-log.out" ]]
           cat > "$tmp/fetch-distinct-prs.sh" <<'FETCH_DISTINCT'
           #!/usr/bin/env bash
           set -euo pipefail
