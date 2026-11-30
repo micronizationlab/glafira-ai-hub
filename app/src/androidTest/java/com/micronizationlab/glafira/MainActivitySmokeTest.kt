@@ -431,6 +431,29 @@ class MainActivitySmokeTest {
     }
 
     @Test
+    fun legacyBiometricRecoveryWinsOverNewSnapshotCapturedFromTemporaryValue() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val legacy = context.getSharedPreferences("glafira_ui_smoke_recovery", Context.MODE_PRIVATE)
+        check(legacy.edit()
+            .putBoolean("pending", true)
+            .putBoolean("original_biometric_present", true)
+            .putBoolean("original_biometric", true)
+            .commit())
+        check(biometricPreferences.edit().putBoolean("biometric_enabled", false).commit())
+        // Simulate a newer snapshot captured before the legacy record was migrated.
+        persistBiometricPreferenceSnapshot(context, present = true, value = false)
+
+        recoverInterruptedBiometricPreference(context)
+
+        assertTrue("The legacy original value must win over a newer snapshot of the temporary disabled state",
+            biometricPreferences.getBoolean("biometric_enabled", false))
+        assertFalse("Legacy recovery record must clear only after the preference commit",
+            legacy.getBoolean("pending", false))
+        assertFalse("Superseded temporary snapshot must be cleared after legacy recovery",
+            File(context.noBackupFilesDir, "android-ui-smoke-biometric.snapshot").exists())
+    }
+
+    @Test
     fun recoveryDiagnosticUsesSuppliedContextWhenApplicationContextIsNull() {
         val target = InstrumentationRegistry.getInstrumentation().targetContext
         withIsolatedSmokeContext(target) { isolatedContext ->
