@@ -2040,6 +2040,34 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
+    fun ownedRollbackCleanupRejectsJournalSymlinkWithoutTouchingTarget() = runBlocking {
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
+        val target = File(context.cacheDir, "rollback-journal-symlink-target-$testRunId").apply {
+            check(mkdir())
+        }
+        val canary = File(target, "canary.txt").apply { writeText("preserve-outside-journal") }
+        assertFalse("The fixture journal must start absent", journal.exists())
+        try {
+            val failure = runCatching {
+                withOwnedRollbackKey {
+                    Files.createSymbolicLink(journal.toPath(), target.toPath())
+                }
+            }.exceptionOrNull()
+            assertTrue("Cleanup must reject a linked journal before traversing it: $failure",
+                failure is IllegalStateException)
+            assertTrue("The journal symlink itself must be preserved for diagnosis",
+                Files.isSymbolicLink(journal.toPath()))
+            assertEquals("Files outside the journal must remain untouched",
+                "preserve-outside-journal", canary.readText())
+            assertFalse("No writer key should be created by the rejected cleanup fixture", rollbackKeyExists())
+        } finally {
+            if (Files.isSymbolicLink(journal.toPath())) Files.delete(journal.toPath())
+            clearRollbackOwnerMarker(testRunId)
+            check(target.deleteRecursively())
+        }
+    }
+
+    @Test
     fun fixtureCipherUsesIndependentAliasesAndCannotDeleteOtherFixtureKeys() = runBlocking {
         withFixtureLocks {
             val suffix = testRunId.replace("-", "")
