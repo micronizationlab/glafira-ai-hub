@@ -366,7 +366,14 @@ class GlafiraCoreBackupCoordinator internal constructor(
         val directory = File(app.filesDir, ".glafira-core-snapshot").toPath().toAbsolutePath().normalize()
         val export = File(app.filesDir, GlafiraPortableCoreSnapshot.PATH).toPath().toAbsolutePath().normalize()
         if (export.parent != directory) throw IOException("Некорректный путь переносимого снимка Core.")
-        if (Files.notExists(directory, LinkOption.NOFOLLOW_LINKS)) return
+        if (Files.notExists(directory, LinkOption.NOFOLLOW_LINKS)) {
+            // Retry the parent barrier when a previous directory unlink succeeded but its fsync failed.
+            syncDirectory(app.filesDir)
+            return
+        }
+        if (!Files.exists(directory, LinkOption.NOFOLLOW_LINKS)) {
+            throw IOException("Не удалось определить состояние каталога переносимого снимка Core.")
+        }
         if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS) || Files.isSymbolicLink(directory)) {
             throw IOException("Каталог переносимого снимка Core заменён ссылкой или файлом.")
         }
