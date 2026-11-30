@@ -46,6 +46,7 @@ internal interface GlafiraBackupRuntimeHooks {
     fun beforeCommittedJournalDirectoryDelete() = Unit
     fun beforeCommittedMarkerRepublishRename() = Unit
     fun beforeSelectedArchiveCleanup(selectedArchive: File) = Unit
+    fun beforeRestoredPreferencesFileSync(file: File) = Unit
     fun beforeDirectorySync(directory: File) = Unit
     fun afterDirectorySync(directory: File) = Unit
 }
@@ -869,7 +870,7 @@ class GlafiraCoreBackupCoordinator internal constructor(
         return actual.contentEquals(expectedBytes)
     }
 
-    /** Idempotent after the durable commit marker; never discards that marker on partial cleanup. */
+    /** Validate the pending marker before restore/commit; this method does not perform cleanup. */
     private fun validatePendingMarker() {
         if (!Files.isRegularFile(marker.toPath(), LinkOption.NOFOLLOW_LINKS)) {
             throw IOException("Отметка начала восстановления отсутствует или небезопасна; commit запрещён.")
@@ -1144,6 +1145,7 @@ class GlafiraCoreBackupCoordinator internal constructor(
             ) {
                 throw IOException("Файл восстановленных настроек небезопасен; Core остаётся заблокирован.")
             }
+            runtimeHooks.beforeRestoredPreferencesFileSync(preferencesFile)
             sync(preferencesFile)
             syncDirectory(preferencesDirectory)
         }
