@@ -34,6 +34,7 @@ class GlafiraPortableSnapshotInstrumentedTest {
     private lateinit var context: Context
     private lateinit var testRoot: File
     private var ownsTestRoot = false
+    private var fixtureLifetimeLease: AutoCloseable? = null
     private lateinit var rollbackAliasOwnerMarker: File
     private lateinit var store: GlafiraTaskStore
     private lateinit var snapshot: File
@@ -169,6 +170,7 @@ class GlafiraPortableSnapshotInstrumentedTest {
     }
 
     @Before fun prepare() {
+        fixtureLifetimeLease = BackupFixtureLifetimeLock.acquire(appContext.noBackupFilesDir)
         val runId = java.util.UUID.randomUUID().toString()
         val alias = "glafira_test_rollback_" + runId.replace("-", "")
         testRoot = File(appContext.cacheDir, "glafira-portable-snapshot-$runId")
@@ -203,17 +205,22 @@ class GlafiraPortableSnapshotInstrumentedTest {
         snapshot = File(context.cacheDir, "portable-test.json")
     }
     @After fun clean() {
-        if (::store.isInitialized) store.close()
-        if (::rollbackCipher.isInitialized) rollbackCipher.deleteKey()
-        // Keep the durable alias-owner record until the owned fixture root is gone. If
-        // root deletion fails, the orphan sweep still has evidence to recover safely.
-        if (ownsTestRoot && ::testRoot.isInitialized && testRoot.exists()) {
-            check(testRoot.deleteRecursively())
-            ownsTestRoot = false
-        }
-        if (::rollbackAliasOwnerMarker.isInitialized && rollbackAliasOwnerMarker.exists()) {
-            check(rollbackAliasOwnerMarker.delete())
-            syncFixtureDirectory(checkNotNull(rollbackAliasOwnerMarker.parentFile))
+        try {
+            if (::store.isInitialized) store.close()
+            if (::rollbackCipher.isInitialized) rollbackCipher.deleteKey()
+            // Keep the durable alias-owner record until the owned fixture root is gone. If
+            // root deletion fails, the orphan sweep still has evidence to recover safely.
+            if (ownsTestRoot && ::testRoot.isInitialized && testRoot.exists()) {
+                check(testRoot.deleteRecursively())
+                ownsTestRoot = false
+            }
+            if (::rollbackAliasOwnerMarker.isInitialized && rollbackAliasOwnerMarker.exists()) {
+                check(rollbackAliasOwnerMarker.delete())
+                syncFixtureDirectory(checkNotNull(rollbackAliasOwnerMarker.parentFile))
+            }
+        } finally {
+            fixtureLifetimeLease?.close()
+            fixtureLifetimeLease = null
         }
     }
 
