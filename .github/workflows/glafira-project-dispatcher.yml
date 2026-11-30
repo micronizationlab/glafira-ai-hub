@@ -35,6 +35,23 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          cat > "$RUNNER_TEMP/dispatcher-run-evidence.jq" <<'JQ'
+          def dispatcher_run_is_eligible($run):
+            (((($run.workflowPath // "") | split("@")[0]) // "") as $path
+             | ($run.workflowName // $run.name // "") as $name
+             | ($path != ".github/workflows/glafira-project-dispatcher.yml"
+                and ($path != "" or $name != "GLAFIRA Project Dispatcher")
+                and (
+                  ($path != ".github/workflows/java-format-check.yml"
+                   and ($path != "" or $name != "GLAFIRA Java Format Check"))
+                  or (
+                    (($run.displayTitle // "") | type) == "string"
+                    and (($run.displayTitle // "") | startswith("VALIDATION - Java format"))
+                  )
+                )
+               )
+            );
+          JQ
           cat > "$RUNNER_TEMP/render-dispatcher-status.sh" <<'SCRIPT'
           #!/usr/bin/env bash
           set -euo pipefail
@@ -42,6 +59,10 @@ jobs:
           runs_file="$2"
           if ! jq -e 'type == "array"' "$prs_file" >/dev/null 2>&1; then
             echo "pull request input must be a JSON array" >&2
+            exit 2
+          fi
+          if ! jq -e 'all(.[]; type == "object" and (.isDraft | type) == "boolean")' "$prs_file" >/dev/null 2>&1; then
+            echo "pull request inventory must contain Boolean isDraft values" >&2
             exit 2
           fi
           # Normalize unavailable/malformed Actions history so it cannot erase PR rows.
@@ -53,7 +74,8 @@ jobs:
           fi
           # Build the exact PR/head/base run index once, then render all PR rows in
           # one jq pass. This avoids rescanning the 1,000-run history for every PR.
-          jq -r --slurpfile runs "$normalized_runs" '
+          jq -r -L "$RUNNER_TEMP" --slurpfile runs "$normalized_runs" '
+            include "dispatcher-run-evidence";
             def clean_title:
               (.title // "")
               | gsub("https?://[^ )]+"; "")
@@ -61,6 +83,13 @@ jobs:
               | gsub("[^[:alnum:] _.,:;!?-]"; " ");
             def clean_branch:
               (.headRefName // "") | gsub("[^[:alnum:] _.,:/-]"; " ");
+            def clean_base:
+              (.baseRefName // "main") | gsub("[^[:alnum:] _.,:/-]"; " ");
+            def clean_workflow_name:
+              tostring
+              | gsub("https?://[^ )]+"; "")
+              | gsub("[|]"; "/")
+              | gsub("[^[:alnum:] _.,:;!?/-]"; " ");
             def run_status:
               if .status == "queued" then "QUEUED"
               elif .status == "in_progress" then "IN_PROGRESS"
@@ -72,7 +101,7 @@ jobs:
                 .[] as $run
                 | ($run.pullRequests // [])[]? as $association
                 | select($association.number != null and ($association.base.sha // "") != "" and ($run.headSha // "") != "")
-                | select(($run.workflowName // $run.name // "") != "GLAFIRA Java Format Check" or ((($run.displayTitle | type) == "string") and ($run.displayTitle | startswith("VALIDATION - Java format"))))
+                | select(dispatcher_run_is_eligible($run))
                 | {key: ([$association.number, $run.headSha, $association.base.sha] | tojson), run: $run}
               ]
               | group_by(.key)
@@ -81,16 +110,22 @@ jobs:
             | [
                 $prs[] as $pr
                 | ([$pr.statusCheckRollup[]? | select(((.name // .context // "") | contains("PR metadata edit")) | not)]) as $checks
-                | if ($checks | length) > 0 then
+                | if (($pr.headRefName // "") | startswith("wbs/")) then
+                    "| [#\($pr.number)](\($pr.url // "")) \($pr | clean_title) | <code>\($pr | clean_branch)</code> | <code>\(($pr.headRefOid // "")[0:12])</code> | RESERVATION / OWNER REVIEW REQUIRED | \($pr.isDraft // false) |"
+                  elif (($pr.baseRefName // "main") != "main") then
+                    "| [#\($pr.number)](\($pr.url // "")) \($pr | clean_title) | <code>\($pr | clean_branch)</code> | <code>\(($pr.headRefOid // "")[0:12])</code> | STACKED / WAITING FOR BASE MERGE: <code>\($pr | clean_base)</code> | \($pr.isDraft // false) |"
+                  elif ($checks | length) > 0 then
                     "| [#\($pr.number)](\($pr.url // "")) \($pr | clean_title) | <code>\($pr | clean_branch)</code> | <code>\(($pr.headRefOid // "")[0:12])</code> | HEAD-ONLY / BASE NOT VERIFIED: \($checks | map("\(.name // .context // "check"): \(.status // .state // "unknown")/\(.conclusion // "pending") ([check](\(.detailsUrl // .targetUrl // "")))") | join("<br>")) | \($pr.isDraft // false) |"
                   elif $valid_runs == null then
                     "| [#\($pr.number)](\($pr.url // "")) \($pr | clean_title) | <code>\($pr | clean_branch)</code> | <code>\(($pr.headRefOid // "")[0:12])</code> | UNKNOWN / ACTIONS API UNAVAILABLE | \($pr.isDraft // false) |"
                   else
                     ($run_index[([$pr.number, ($pr.headRefOid // ""), ($pr.baseRefOid // "")] | tojson)] // []) as $matching
-                    | if ($matching | length) == 0 then
-                        "| [#\($pr.number)](\($pr.url // "")) \($pr | clean_title) | <code>\($pr | clean_branch)</code> | <code>\(($pr.headRefOid // "")[0:12])</code> | NO MATCHING RUN FOR EXACT PR/HEAD/BASE | \($pr.isDraft // false) |"
+                    | if ($matching | length) == 0 and ($pr.isDraft == true) then
+                        "| [#\($pr.number)](\($pr.url // "")) \($pr | clean_title) | <code>\($pr | clean_branch)</code> | <code>\(($pr.headRefOid // "")[0:12])</code> | DRAFT / NOT READY — exact CI deferred until marked ready | true |"
+                      elif ($matching | length) == 0 then
+                        "| [#\($pr.number)](\($pr.url // "")) \($pr | clean_title) | <code>\($pr | clean_branch)</code> | <code>\(($pr.headRefOid // "")[0:12])</code> | NO MATCHING RUN FOR EXACT PR/HEAD/BASE | false |"
                       else
-                        "| [#\($pr.number)](\($pr.url // "")) \($pr | clean_title) | <code>\($pr | clean_branch)</code> | <code>\(($pr.headRefOid // "")[0:12])</code> | \($matching | map(((.workflowName // .name // "workflow") | gsub("[|]"; "/")) + ": " + run_status + " ([run](\(.url // "")))") | join("<br>")) | \($pr.isDraft // false) |"
+                        "| [#\($pr.number)](\($pr.url // "")) \($pr | clean_title) | <code>\($pr | clean_branch)</code> | <code>\(($pr.headRefOid // "")[0:12])</code> | \($matching | map(((.workflowName // .name // "workflow") | clean_workflow_name) + ": " + run_status + " ([run](\(.url // "")))") | join("<br>")) | \($pr.isDraft // false) |"
                       end
                   end
               ]
@@ -110,11 +145,14 @@ jobs:
               pullRequests(first: 100, states: [OPEN], orderBy: {field: CREATED_AT, direction: ASC}) {
                 pageInfo { hasNextPage endCursor }
                 nodes {
-                  number state title headRefName headRefOid baseRefOid isDraft url
+                  number state title headRefName headRefOid baseRefName baseRefOid isDraft url
                 }
               }
             }
           }'
+          graphql_stderr="$(mktemp)"
+          rest_stderr="$(mktemp)"
+          trap 'rm -f "$graphql_stderr" "$rest_stderr"' EXIT
           valid_graphql_pages() {
             jq -s -e '
               length > 0
@@ -125,8 +163,10 @@ jobs:
                 and all(.data.repository.pullRequests.nodes[];
                   type == "object"
                   and .state == "OPEN"
+                  and (.isDraft | type) == "boolean"
                   and (.number | type) == "number" and .number > 0 and .number == (.number | floor)
                   and (.headRefOid | type) == "string" and .headRefOid != ""
+                  and (.baseRefName | type) == "string" and .baseRefName != ""
                   and (.baseRefOid | type) == "string" and .baseRefOid != ""
                 )
                 and ((.data.repository.pullRequests.pageInfo.hasNextPage == false)
@@ -141,11 +181,11 @@ jobs:
               )
             ' >/dev/null
           }
-          if pages="$(gh api graphql -f query="$query" 2>/dev/null)" && valid_graphql_pages <<< "$pages"; then
+          if pages="$(gh api graphql -f query="$query" 2>"$graphql_stderr")" && valid_graphql_pages <<< "$pages"; then
             jq -s '[
               .[].data.repository.pullRequests.nodes[] |
               {
-                number, title, headRefName, headRefOid, baseRefOid, isDraft, url,
+                number, title, headRefName, headRefOid, baseRefName, baseRefOid, isDraft, url,
                 statusCheckRollup: []
               }
             ]' <<< "$pages"
@@ -153,39 +193,103 @@ jobs:
           fi
           # Fail closed on malformed REST pages; never turn bad records into an empty report.
           # state=open keeps pagination bounded by active PRs rather than repository history.
-          rest_pages="$(gh api --paginate "repos/$repo/pulls?state=open&sort=created&direction=asc&per_page=100")"
+          rest_status=0
+          rest_pages="$(gh api --paginate --slurp "repos/$repo/pulls?state=open&sort=created&direction=asc&per_page=100" 2>"$rest_stderr")" || rest_status=$?
+          if [[ "$rest_status" -ne 0 ]]; then
+            # Put the actionable REST failure first so the caller's bounded diagnostic
+            # budget cannot be consumed by the earlier GraphQL fallback warning.
+            echo "ERROR: REST PR inventory request failed (exit $rest_status): $(head -c 700 "$rest_stderr" | tr '\n' ' ')" >&2
+            if [[ -s "$graphql_stderr" ]]; then
+              echo "WARN: GraphQL fallback also failed: $(head -c 250 "$graphql_stderr" | tr '\n' ' ')" >&2
+            fi
+            exit 2
+          fi
+          echo "WARN: GraphQL PR inventory unavailable or incomplete; using validated REST fallback." >&2
+          if [[ -s "$graphql_stderr" ]]; then
+            echo "WARN: GraphQL request detail: $(head -c 250 "$graphql_stderr" | tr '\n' ' ')" >&2
+          fi
           jq -s -e '
-            length > 0
-            and all(.[];
-              type == "array"
-              and all(.[];
+            length == 1
+            and (.[0] |
+              def page_list:
+                if type != "array" then error("REST response must be an array of pages")
+                elif length == 0 then error("REST response contains zero pages")
+                elif length == 1 and ((.[0] | type) == "array") and ((.[0] | length) == 0) then .
+                elif all(.[]; type == "array" and length > 0) then .
+                else error("REST response must contain nonempty page arrays only")
+                end;
+              page_list as $pages
+              | ($pages | length) > 0
+              and all($pages[]; all(.[]; 
                 type == "object"
                 and .state == "open"
+                and (.draft | type) == "boolean"
                 and (.number | type) == "number" and .number > 0 and .number == (.number | floor)
                 and (.head.sha | type) == "string" and .head.sha != ""
+                and (.base.ref | type) == "string" and .base.ref != ""
                 and (.base.sha | type) == "string" and .base.sha != ""
+              ))
+              and (
+                [$pages[] | .[] | .number] as $numbers
+                | ($numbers | length) == ($numbers | unique | length)
               )
             )
-            and (
-              [.[].[] | .number] as $numbers
-              | ($numbers | length) == ($numbers | unique | length)
-            )
           ' >/dev/null <<< "$rest_pages" || {
-            echo "ERROR: REST open-PR inventory contains malformed pages or records." >&2
+            shape="$(jq -c 'if type == "array" then {root:"array",length:length,firstType:(.[0] | type),firstLength:(if (.[0] | type) == "array" then (.[0] | length) else null end)} else {root:(type)} end' <<< "$rest_pages" 2>/dev/null || printf 'unparseable')"
+            bad_records="$(jq -c '
+              def valid_record:
+                type == "object"
+                and .state == "open"
+                and (.draft | type) == "boolean"
+                and (.number | type) == "number" and .number > 0 and .number == (.number | floor)
+                and (.head | type) == "object"
+                and (.head.sha | type) == "string" and .head.sha != ""
+                and (.base | type) == "object"
+                and (.base.ref | type) == "string" and .base.ref != ""
+                and (.base.sha | type) == "string" and .base.sha != "";
+              def page_list:
+                if type != "array" then [] elif length == 0 then [[]]
+                elif all(.[]; type == "array") then . elif all(.[]; type == "object") then [.]
+                else [] end;
+              [page_list[] | .[] | select((valid_record | not)) |
+                {
+                  recordType: type,
+                  number: (if type == "object" then .number else null end),
+                  state: (if type == "object" then .state else null end),
+                  draft: (if type == "object" then .draft else null end),
+                  draftType: (if type == "object" then (.draft | type) else type end),
+                  baseRef: (if type == "object" and (.base | type) == "object" then .base.ref else null end),
+                  baseRefType: (if type != "object" then type elif (.base | type) == "object" then (.base.ref | type) else (.base | type) end),
+                  headShaType: (if type != "object" then type elif (.head | type) == "object" then (.head.sha | type) else (.head | type) end),
+                  baseShaType: (if type != "object" then type elif (.base | type) == "object" then (.base.sha | type) else (.base | type) end)
+                }] | .[:5]
+            ' <<< "$rest_pages" 2>/dev/null || printf 'unavailable')"
+            echo "ERROR: REST open-PR inventory contains malformed pages or records (shape: $shape; bad records: $bad_records)." >&2
             exit 2
           }
-          jq -s '[
-            add[] |
-            {
-              number, title,
-              headRefName: .head.ref,
-              headRefOid: .head.sha,
-              baseRefOid: .base.sha,
-              isDraft: .draft,
-              url: .html_url,
-              statusCheckRollup: []
-            }
-          ]' <<< "$rest_pages"
+          jq '
+            def page_list:
+              if type != "array" then error("REST response must be an array of pages")
+              elif length == 0 then error("REST response contains zero pages")
+              elif length == 1 and ((.[0] | type) == "array") and ((.[0] | length) == 0) then .
+                elif all(.[]; type == "array" and length > 0) then .
+              else error("REST response must contain nonempty page arrays only")
+              end;
+            page_list as $pages
+            | [
+                $pages[] | .[] |
+                {
+                  number, title,
+                  headRefName: .head.ref,
+                  headRefOid: .head.sha,
+                  baseRefName: .base.ref,
+                  baseRefOid: .base.sha,
+                  isDraft: .draft,
+                  url: .html_url,
+                  statusCheckRollup: []
+                }
+              ]
+          ' <<< "$rest_pages"
           FETCH
           cat > "$RUNNER_TEMP/fetch-workflow-runs.sh" <<'RUNS'
           #!/usr/bin/env bash
@@ -205,6 +309,8 @@ jobs:
             jq -c '.workflow_runs[]? | {
               headSha: .head_sha,
               workflowName: .name,
+              workflowPath: .path,
+              workflowId: .workflow_id,
               displayTitle: .display_title,
               status,
               conclusion,
@@ -280,6 +386,10 @@ jobs:
           runs_fetch_script="${6:-}"
           runs_file="${7:-}"
           runs_fetched=false
+          if [[ ! -f "$comparator" || ! -r "$comparator" ]] || ! bash -n "$comparator"; then
+            echo "UNKNOWN: comparator is missing, unreadable or invalid." >&2
+            exit 1
+          fi
           comparison_file="$(mktemp)"
           trap 'rm -f "$comparison_file"' EXIT
           # Diagnose the caller's snapshot before copying it into private working state.
@@ -292,10 +402,22 @@ jobs:
           cp "$previous_file" "$comparison_file"
           previous_working_file="$comparison_file"
           changed_seen=false
-          # A close/open during offset pagination can shift an open-only REST page.
-          # The initial production inventory is snapshot one. Allow only two
-          # additional snapshots: A→B→B stabilizes; A→B→C is UNKNOWN.
-          for attempt in 1 2; do
+          inventory_count() {
+            local count
+            if ! count="$(jq -r 'if type == "array" then length else error("PR inventory must be a JSON array") end' "$1")"; then
+              echo "UNKNOWN: could not read PR inventory length; jq execution or input failed." >&2
+              return 1
+            fi
+            if [[ ! "$count" =~ ^[0-9]+$ ]]; then
+              echo "UNKNOWN: PR inventory length probe returned a non-integer value." >&2
+              return 1
+            fi
+            printf '%s\n' "$count"
+          }
+          # A close/open or bot push during offset pagination can shift the open-only
+          # inventory. Allow four additional snapshots (five total) to absorb a short
+          # burst of churn; still fail closed if no two consecutive inventories match.
+          for attempt in 1 2 3 4; do
             if ! bash "$fetch_script" "$repo" > "$latest_file"; then
               echo "UNKNOWN: PR inventory fetch failed on reconciliation attempt $attempt." >&2
               exit 1
@@ -306,13 +428,16 @@ jobs:
             set -e
             case "$comparison_status" in
               0)
-                if [[ "$attempt" -eq 1 ]] && jq -e 'length > 0' "$latest_file" >/dev/null 2>&1; then
-                  # Fetch fallback evidence before the final confirming PR snapshot.
-                  if [[ "$runs_fetched" == false && -n "$runs_fetch_script" && -n "$runs_file" ]]; then
-                    if runs="$(bash "$runs_fetch_script" "$repo")"; then :; else runs='null'; fi
-                    printf '%s\n' "$runs" > "$runs_file"
-                    runs_fetched=true
+                latest_count="$(inventory_count "$latest_file")" || exit 1
+                if [[ "$runs_fetched" == false && -n "$runs_fetch_script" && -n "$runs_file" && "$latest_count" -gt 0 ]]; then
+                  # Fetch fallback evidence after the first non-empty stable candidate,
+                  # then require another inventory read before publishing the result.
+                  if ! runs="$(bash "$runs_fetch_script" "$repo")"; then
+                    echo "UNKNOWN: Actions history fetch failed during PR inventory reconciliation." >&2
+                    exit 1
                   fi
+                  printf '%s\n' "$runs" > "$runs_file"
+                  runs_fetched=true
                   continue
                 fi
                 if [[ "$changed_seen" == true ]]; then echo "CHANGED"; else echo "UNCHANGED"; fi
@@ -322,10 +447,14 @@ jobs:
                 changed_seen=true
                 cp "$latest_file" "$comparison_file"
                 previous_working_file="$comparison_file"
-                if [[ "$attempt" -eq 1 ]] && jq -e 'length > 0' "$latest_file" >/dev/null 2>&1; then
+                latest_count="$(inventory_count "$latest_file")" || exit 1
+                if [[ "$latest_count" -gt 0 ]]; then
                   # A PR opened during reconciliation also needs evidence before snapshot 3.
                   if [[ "$runs_fetched" == false && -n "$runs_fetch_script" && -n "$runs_file" ]]; then
-                    if runs="$(bash "$runs_fetch_script" "$repo")"; then :; else runs='null'; fi
+                    if ! runs="$(bash "$runs_fetch_script" "$repo")"; then
+                    echo "UNKNOWN: Actions history fetch failed during PR inventory reconciliation." >&2
+                    exit 1
+                  fi
                     printf '%s\n' "$runs" > "$runs_file"
                     runs_fetched=true
                   fi
@@ -337,7 +466,7 @@ jobs:
                 ;;
             esac
           done
-          echo "UNKNOWN: PR inventory did not stabilize after two additional snapshots (three total)." >&2
+          echo "UNKNOWN: PR inventory did not stabilize after four additional snapshots (five total)." >&2
           exit 1
           RECONCILE
           cat > "$RUNNER_TEMP/write-reconciliation-failure-summary.sh" <<'SUMMARY'
@@ -366,6 +495,11 @@ jobs:
           runs_file="${8:-}"
           reconciliation_error="$RUNNER_TEMP/reconciliation-error.log"
           if result="$(bash "$RUNNER_TEMP/reconcile-pr-inventory.sh" "$previous_file" "$latest_file" "$fetch_script" "$comparator" "$repo" "$runs_fetch_script" "$runs_file" 2>"$reconciliation_error")"; then
+            if [[ -s "$reconciliation_error" ]]; then
+              while IFS= read -r warning; do
+                [[ -z "$warning" ]] || printf 'WARN: %s\n' "$warning" >&2
+              done < "$reconciliation_error"
+            fi
             case "$result" in
               UNCHANGED|CHANGED) printf '%s\n' "$result" ;;
               *)
@@ -378,6 +512,7 @@ jobs:
             if [[ -z "$failure_detail" ]]; then
               failure_detail="PR inventory reconciliation failed; diagnostic log was unavailable."
             fi
+            echo "ERROR: Dispatcher reconciliation failed: $failure_detail" >&2
             bash "$RUNNER_TEMP/write-reconciliation-failure-summary.sh" "$summary_file" "$failure_detail"
             exit 1
           fi
@@ -388,6 +523,7 @@ jobs:
           snapshot_file="$1"
           summary_file="$2"
           if ! count="$(jq -er 'if type == "array" then length else error("initial PR inventory must be a JSON array") end' "$snapshot_file")"; then
+            echo "ERROR: initial PR inventory is unreadable or not exactly one JSON array: $(head -c 500 "$snapshot_file" | tr '\n' ' ')" >&2
             {
               echo "## ERROR: Dispatcher initial inventory unavailable"
               echo ""
@@ -407,6 +543,10 @@ jobs:
             echo "stable PR inventory is not a JSON array" >&2
             exit 2
           fi
+          if ! jq -e 'all(.[]; type == "object" and (.isDraft | type) == "boolean")' "$prs_file" >/dev/null 2>&1; then
+            echo "stable PR inventory must contain Boolean isDraft values" >&2
+            exit 2
+          fi
           if ! jq -e 'type == "array"' "$runs_file" >/dev/null 2>&1; then
             printf 'null\n' > "$RUNNER_TEMP/stable-report-unavailable-runs.json"
             runs_file="$RUNNER_TEMP/stable-report-unavailable-runs.json"
@@ -420,6 +560,12 @@ jobs:
             } >> "$summary_file"
             exit 0
           fi
+          rows_file="$RUNNER_TEMP/stable-report-rows.md"
+          : > "$rows_file" || { echo "Could not open staged Dispatcher rows." >> "$summary_file"; exit 1; }
+          if ! bash "$RUNNER_TEMP/render-dispatcher-status.sh" "$prs_file" "$runs_file" > "$rows_file"; then
+            echo "ERROR: Dispatcher rows could not be rendered; current status is UNKNOWN." >> "$summary_file"
+            exit 1
+          fi
           {
             echo "# GLAFIRA Project Dispatcher"
             echo ""
@@ -427,10 +573,30 @@ jobs:
             echo ""
             echo "| PR | Branch | Head SHA | Latest matching CI | Draft |"
             echo "|---:|---|---|---|:---:|"
-            bash "$RUNNER_TEMP/render-dispatcher-status.sh" "$prs_file" "$runs_file"
+            cat "$rows_file"
             echo ""
-            echo "Policy: historical PR inventory does not request statusCheckRollup; fallback Actions runs require exact PR number, head SHA, and non-empty current base SHA. Formatter metadata-only runs are excluded only for the Java formatter workflow. Workflow history is capped at 1,000 recent runs. No matching evidence is UNKNOWN/not a pass; skipped, cancelled, queued, partial or unknown states are not acceptance passes."
+            echo "Policy: historical PR inventory does not request statusCheckRollup; fallback Actions runs require exact PR number, head SHA, and non-empty current base SHA. Formatter metadata-only runs are excluded only for the Java formatter workflow. Workflow history is capped at 1,000 recent runs. A Draft PR with no exact run is reported as DRAFT / NOT READY (never as a pass) and does not block other merge-ready PRs; it must acquire exact evidence before it is marked ready or merged. Non-Draft main-based PRs with no exact evidence remain UNKNOWN and fail this gate. Stacked/reservation PRs remain waiting/owner-review states, not acceptance passes. Skipped, cancelled, queued, partial or unknown states are not acceptance passes."
           } >> "$summary_file"
+          if ! jq -e -L "$RUNNER_TEMP" --slurpfile runs "$runs_file" '
+            include "dispatcher-run-evidence";
+            ($runs | length) == 1
+            and ($runs[0] | type) == "array"
+            and all(.[]; type == "object" and (.isDraft | type) == "boolean")
+            and all(.[]; . as $pr |
+              (($pr.baseRefName // "main") != "main")
+              or (($pr.headRefName // "") | startswith("wbs/"))
+              or ($pr.isDraft == true)
+              or any($runs[0][]; . as $run |
+                dispatcher_run_is_eligible($run)
+                and ($run.headSha // "") == ($pr.headRefOid // "")
+                and any(($run.pullRequests // [])[]; .number == $pr.number and (.base.sha // "") == ($pr.baseRefOid // ""))
+              )
+            )
+          ' "$prs_file" >/dev/null; then
+            echo "" >> "$summary_file"
+            echo "ERROR: one or more open PRs lack exact PR/head/base validation evidence; this Dispatcher run is UNKNOWN and not an acceptance pass." >> "$summary_file"
+            exit 1
+          fi
           STABLE_REPORT
           cat > "$RUNNER_TEMP/test-renderer.sh" <<'TEST'
           #!/usr/bin/env bash
@@ -448,7 +614,7 @@ jobs:
             {"number":556,"title":"queued exact head","headRefName":"feature/queued","headRefOid":"sha-queued","baseRefOid":"base-queued","isDraft":false,"url":"https://example.test/pr/556","statusCheckRollup":[]},
             {"number":557,"title":"skipped exact head","headRefName":"feature/skipped","headRefOid":"sha-skipped","baseRefOid":"base-skipped","isDraft":false,"url":"https://example.test/pr/557","statusCheckRollup":[]},
             {"number":558,"title":"in progress exact head","headRefName":"feature/in-progress","headRefOid":"sha-progress","baseRefOid":"base-progress","isDraft":false,"url":"https://example.test/pr/558","statusCheckRollup":[]},
-            {"number":559,"title":"cancelled exact head","headRefName":"feature/cancelled","headRefOid":"sha-cancelled","baseRefOid":"base-cancelled","isDraft":false,"url":"https://example.test/pr/559","statusCheckRollup":[]},
+            {"number":559,"title":"cancelled exact head","headRefName":"feature/cancelled","headRefOid":"sha-cancelled","baseRefName":"main","baseRefOid":"base-cancelled","isDraft":false,"url":"https://example.test/pr/559","statusCheckRollup":[]},
             {"number":560,"title":"failed exact head","headRefName":"feature/failed","headRefOid":"sha-failed","baseRefOid":"base-failed","isDraft":false,"url":"https://example.test/pr/560","statusCheckRollup":[]},
             {"number":562,"title":"metadata run must not hide validation","headRefName":"feature/metadata","headRefOid":"sha-meta","baseRefOid":"base-meta-562","isDraft":false,"url":"https://example.test/pr/562","statusCheckRollup":[]},
             {"number":563,"title":"same head different base","headRefName":"feature/other-base","headRefOid":"sha-meta","baseRefOid":"base-meta-563","isDraft":false,"url":"https://example.test/pr/563","statusCheckRollup":[]},
@@ -456,7 +622,10 @@ jobs:
             {"number":565,"title":"metadata-looking commit title","headRefName":"feature/title","headRefOid":"sha-title","baseRefOid":"base-title","isDraft":false,"url":"https://example.test/pr/565","statusCheckRollup":[]},
             {"number":566,"title":"metadata rollup falls back","headRefName":"feature/metadata-rollup","headRefOid":"sha-meta-rollup","baseRefOid":"base-meta-rollup","isDraft":false,"url":"https://example.test/pr/566","statusCheckRollup":[{"name":"PR metadata edit — formatter not run","status":"COMPLETED","conclusion":"SKIPPED","detailsUrl":"https://example.test/metadata"}]},
             {"number":567,"title":"pipe workflow label","headRefName":"feature/pipe","headRefOid":"sha-pipe","baseRefOid":"base-pipe","isDraft":false,"url":"https://example.test/pr/567","statusCheckRollup":[]},
-            {"number":568,"title":"malformed formatter metadata","headRefName":"feature/bad-title","headRefOid":"sha-bad-title","baseRefOid":"base-bad-title","isDraft":false,"url":"https://example.test/pr/568","statusCheckRollup":[]}
+            {"number":568,"title":"malformed formatter metadata","headRefName":"feature/malformed-formatter","headRefOid":"sha-bad-title","baseRefOid":"base-bad-title","isDraft":false,"url":"https://example.test/pr/568","statusCheckRollup":[]},
+            {"number":570,"title":"reservation status is independent of Actions","headRefName":"wbs/GLAFIRA-S148-W01","headRefOid":"sha-reservation","baseRefName":"main","baseRefOid":"base-reservation","isDraft":true,"url":"https://example.test/pr/570","statusCheckRollup":[]},
+            {"number":571,"title":"malicious workflow label","headRefName":"feature/workflow-label","headRefOid":"sha-workflow-label","baseRefOid":"base-workflow-label","isDraft":false,"url":"https://example.test/pr/571","statusCheckRollup":[]},
+            {"number":569,"title":"stacked until root merges","headRefName":"feature/stacked","headRefOid":"sha-stacked","baseRefName":"fix/root-pr","baseRefOid":"base-stacked","isDraft":false,"url":"https://example.test/pr/569","statusCheckRollup":[]}
           ]
           JSON
           cat > "$tmp/runs.json" <<'JSON'
@@ -479,32 +648,52 @@ jobs:
             {"headSha":"sha-pipe","workflowName":"Windows | Agent CI","displayTitle":"Windows CI","status":"completed","conclusion":"success","createdAt":"2026-11-24T12:12:00Z","url":"https://example.test/run/pipe","pullRequests":[{"number":567,"base":{"sha":"base-pipe"}}]},
             {"headSha":"sha-bad-title","workflowName":"GLAFIRA Java Format Check","displayTitle":42,"status":"completed","conclusion":"success","createdAt":"2026-11-24T12:13:00Z","url":"https://example.test/run/bad-title","pullRequests":[{"number":568,"base":{"sha":"base-bad-title"}}]},
             {"headSha":"sha-bad-title","workflowName":"GLAFIRA Java Format Check","displayTitle":"VALIDATION - Java format","status":"completed","conclusion":"failure","createdAt":"2026-11-24T12:12:00Z","url":"https://example.test/run/format-older-failure","pullRequests":[{"number":568,"base":{"sha":"base-bad-title"}}]},
-            {"headSha":"sha-unassociated","workflowName":"No PR association","status":"completed","conclusion":"success","createdAt":"2026-11-24T12:14:00Z","url":"https://example.test/run/no-pr","pullRequests":[]}
+            {"headSha":"sha-workflow-label","workflowName":"[evil](https://evil.test) | **bold** <img src=x>","status":"completed","conclusion":"success","createdAt":"2026-11-24T12:14:00Z","url":"https://example.test/run/workflow-label","pullRequests":[{"number":571,"base":{"sha":"base-workflow-label"}}]},
+            {"headSha":"sha-unassociated","workflowName":"No PR association","status":"completed","conclusion":"success","createdAt":"2026-11-24T12:15:00Z","url":"https://example.test/run/no-pr","pullRequests":[]}
           ]
           JSON
           output="$(bash "$renderer" "$tmp/prs.json" "$tmp/runs.json")"
           row553="$(grep -F '| [#553]' <<< "$output")"
           [[ "$row553" == *'Android CI: COMPLETED/success ([run](https://example.test/run/android-new))'* && "$row553" != *'android-old'* && "$row553" != *'wrong-base'* ]]
-          grep -q 'NO MATCHING RUN FOR EXACT PR/HEAD/BASE' <<< "$(grep -F '| [#554]' <<< "$output")"
+          grep -q 'DRAFT / NOT READY' <<< "$(grep -F '| [#554]' <<< "$output")"
           grep -q 'HEAD-ONLY / BASE NOT VERIFIED: required: COMPLETED/SUCCESS' <<< "$(grep -F '| [#555]' <<< "$output")"
           grep -q 'Desktop CI: QUEUED' <<< "$(grep -F '| [#556]' <<< "$output")"
           grep -q 'iOS CI: COMPLETED/skipped' <<< "$(grep -F '| [#557]' <<< "$output")"
           grep -q 'Desktop CI: IN_PROGRESS' <<< "$(grep -F '| [#558]' <<< "$output")"
           grep -q 'Windows CI: COMPLETED/cancelled' <<< "$(grep -F '| [#559]' <<< "$output")"
           grep -q 'Agent CI: COMPLETED/failure' <<< "$(grep -F '| [#560]' <<< "$output")"
+          row571="$(grep -F '| [#571]' <<< "$output")"
+          [[ "$row571" == *"evil"* && "$row571" != *"evil.test"* && "$row571" != *"**bold**"* && "$row571" != *"<img"* ]]
           row562="$(grep -F '| [#562]' <<< "$output")"
           grep -q 'GLAFIRA Java Format Check: COMPLETED/failure' <<< "$row562"
           grep -q 'Security Scan: COMPLETED/success' <<< "$row562"
           ! grep -q 'metadata-skipped' <<< "$row562"
           grep -q 'NO MATCHING RUN FOR EXACT PR/HEAD/BASE' <<< "$(grep -F '| [#563]' <<< "$output")"
           grep -q 'NO MATCHING RUN FOR EXACT PR/HEAD/BASE' <<< "$(grep -F '| [#564]' <<< "$output")"
-          row565="$(grep -F '| [#565]' <<< "$output")"
+          jq -n '[{number:572,title:"malformed draft string",headRefName:"feature/draft-string",headRefOid:"draft-string-head",baseRefName:"main",baseRefOid:"draft-string-base",isDraft:"false",url:"https://example.test/572"}]' > "$tmp/string-draft.json"
+           if bash "$renderer" "$tmp/string-draft.json" "$tmp/no-runs.json"; then
+             echo "renderer accepted non-Boolean isDraft" >&2; exit 1
+           else
+             [[ "$?" -eq 2 ]]
+           fi
+           : > "$tmp/string-draft-summary.md"
+           if RUNNER_TEMP="$RUNNER_TEMP" bash "$RUNNER_TEMP/render-stable-report.sh" "$tmp/string-draft.json" "$tmp/no-runs.json" "$tmp/string-draft-summary.md"; then
+             echo "stable gate accepted non-Boolean isDraft" >&2; exit 1
+           else
+             [[ "$?" -eq 2 ]]
+           fi
+           row565="$(grep -F '| [#565]' <<< "$output")"
           grep -q 'Security Scan: COMPLETED/success' <<< "$row565"
           grep -q 'GLAFIRA Java Format Check: COMPLETED/success' <<< "$(grep -F '| [#566]' <<< "$output")"
           grep -q 'Windows / Agent CI: COMPLETED/success' <<< "$(grep -F '| [#567]' <<< "$output")"
           row568="$(grep -F '| [#568]' <<< "$output")"
           grep -q 'GLAFIRA Java Format Check: COMPLETED/failure' <<< "$row568"
           ! grep -q 'bad-title' <<< "$row568"
+          grep -q 'STACKED / WAITING FOR BASE MERGE' <<< "$(grep -F '| [#569]' <<< "$output")"
+          grep -q 'RESERVATION / OWNER REVIEW REQUIRED' <<< "$(grep -F '| [#570]' <<< "$output")"
+          printf '[{"number":569,"baseRefName":"feature/root"}]\n' > "$tmp/stacked-only.json"
+          printf '[]\n' > "$tmp/no-runs.json"
+          jq -e --slurpfile runs "$tmp/no-runs.json" 'all(.[]; (.baseRefName // "main") != "main" or any($runs[0][]; .headSha == .headRefOid))' "$tmp/stacked-only.json" >/dev/null
           ! grep -q 'evil.test' <<< "$output"
           ! grep -q '\[link\]' <<< "$output"
 
@@ -515,7 +704,7 @@ jobs:
           set -euo pipefail
           if [[ "$1" == "api" && "$2" == "graphql" ]]; then
             cat <<'JSON'
-          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":1,"state":"OPEN","title":"one","headRefName":"a","headRefOid":"h1","baseRefOid":"b1","isDraft":false,"url":"https://example.test/1","statusCheckRollup":{"contexts":{"nodes":[{"__typename":"CheckRun","name":"Android CI","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check"}]}}},{"number":2,"state":"OPEN","title":"two","headRefName":"b","headRefOid":"h2","baseRefOid":"b2","isDraft":true,"url":"https://example.test/2","statusCheckRollup":{"contexts":{"nodes":[{"__typename":"CheckRun","name":"Windows CI","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check-2"}]}}}]}}}}
+          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":1,"state":"OPEN","title":"one","headRefName":"a","baseRefName":"main","headRefOid":"h1","baseRefOid":"b1","isDraft":false,"isDraft":false,"url":"https://example.test/1","statusCheckRollup":{"contexts":{"nodes":[{"__typename":"CheckRun","name":"Android CI","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check"}]}}},{"number":2,"state":"OPEN","title":"two","headRefName":"b","baseRefName":"feature/root","headRefOid":"h2","baseRefOid":"b2","isDraft":false,"isDraft":true,"url":"https://example.test/2","statusCheckRollup":{"contexts":{"nodes":[{"__typename":"CheckRun","name":"Windows CI","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check-2"}]}}}]}}}}
           JSON
             exit 0
           fi
@@ -523,23 +712,22 @@ jobs:
           GH
           chmod +x "$tmp/fake-bin/gh"
           gql_prs="$(PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub)"
-          jq -e 'length == 2 and .[0].baseRefOid == "b1" and all(.[]; .statusCheckRollup == []) and .[1].number == 2' <<< "$gql_prs" >/dev/null
+          jq -e 'length == 2 and .[0].baseRefOid == "b1" and .[0].baseRefName == "main" and .[1].baseRefName == "feature/root" and all(.[]; .statusCheckRollup == []) and .[1].number == 2' <<< "$gql_prs" >/dev/null
 
           # REST fallback also paginates the open PR inventory.
           cat > "$tmp/fake-bin/gh" <<'GH'
           #!/usr/bin/env bash
           set -euo pipefail
           if [[ "$1" == "api" && "$2" == "graphql" ]]; then exit 1; fi
-          if [[ "$1" == "api" && "$2" == "--paginate" ]]; then
-            printf '%s\n' '[{"number":1,"state":"open","title":"one","head":{"ref":"a","sha":"h1"},"base":{"sha":"b1"},"draft":false,"html_url":"https://example.test/1"}]'
-            printf '%s\n' '[{"number":2,"state":"open","title":"two","head":{"ref":"b","sha":"h2"},"base":{"sha":"b2"},"draft":true,"html_url":"https://example.test/2"}]'
+          if [[ "$1" == "api" && "$2" == "--paginate" && "$3" == "--slurp" ]]; then
+            printf '%s\n' '[[{"number":1,"state":"open","title":"one","head":{"ref":"a","sha":"h1"},"base":{"ref":"main","sha":"b1"},"draft":false,"html_url":"https://example.test/1"}],[{"number":2,"state":"open","title":"two","head":{"ref":"b","sha":"h2"},"base":{"ref":"feature/root","sha":"b2"},"draft":true,"html_url":"https://example.test/2"}]]'
             exit 0
           fi
           exit 2
           GH
           chmod +x "$tmp/fake-bin/gh"
           rest_prs="$(PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub)"
-          jq -e 'length == 2 and .[1].baseRefOid == "b2" and .[1].statusCheckRollup == []' <<< "$rest_prs" >/dev/null
+          jq -e 'length == 2 and .[1].baseRefOid == "b2" and .[1].baseRefName == "feature/root" and .[1].statusCheckRollup == []' <<< "$rest_prs" >/dev/null
 
           # The run inventory is capped at ten pages. Exercise the exact production
           # jq projection against both an associated run and a null pull_requests run.
@@ -567,7 +755,7 @@ jobs:
           # A 5,000-PR snapshot exceeds Linux's per-argument size limit. File-based
           # comparison must still distinguish equality from real inventory changes.
           comparator="$RUNNER_TEMP/compare-pr-inventory.sh"
-          jq -n '[range(0; 5000) as $n | {number: ($n + 1), headRefOid: ("head-" + ($n | tostring)), baseRefOid: "base"}]' > "$tmp/large-prs.json"
+          jq -n '[range(0; 5000) as $n | {number: ($n + 1), headRefOid: ("head-" + ($n | tostring)), baseRefOid: "base", isDraft: false}]' > "$tmp/large-prs.json"
           cp "$tmp/large-prs.json" "$tmp/large-prs-same.json"
           bash "$comparator" "$tmp/large-prs.json" "$tmp/large-prs-same.json"
           jq '.[4999].headRefOid = "changed"' "$tmp/large-prs.json" > "$tmp/large-prs-head-delta.json"
@@ -623,6 +811,70 @@ jobs:
 
           # Exercise the same fetch+compare wrapper used by the production step.
           reconcile="$RUNNER_TEMP/reconcile-pr-inventory.sh"
+          printf 'if then\n' > "$tmp/invalid-comparator.sh"
+          cat > "$tmp/fetch-marker.sh" <<FETCH_MARKER
+          #!/usr/bin/env bash
+          printf 'called\n' > "$tmp/unexpected-fetch-marker"
+          cat "$tmp/large-prs.json"
+          FETCH_MARKER
+          chmod +x "$tmp/fetch-marker.sh"
+          if bash "$reconcile" "$tmp/large-prs.json" "$tmp/nonregular-latest.json" "$tmp/fetch-marker.sh" /dev/null unused >"$tmp/nonregular-comparator.stdout" 2>"$tmp/nonregular-comparator.err"; then
+            echo "non-regular comparator was accepted by production reconciliation" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          grep -Fq "comparator is missing, unreadable or invalid" "$tmp/nonregular-comparator.err"
+          [[ ! -s "$tmp/nonregular-comparator.stdout" ]]
+          [[ ! -e "$tmp/unexpected-fetch-marker" ]]
+          if bash "$reconcile" "$tmp/large-prs.json" "$tmp/preflight-latest.json" "$tmp/fetch-marker.sh" "$tmp/invalid-comparator.sh" unused >"$tmp/comparator-preflight.stdout" 2>"$tmp/comparator-preflight.err"; then
+            echo "invalid comparator was accepted by production reconciliation" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          [[ ! -e "$tmp/unexpected-fetch-marker" ]]
+          grep -Fq "comparator is missing, unreadable or invalid" "$tmp/comparator-preflight.err"
+          [[ ! -s "$tmp/comparator-preflight.stdout" ]]
+          # Verify -r independently as an unprivileged user using a public /tmp fixture path.
+          unprivileged_tmp="$(mktemp -d /tmp/dispatcher-unreadable.XXXXXX)"
+          chmod 755 "$unprivileged_tmp"
+          mkdir -p "$unprivileged_tmp/bin" "$unprivileged_tmp/work"
+          chmod 777 "$unprivileged_tmp/work"
+          cp "$reconcile" "$unprivileged_tmp/reconcile-pr-inventory.sh"
+          cp "$comparator" "$unprivileged_tmp/unreadable-comparator.sh"
+          cp "$tmp/large-prs.json" "$unprivileged_tmp/work/large-prs.json"
+          cat > "$unprivileged_tmp/work/fetch-marker.sh" <<'FETCH_UNPRIVILEGED'
+          #!/bin/bash
+          printf 'called\n' > "$UNPRIVILEGED_FETCH_MARKER"
+          cat "$UNPRIVILEGED_SNAPSHOT"
+          FETCH_UNPRIVILEGED
+          chmod +x "$unprivileged_tmp/work/fetch-marker.sh"
+          chmod 000 "$unprivileged_tmp/unreadable-comparator.sh"
+          cat > "$unprivileged_tmp/bin/bash" <<'BASH_STUB'
+          #!/bin/bash
+          printf '%s\n' "$*" >> "$UNREADABLE_BASH_TRACE"
+          exit 0
+          BASH_STUB
+          chmod +x "$unprivileged_tmp/bin/bash"
+          : > "$unprivileged_tmp/unreadable-bash.trace"
+          chmod 666 "$unprivileged_tmp/unreadable-bash.trace"
+          sudo_status=0
+          sudo -u nobody -- env RUNNER_TEMP="$unprivileged_tmp" PATH="$unprivileged_tmp/bin:/usr/bin:/bin" UNREADABLE_BASH_TRACE="$unprivileged_tmp/unreadable-bash.trace" UNPRIVILEGED_FETCH_MARKER="$unprivileged_tmp/work/unexpected-fetch-marker" UNPRIVILEGED_SNAPSHOT="$unprivileged_tmp/work/large-prs.json" /bin/bash "$unprivileged_tmp/reconcile-pr-inventory.sh" "$unprivileged_tmp/work/large-prs.json" "$unprivileged_tmp/work/unreadable-latest.json" "$unprivileged_tmp/work/fetch-marker.sh" "$unprivileged_tmp/unreadable-comparator.sh" unused >"$unprivileged_tmp/unreadable-comparator.stdout" 2>"$unprivileged_tmp/unreadable-comparator.err" || sudo_status=$?
+          echo "unprivileged comparator preflight exit: $sudo_status"
+          if [[ "$sudo_status" -ne 1 ]]; then
+            cat "$unprivileged_tmp/unreadable-comparator.err" >&2
+            exit 1
+          fi
+          if ! grep -Fq "comparator is missing, unreadable or invalid" "$unprivileged_tmp/unreadable-comparator.err"; then
+            echo "unreadable comparator diagnostic missing:" >&2
+            cat "$unprivileged_tmp/unreadable-comparator.err" >&2
+            exit 1
+          fi
+          echo "dispatcher unreadable-comparator preflight: PASS"
+          [[ ! -s "$unprivileged_tmp/unreadable-bash.trace" ]]
+          [[ ! -s "$unprivileged_tmp/unreadable-comparator.stdout" ]]
+          [[ ! -e "$unprivileged_tmp/work/unexpected-fetch-marker" ]]
+          chmod 644 "$unprivileged_tmp/unreadable-comparator.sh"
+          rm -rf "$unprivileged_tmp"
           cat > "$tmp/fetch-same-prs.sh" <<'FETCH_SAME'
           #!/usr/bin/env bash
           cat "$1"
@@ -646,8 +898,8 @@ jobs:
           fi
           echo "dispatcher fail-closed integration: second-fetch and injected-jq failures return non-zero: PASS"
 
-          # Initial A plus at most two additional snapshots: A→B→B is CHANGED,
-          # while A→B→C is UNKNOWN after exactly two fetches (never a fourth snapshot).
+          # Initial A plus at most four additional snapshots: short churn A→B→C→C
+          # stabilizes as CHANGED; persistent churn A→B→C→D→E remains UNKNOWN.
           cat > "$tmp/fetch-sequence.sh" <<'FETCH_SEQUENCE'
           #!/usr/bin/env bash
           set -euo pipefail
@@ -669,22 +921,85 @@ jobs:
           cat "$DISPATCHER_RUNS_FIXTURE"
           FETCH_RUNS
           chmod +x "$tmp/fetch-sequence.sh" "$tmp/fetch-runs-fixture.sh"
-          jq '. + [{number: 5001, headRefOid: "head-b", baseRefOid: "base"}]' "$tmp/large-prs.json" > "$tmp/snapshot-b.json"
+          jq '. + [{number: 5001, headRefOid: "head-b", baseRefOid: "base", isDraft: false}]' "$tmp/large-prs.json" > "$tmp/snapshot-b.json"
           jq '. + [{number: 5002, headRefOid: "head-c", baseRefOid: "base"}]' "$tmp/large-prs.json" > "$tmp/snapshot-c.json"
           jq -c . "$tmp/snapshot-b.json" > "$tmp/sequence-b-b.jsonl"
           jq -c . "$tmp/snapshot-b.json" >> "$tmp/sequence-b-b.jsonl"
           : > "$tmp/sequence-b-b.calls"
           stable_delta="$(DISPATCHER_SEQUENCE_FILE="$tmp/sequence-b-b.jsonl" DISPATCHER_CALLS_FILE="$tmp/sequence-b-b.calls" bash "$reconcile" "$tmp/large-prs.json" "$tmp/sequence-b-b.latest.json" "$tmp/fetch-sequence.sh" "$comparator" unused)"
           [[ "$stable_delta" == "CHANGED" && "$(cat "$tmp/sequence-b-b.calls")" -eq 2 ]]
-          jq -c . "$tmp/snapshot-b.json" > "$tmp/sequence-b-c.jsonl"
-          jq -c . "$tmp/snapshot-c.json" >> "$tmp/sequence-b-c.jsonl"
-          : > "$tmp/sequence-b-c.calls"
-          if DISPATCHER_SEQUENCE_FILE="$tmp/sequence-b-c.jsonl" DISPATCHER_CALLS_FILE="$tmp/sequence-b-c.calls" bash "$reconcile" "$tmp/large-prs.json" "$tmp/sequence-b-c.latest.json" "$tmp/fetch-sequence.sh" "$comparator" unused; then
-            echo "unstable A→B→C inventory was incorrectly accepted" >&2; exit 1
+          # Exercise the production reconciliation-to-report handoff for a stable head change.
+          jq -n '[{number:5001,title:"stable changed head",headRefName:"feature/stable",headRefOid:"head-a",baseRefOid:"base",isDraft:false,url:"https://example.test/5001",statusCheckRollup:[]}]' > "$tmp/production-initial.json"
+          jq '.[0].headRefOid = "head-b"' "$tmp/production-initial.json" > "$tmp/production-stable.json"
+          printf '[]\n' > "$tmp/production-stable.sequence"
+          jq -c . "$tmp/production-stable.json" >> "$tmp/production-stable.sequence"
+          jq -c . "$tmp/production-stable.json" >> "$tmp/production-stable.sequence"
+          jq -n '[{headSha:"head-b",workflowName:"GLAFIRA CI",status:"completed",conclusion:"success",createdAt:"2026-11-29T00:00:00Z",url:"https://example.test/run/stable",pullRequests:[{number:5001,base:{sha:"base"}}]}]' > "$tmp/production-stable.runs.fixture.json"
+          : > "$tmp/production-stable.runs.json"
+          : > "$tmp/production-stable.summary.md"
+          : > "$tmp/production-stable.events"
+          production_result="$(RUNNER_TEMP="$RUNNER_TEMP" DISPATCHER_SEQUENCE_FILE="$tmp/production-stable.sequence" DISPATCHER_CALLS_FILE="$tmp/production-stable.calls" DISPATCHER_EVENT_FILE="$tmp/production-stable.events" DISPATCHER_RUNS_FIXTURE="$tmp/production-stable.runs.fixture.json" bash "$RUNNER_TEMP/reconcile-and-report.sh" "$tmp/production-initial.json" "$tmp/production-stable.latest.json" "$tmp/fetch-sequence.sh" "$comparator" unused "$tmp/production-stable.summary.md" "$tmp/fetch-runs-fixture.sh" "$tmp/production-stable.runs.json")"
+          [[ "$production_result" == "CHANGED" && "$(cat "$tmp/production-stable.calls")" -eq 3 ]]
+          [[ "$(cat "$tmp/production-stable.events")" == "$(printf '%s\n' snapshot snapshot runs snapshot)" ]]
+          # A failed jq length probe on a later reread is UNKNOWN, never an empty inventory.
+          mkdir -p "$tmp/failing-probe-jq"
+          cat > "$tmp/failing-probe-jq/jq" <<'JQ_PROBE'
+          #!/usr/bin/env bash
+          case "$*" in
+            *'PR inventory must be a JSON array'*) exit 42 ;;
+          esac
+          exec /usr/bin/jq "$@"
+          JQ_PROBE
+          chmod +x "$tmp/failing-probe-jq/jq"
+          jq -c . "$tmp/snapshot-b.json" > "$tmp/probe-failure.sequence"
+          jq -c . "$tmp/snapshot-b.json" >> "$tmp/probe-failure.sequence"
+          if PATH="$tmp/failing-probe-jq:$PATH" DISPATCHER_SEQUENCE_FILE="$tmp/probe-failure.sequence" DISPATCHER_CALLS_FILE="$tmp/probe-failure.calls" bash "$reconcile" "$tmp/large-prs.json" "$tmp/probe-failure.latest.json" "$tmp/fetch-sequence.sh" "$comparator" unused >"$tmp/probe-failure.stdout" 2>"$tmp/probe-failure.stderr"; then
+            echo "failed later jq length probe was incorrectly treated as an empty inventory" >&2; exit 1
           else
-            [[ "$?" -eq 1 && "$(cat "$tmp/sequence-b-c.calls")" -eq 2 ]]
+            [[ "$?" -eq 1 ]]
           fi
-          echo "dispatcher snapshot budget: A→B→B stabilizes; A→B→C fails after two additional fetches: PASS"
+          grep -Fq "could not read PR inventory length" "$tmp/probe-failure.stderr"
+          [[ ! -s "$tmp/probe-failure.stdout" ]]
+          echo "dispatcher later-reread jq probe failure remains UNKNOWN: PASS"
+          jq -e 'length == 1 and .[0].headSha == "head-b"' "$tmp/production-stable.runs.json" >/dev/null
+          RUNNER_TEMP="$RUNNER_TEMP" bash "$RUNNER_TEMP/render-stable-report.sh" "$tmp/production-stable.latest.json" "$tmp/production-stable.runs.json" "$tmp/production-stable.summary.md"
+          production_stable_row="$(grep -F '[#5001]' "$tmp/production-stable.summary.md")"
+          grep -Fq '<code>head-b</code>' <<< "$production_stable_row"
+          grep -Fq 'COMPLETED/success' <<< "$production_stable_row"
+          if grep -Fq '<code>head-a</code>' "$tmp/production-stable.summary.md"; then
+            echo "production report rendered the initial rather than stabilized PR snapshot" >&2; exit 1
+          fi
+          jq -c . "$tmp/snapshot-b.json" > "$tmp/sequence-b-c-c.jsonl"
+          jq -c . "$tmp/snapshot-c.json" >> "$tmp/sequence-b-c-c.jsonl"
+          jq -c . "$tmp/snapshot-c.json" >> "$tmp/sequence-b-c-c.jsonl"
+          : > "$tmp/sequence-b-c-c.calls"
+          short_churn_result="$(DISPATCHER_SEQUENCE_FILE="$tmp/sequence-b-c-c.jsonl" DISPATCHER_CALLS_FILE="$tmp/sequence-b-c-c.calls" bash "$reconcile" "$tmp/large-prs.json" "$tmp/sequence-b-c-c.latest.json" "$tmp/fetch-sequence.sh" "$comparator" unused)"
+          [[ "$short_churn_result" == "CHANGED" && "$(cat "$tmp/sequence-b-c-c.calls")" -eq 3 ]]
+          jq '. + [{number: 5003, headRefOid: "head-d", baseRefOid: "base"}]' "$tmp/large-prs.json" > "$tmp/snapshot-d.json"
+          jq -c . "$tmp/snapshot-b.json" > "$tmp/sequence-persistent.jsonl"
+          jq -c . "$tmp/snapshot-c.json" >> "$tmp/sequence-persistent.jsonl"
+          jq -c . "$tmp/snapshot-d.json" >> "$tmp/sequence-persistent.jsonl"
+          jq -c . "$tmp/snapshot-b.json" >> "$tmp/sequence-persistent.jsonl"
+          : > "$tmp/sequence-persistent.calls"
+          if DISPATCHER_SEQUENCE_FILE="$tmp/sequence-persistent.jsonl" DISPATCHER_CALLS_FILE="$tmp/sequence-persistent.calls" bash "$reconcile" "$tmp/large-prs.json" "$tmp/sequence-persistent.latest.json" "$tmp/fetch-sequence.sh" "$comparator" unused; then
+            echo "persistent A→B→C→D→B inventory churn was incorrectly accepted" >&2; exit 1
+          else
+            persistent_status=$?
+            persistent_calls="$(cat "$tmp/sequence-persistent.calls")"
+            echo "persistent churn result: status=$persistent_status fetches=$persistent_calls"
+            [[ "$persistent_status" -eq 1 && "$persistent_calls" -eq 4 ]]
+          fi
+          # The first stable pair may occur on the fourth and final reread.
+          jq '. + [{number: 5003, title:"fourth reread final snapshot", headRefName:"feature/fourth", headRefOid: "head-d", baseRefName:"main", baseRefOid: "base", isDraft:false, url:"https://example.test/5003"}]' "$tmp/large-prs.json" > "$tmp/snapshot-d-fourth.json"
+          jq -c . "$tmp/snapshot-b.json" > "$tmp/sequence-fourth-match.jsonl"
+          jq -c . "$tmp/snapshot-c.json" >> "$tmp/sequence-fourth-match.jsonl"
+          jq -c . "$tmp/snapshot-d-fourth.json" >> "$tmp/sequence-fourth-match.jsonl"
+          jq -c . "$tmp/snapshot-d-fourth.json" >> "$tmp/sequence-fourth-match.jsonl"
+          : > "$tmp/sequence-fourth-match.calls"
+          fourth_match_result="$(DISPATCHER_SEQUENCE_FILE="$tmp/sequence-fourth-match.jsonl" DISPATCHER_CALLS_FILE="$tmp/sequence-fourth-match.calls" bash "$reconcile" "$tmp/large-prs.json" "$tmp/sequence-fourth-match.latest.json" "$tmp/fetch-sequence.sh" "$comparator" unused)"
+          [[ "$fourth_match_result" == "CHANGED" && "$(cat "$tmp/sequence-fourth-match.calls")" -eq 4 ]]
+          jq -e 'any(.[]; .number == 5003 and .title == "fourth reread final snapshot")' "$tmp/sequence-fourth-match.latest.json" >/dev/null
+          echo "dispatcher snapshot budget: short churn stabilizes; fourth reread publishes its final snapshot; persistent churn fails: PASS"
 
           # Production ordering: fetch history between the second and final PR snapshots.
           jq -c . "$tmp/large-prs.json" > "$tmp/runs-order.sequence"
@@ -693,24 +1008,62 @@ jobs:
           printf 'snapshot\n' > "$tmp/runs-order.events"
           printf '[]\n' > "$tmp/runs-order.fixture"
           DISPATCHER_SEQUENCE_FILE="$tmp/runs-order.sequence" DISPATCHER_CALLS_FILE="$tmp/runs-order.calls" DISPATCHER_EVENT_FILE="$tmp/runs-order.events" DISPATCHER_RUNS_FIXTURE="$tmp/runs-order.fixture" bash "$reconcile" "$tmp/large-prs.json" "$tmp/runs-order.latest.json" "$tmp/fetch-sequence.sh" "$comparator" unused "$tmp/fetch-runs-fixture.sh" "$tmp/runs-order.json" >/dev/null
-          [[ "$(cat "$tmp/runs-order.events")" == $'snapshot\nsnapshot\nruns\nsnapshot' ]]
-
+          [[ "$(cat "$tmp/runs-order.events")" == "$(printf '%s\n' snapshot snapshot runs snapshot)" ]]
           # A ref change during history collection must fail closed; old-head runs cannot match the new head.
           jq '.[0].headRefOid = "head-changed-during-runs"' "$tmp/large-prs.json" > "$tmp/runs-order.changed-head.json"
           jq -c . "$tmp/large-prs.json" > "$tmp/runs-order-changing.sequence"
           jq -c . "$tmp/runs-order.changed-head.json" >> "$tmp/runs-order-changing.sequence"
+          jq -c . "$tmp/runs-order.changed-head.json" >> "$tmp/runs-order-changing.sequence"
           : > "$tmp/runs-order-changing.calls"
           printf 'snapshot\n' > "$tmp/runs-order-changing.events"
           jq -n '[{headSha:"head-0",workflowName:"GLAFIRA CI",status:"completed",conclusion:"success",createdAt:"2026-11-27T00:00:00Z",url:"https://example.test/run/old-head",pullRequests:[{number:1,base:{sha:"base"}}]}]' > "$tmp/runs-order-changing.fixture"
-          if DISPATCHER_SEQUENCE_FILE="$tmp/runs-order-changing.sequence" DISPATCHER_CALLS_FILE="$tmp/runs-order-changing.calls" DISPATCHER_EVENT_FILE="$tmp/runs-order-changing.events" DISPATCHER_RUNS_FIXTURE="$tmp/runs-order-changing.fixture" bash "$reconcile" "$tmp/large-prs.json" "$tmp/runs-order-changing.latest.json" "$tmp/fetch-sequence.sh" "$comparator" unused "$tmp/fetch-runs-fixture.sh" "$tmp/runs-order-changing.json" >/dev/null; then
-            echo "PR head change during Actions collection was incorrectly accepted" >&2; exit 1
+          changed_head_result="$(DISPATCHER_SEQUENCE_FILE="$tmp/runs-order-changing.sequence" DISPATCHER_CALLS_FILE="$tmp/runs-order-changing.calls" DISPATCHER_EVENT_FILE="$tmp/runs-order-changing.events" DISPATCHER_RUNS_FIXTURE="$tmp/runs-order-changing.fixture" bash "$reconcile" "$tmp/large-prs.json" "$tmp/runs-order-changing.latest.json" "$tmp/fetch-sequence.sh" "$comparator" unused "$tmp/fetch-runs-fixture.sh" "$tmp/runs-order-changing.json")"
+          [[ "$changed_head_result" == "CHANGED" && "$(cat "$tmp/runs-order-changing.calls")" -eq 3 ]]
+          expected_events="$(printf '%s\n' snapshot snapshot runs snapshot snapshot)"
+          [[ "$(cat "$tmp/runs-order-changing.events")" == "$expected_events" ]]
+          stale_head_report="$(bash "$RUNNER_TEMP/render-dispatcher-status.sh" "$tmp/runs-order-changing.latest.json" "$tmp/runs-order-changing.json")"
+          stale_head_row="$(grep -F '| [#1]' <<< "$stale_head_report")"
+          grep -Fq 'NO MATCHING RUN FOR EXACT PR/HEAD/BASE' <<< "$stale_head_row"
+          grep -Fq '<code>head-changed</code>' <<< "$stale_head_row"
+          : > "$tmp/stale-head-summary.md"
+          if RUNNER_TEMP="$RUNNER_TEMP" bash "$RUNNER_TEMP/render-stable-report.sh" "$tmp/runs-order-changing.latest.json" "$tmp/runs-order-changing.json" "$tmp/stale-head-summary.md"; then
+            echo "production stable report accepted a PR with no exact PR/head/base run" >&2; exit 1
           else
             [[ "$?" -eq 1 ]]
           fi
-          [[ "$(cat "$tmp/runs-order-changing.events")" == $'snapshot\nsnapshot\nruns\nsnapshot' ]]
-          stale_head_report="$(bash "$RUNNER_TEMP/render-dispatcher-status.sh" "$tmp/runs-order.changed-head.json" "$tmp/runs-order-changing.json")"
-          grep -Fq 'NO MATCHING RUN FOR EXACT PR/HEAD/BASE' <<< "$(grep -F '| [#1]' <<< "$stale_head_report")"
-          echo "dispatcher stale-run protection: PASS"
+          grep -Fq 'ERROR: one or more open PRs lack exact PR/head/base validation evidence' "$tmp/stale-head-summary.md"
+          grep -Fq '<code>head-changed</code>' "$tmp/stale-head-summary.md"
+          echo "dispatcher stale-run protection and non-green UNKNOWN report: PASS"
+          jq -n '[{number:554,title:"draft without exact evidence",headRefName:"feature/draft",headRefOid:"draft-head",baseRefName:"main",baseRefOid:"draft-base",isDraft:true,url:"https://example.test/554"}]' > "$tmp/draft-only.json"
+          printf '[]\n' > "$tmp/draft-runs.json"
+          : > "$tmp/draft-summary.md"
+          bash "$RUNNER_TEMP/render-stable-report.sh" "$tmp/draft-only.json" "$tmp/draft-runs.json" "$tmp/draft-summary.md"
+          grep -Fq 'DRAFT / NOT READY' "$tmp/draft-summary.md"
+          ! grep -Fq 'ERROR: one or more open PRs lack exact PR/head/base validation evidence' "$tmp/draft-summary.md"
+          echo "dispatcher Boolean-true Draft exception is preserved: PASS"
+           jq -n '[{number:5551,title:"non-draft without evidence",headRefName:"feature/non-draft",headRefOid:"non-draft-head",baseRefName:"main",baseRefOid:"non-draft-base",isDraft:false,url:"https://example.test/5551"}]' > "$tmp/non-draft-only.json"
+           : > "$tmp/non-draft-only-summary.md"
+           if RUNNER_TEMP="$RUNNER_TEMP" bash "$RUNNER_TEMP/render-stable-report.sh" "$tmp/non-draft-only.json" "$tmp/no-runs.json" "$tmp/non-draft-only-summary.md"; then
+             echo "Boolean-false non-Draft PR without evidence incorrectly passed the gate" >&2; exit 1
+           else
+             [[ "$?" -eq 1 ]]
+           fi
+           grep -Fq 'ERROR: one or more open PRs lack exact PR/head/base validation evidence' "$tmp/non-draft-only-summary.md"
+           jq -n '[{number:5552,title:"metadata-only evidence",headRefName:"feature/metadata-only",headRefOid:"metadata-only-head",baseRefName:"main",baseRefOid:"metadata-only-base",isDraft:false,url:"https://example.test/5552"}]' > "$tmp/metadata-only-pr.json"
+           jq -n '[{headSha:"metadata-only-head",workflowName:"GLAFIRA Java Format Check",displayTitle:"METADATA_ONLY - PR metadata edit",status:"completed",conclusion:"success",createdAt:"2026-11-30T00:00:00Z",url:"https://example.test/run/metadata-only",pullRequests:[{number:5552,base:{sha:"metadata-only-base"}}]}]' > "$tmp/metadata-only-runs.json"
+           metadata_only_render="$(bash "$renderer" "$tmp/metadata-only-pr.json" "$tmp/metadata-only-runs.json")"
+           grep -Fq 'NO MATCHING RUN FOR EXACT PR/HEAD/BASE' <<< "$metadata_only_render"
+           : > "$tmp/metadata-only-summary.md"
+           if RUNNER_TEMP="$RUNNER_TEMP" bash "$RUNNER_TEMP/render-stable-report.sh" "$tmp/metadata-only-pr.json" "$tmp/metadata-only-runs.json" "$tmp/metadata-only-summary.md"; then
+             echo "metadata-only Java format run incorrectly satisfied the gate" >&2; exit 1
+           else
+             [[ "$?" -eq 1 ]]
+           fi
+           jq '.[0].displayTitle = "VALIDATION - Java format"' "$tmp/metadata-only-runs.json" > "$tmp/valid-format-runs.json"
+           : > "$tmp/valid-format-summary.md"
+           RUNNER_TEMP="$RUNNER_TEMP" bash "$RUNNER_TEMP/render-stable-report.sh" "$tmp/metadata-only-pr.json" "$tmp/valid-format-runs.json" "$tmp/valid-format-summary.md"
+           grep -Fq 'GLAFIRA Java Format Check: COMPLETED/success' "$tmp/valid-format-summary.md"
+           echo "dispatcher metadata-only run rejected consistently by renderer and gate; valid Java-format run accepted: PASS"
           printf '[]\n' > "$tmp/empty-inventory.json"
           printf '%s\n' "$(<"$tmp/empty-inventory.json")" "$(<"$tmp/empty-inventory.json")" > "$tmp/sequence-empty-empty.jsonl"
           : > "$tmp/sequence-empty-empty.calls"
@@ -726,15 +1079,26 @@ jobs:
           printf '[]\n' > "$tmp/no-runs.json"
           RUNNER_TEMP="$RUNNER_TEMP" bash "$RUNNER_TEMP/render-stable-report.sh" "$tmp/empty-empty.latest.json" "$tmp/no-runs.json" "$tmp/empty-report.md"
           grep -Fq 'No open pull requests (confirmed by two identical complete snapshots).' "$tmp/empty-report.md"
-          jq -n '[{headSha:"head-b",workflowName:"GLAFIRA CI",status:"completed",conclusion:"success",createdAt:"2026-11-27T00:00:00Z",url:"https://example.test/run/5001",pullRequests:[{number:5001,base:{sha:"base"}}]}]' > "$tmp/opened-pr-runs.json"
+          jq 'map(select(.number == 5001)) + [{number:5002,title:"second opened PR",headRefName:"feature/5002",headRefOid:"head-c",baseRefOid:"base-c",isDraft:false,url:"https://example.test/5002",statusCheckRollup:[]}]' "$tmp/empty-pr.latest.json" > "$tmp/small-open-prs.json"
+          jq -n '[
+            {headSha:"head-b",workflowName:"GLAFIRA CI",status:"completed",conclusion:"success",createdAt:"2026-11-27T00:00:00Z",url:"https://example.test/run/5001",pullRequests:[{number:5001,base:{sha:"base"}}]},
+            {headSha:"head-c",workflowName:"GLAFIRA CI",status:"completed",conclusion:"success",createdAt:"2026-11-27T00:01:00Z",url:"https://example.test/run/5002",pullRequests:[{number:5002,base:{sha:"base-c"}}]}
+          ]' > "$tmp/opened-pr-runs.json"
           : > "$tmp/opened-pr-report.md"
-          RUNNER_TEMP="$RUNNER_TEMP" bash "$RUNNER_TEMP/render-stable-report.sh" "$tmp/empty-pr.latest.json" "$tmp/opened-pr-runs.json" "$tmp/opened-pr-report.md"
+          RUNNER_TEMP="$RUNNER_TEMP" bash "$RUNNER_TEMP/render-stable-report.sh" "$tmp/small-open-prs.json" "$tmp/opened-pr-runs.json" "$tmp/opened-pr-report.md"
           grep -Fq '[#5001]' "$tmp/opened-pr-report.md"
-          grep -Fq 'COMPLETED/success' "$tmp/opened-pr-report.md"
-          echo "dispatcher production report: []→[] confirmed empty; []→[PR]→[PR] includes exact matching Actions status: PASS"
+          grep -Fq '[#5002]' "$tmp/opened-pr-report.md"
+          grep -Fq 'COMPLETED/success' <<< "$(grep -F '[#5001]' "$tmp/opened-pr-report.md")"
+          grep -Fq 'COMPLETED/success' <<< "$(grep -F '[#5002]' "$tmp/opened-pr-report.md")"
+          # A renamed workflow cannot impersonate the Dispatcher by changing its display name.
+          jq -n '[{number:5004,title:"workflow identity gate",headRefName:"feature/identity",headRefOid:"identity-head",baseRefName:"main",baseRefOid:"identity-base",isDraft:false,url:"https://example.test/5004",statusCheckRollup:[]}]' > "$tmp/workflow-identity-pr.json"
+          jq -n '[{headSha:"identity-head",workflowName:"Renamed workflow",workflowPath:".github/workflows/glafira-project-dispatcher.yml@refs/heads/main",displayTitle:"VALIDATION - Java format",status:"completed",conclusion:"success",createdAt:"2026-11-30T00:00:00Z",url:"https://example.test/run/renamed-dispatcher",pullRequests:[{number:5004,base:{sha:"identity-base"}}]}]' > "$tmp/workflow-identity-runs.json"
+          workflow_identity_render="$(bash "$renderer" "$tmp/workflow-identity-pr.json" "$tmp/workflow-identity-runs.json")"
+          grep -Fq 'NO MATCHING RUN FOR EXACT PR/HEAD/BASE' <<< "$workflow_identity_render"
+          echo "dispatcher production report: []→[] confirmed empty; []→[PR]→[PR] includes exact matching Actions status; renamed workflow identity excluded: PASS"
 
           # The original snapshot remains byte-for-byte unchanged even after a valid delta.
-          jq '. + [{number: 5001, headRefOid: "head-new", baseRefOid: "base"}]' "$tmp/large-prs.json" > "$tmp/large-prs-wrapper-delta.json"
+          jq '. + [{number: 5001, headRefOid: "head-new", baseRefOid: "base", isDraft: false}]' "$tmp/large-prs.json" > "$tmp/large-prs-wrapper-delta.json"
           cp "$tmp/large-prs.json" "$tmp/original-preserved.json"
           if bash "$reconcile" "$tmp/original-preserved.json" "$tmp/preserved-latest.json" "$tmp/fetch-same-prs.sh" "$comparator" "$tmp/large-prs-wrapper-delta.json" >/dev/null; then
             cmp -s "$tmp/original-preserved.json" "$tmp/large-prs.json"
@@ -767,6 +1131,11 @@ jobs:
             cat "$tmp/production-summary.md" >&2
             exit 1
           fi
+          if grep -Fq "| PR |" "$tmp/production-summary.md"; then
+            echo "production failure summary published a normal PR table after reconciliation failed" >&2
+            cat "$tmp/production-summary.md" >&2
+            exit 1
+          fi
           echo "dispatcher production failure-summary route: PASS"
 
           # The exact initial-inventory count helper must report UNKNOWN on a malformed snapshot.
@@ -784,6 +1153,7 @@ jobs:
           # Exercise the production fetcher against mixed, malformed and unstable page fixtures.
           grep -Fq 'states: [OPEN]' "$fetch_prs"
           grep -Fq 'state=open&sort=created&direction=asc' "$fetch_prs"
+          grep -Fq 'gh api --paginate --slurp' "$fetch_prs"
           if grep -Fq 'states: [OPEN, CLOSED, MERGED]' "$fetch_prs"; then
             echo "forbidden all-state GraphQL query found" >&2; exit 1
           fi
@@ -793,27 +1163,58 @@ jobs:
           cat > "$tmp/fake-bin/gh" <<'GH'
           #!/usr/bin/env bash
           set -euo pipefail
+          if [[ -n "${DISPATCHER_GH_TRACE:-}" ]]; then printf 'ARGS:%s\n' "$*" >> "$DISPATCHER_GH_TRACE"; fi
           if [[ "$1" == "api" && "$2" == "graphql" ]]; then
-            [[ "$3" == "-f" && "$4" == query=* ]] || exit 91
+            [[ "$3" == "-f" && "$4" == query=* ]] || { echo "fake GraphQL argument mismatch: $*" >&2; exit 91; }
             if [[ -n "${DISPATCHER_GRAPHQL_QUERY_CAPTURE:-}" ]]; then
               printf '%s' "$4" > "$DISPATCHER_GRAPHQL_QUERY_CAPTURE"
             fi
             cat "$DISPATCHER_GRAPHQL_FIXTURE"
+            if [[ "${DISPATCHER_GRAPHQL_EXIT:-0}" -ne 0 ]]; then
+              exit "$DISPATCHER_GRAPHQL_EXIT"
+            fi
             exit 0
           fi
           if [[ "$1" == "api" && "$2" == "--paginate" ]]; then
-            [[ "$3" == *"/pulls?state=open&sort=created&direction=asc&per_page=100" ]] || exit 93
-            cat "$DISPATCHER_REST_FIXTURE"
+            [[ "$3" == "--slurp" && "$4" == *"/pulls?state=open&sort=created&direction=asc&per_page=100" ]] || { echo "fake REST argument mismatch: $*" >&2; exit 93; }
+            if [[ "${DISPATCHER_REST_RAW:-0}" == "1" ]]; then
+              cat "$DISPATCHER_REST_FIXTURE"
+            elif [[ "${DISPATCHER_REST_FLAT:-0}" == "1" ]]; then
+              jq -s 'add' "$DISPATCHER_REST_FIXTURE"
+            else
+              jq -s '.' "$DISPATCHER_REST_FIXTURE"
+            fi
+            if [[ "${DISPATCHER_REST_EXIT:-0}" -ne 0 ]]; then
+              exit "$DISPATCHER_REST_EXIT"
+            fi
             exit 0
           fi
           exit 94
           GH
           chmod +x "$tmp/fake-bin/gh"
           cat > "$tmp/graphql-mixed.jsonl" <<'PAGES'
-          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":7001,"state":"OPEN","title":"still open","headRefName":"feature/open","headRefOid":"head-open","baseRefOid":"base","isDraft":false,"url":"https://example.test/7001"},{"number":7003,"state":"OPEN","title":"new open","headRefName":"feature/new","headRefOid":"head-new","baseRefOid":"base","isDraft":false,"url":"https://example.test/7003"}]}}}}
+          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":7001,"state":"OPEN","title":"still open","headRefName":"feature/open","baseRefName":"main","headRefOid":"head-open","baseRefOid":"base","isDraft":false,"url":"https://example.test/7001"},{"number":7003,"state":"OPEN","title":"new open","headRefName":"feature/new","baseRefName":"main","headRefOid":"head-new","baseRefOid":"base","isDraft":false,"url":"https://example.test/7003"}]}}}}
           PAGES
-          printf '%s\n' '[{"number":7001,"state":"open","title":"one","head":{"ref":"a","sha":"h1"},"base":{"sha":"b1"},"draft":false,"html_url":"https://example.test/1"}]' > "$tmp/rest-valid.json"
-          gql_output="$(DISPATCHER_GRAPHQL_FIXTURE="$tmp/graphql-mixed.jsonl" DISPATCHER_REST_FIXTURE="$tmp/rest-valid.json" DISPATCHER_GRAPHQL_QUERY_CAPTURE="$tmp/graphql-query.txt" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub)"
+          printf '%s\n' '[{"number":7001,"state":"open","title":"one","head":{"ref":"a","sha":"h1"},"base":{"ref":"main","sha":"b1"},"draft":false,"html_url":"https://example.test/1"}]' > "$tmp/rest-valid.json"
+          printf '%s\n' '[[]]' > "$tmp/rest-empty-inventory.json"
+          empty_rest_inventory="$(DISPATCHER_GRAPHQL_EXIT=42 DISPATCHER_GRAPHQL_FIXTURE="$tmp/graphql-complete.jsonl" DISPATCHER_REST_RAW=1 DISPATCHER_REST_FIXTURE="$tmp/rest-empty-inventory.json" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub)"
+          jq -e 'type == "array" and length == 0' <<< "$empty_rest_inventory" >/dev/null
+          if DISPATCHER_GRAPHQL_EXIT=42 DISPATCHER_REST_EXIT=42 DISPATCHER_GRAPHQL_FIXTURE="$tmp/graphql-complete.jsonl" DISPATCHER_REST_FIXTURE="$tmp/rest-valid.json" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub; then
+            echo "valid-looking REST body with nonzero transport status was incorrectly accepted" >&2; exit 1
+          else
+            status=$?; [[ "$status" -eq 2 ]]
+          fi
+          printf '%s\\n' '[{"number":9,"state":"closed","head":{"sha":"h"},"base":{"ref":"main","sha":"b"},"draft":false}]' > "$tmp/rest-invalid.json"
+          if gql_output="$(DISPATCHER_GRAPHQL_FIXTURE="$tmp/graphql-mixed.jsonl" DISPATCHER_REST_FIXTURE="$tmp/rest-valid.json" DISPATCHER_GRAPHQL_QUERY_CAPTURE="$tmp/graphql-query.txt" DISPATCHER_GH_TRACE="$tmp/gh-trace.log" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub)"; then
+            :
+          else
+            status=$?
+            echo "GraphQL mixed fixture fetch failed with exit $status" >&2
+            cat "$tmp/gh-trace.log" >&2 || true
+            exit 1
+          fi
+          echo "GraphQL mixed raw output: $gql_output"
+          echo "GraphQL query capture: $(cat "$tmp/graphql-query.txt")"
           jq -e 'length == 2 and map(.number) == [7001,7003] and all(.[]; .statusCheckRollup == [])' <<< "$gql_output" >/dev/null
           grep -Fq 'states: [OPEN]' "$tmp/graphql-query.txt"
           if grep -Eq 'states: \[OPEN, CLOSED, MERGED\]|state=all' "$tmp/graphql-query.txt"; then
@@ -822,50 +1223,135 @@ jobs:
 
           # A valid continuation marker must also reject the one-page GraphQL result
           # and exercise REST fallback; the fetcher must never accept a partial inventory.
-          printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"next-page"},"nodes":[{"number":7002,"state":"OPEN","headRefOid":"h","baseRefOid":"b"}]}}}}' > "$tmp/graphql-continuing.jsonl"
+          printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"next-page"},"nodes":[{"number":7002,"state":"OPEN","baseRefName":"main","headRefOid":"h","baseRefOid":"b","isDraft":false}]}}}}' > "$tmp/graphql-continuing.jsonl"
           continuation_fallback="$(DISPATCHER_GRAPHQL_FIXTURE="$tmp/graphql-continuing.jsonl" DISPATCHER_REST_FIXTURE="$tmp/rest-valid.json" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub)"
+          echo "GraphQL continuation fallback fixture output: $continuation_fallback"
           jq -e 'length == 1 and .[0].number == 7001' <<< "$continuation_fallback" >/dev/null
+          # A complete GraphQL response is accepted only when the transport exits successfully.
+          printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":7002,"state":"OPEN","title":"complete GraphQL control","headRefName":"feature/graphql","baseRefName":"main","headRefOid":"graphql-head","baseRefOid":"graphql-base","isDraft":false,"url":"https://example.test/7002"}]}}}}' > "$tmp/graphql-complete.jsonl"
+          graphql_control="$(DISPATCHER_GRAPHQL_FIXTURE="$tmp/graphql-complete.jsonl" DISPATCHER_REST_FIXTURE="$tmp/rest-valid.json" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub)"
+          echo "GraphQL complete control fixture output: $graphql_control"
+          jq -e 'length == 1 and .[0].number == 7002' <<< "$graphql_control" >/dev/null
+          printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":7002,"state":"OPEN","title":"string draft","headRefName":"feature/bad-draft","baseRefName":"main","headRefOid":"bad-draft-head","baseRefOid":"bad-draft-base","isDraft":"false","url":"https://example.test/7002"}]}}}}' > "$tmp/graphql-string-draft.jsonl"
+          printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":7004,"state":"OPEN","title":"empty base ref","headRefName":"feature/empty-base","baseRefName":"","headRefOid":"empty-base-head","baseRefOid":"empty-base-sha","isDraft":false,"url":"https://example.test/7004"}]}}}}' > "$tmp/graphql-empty-base-ref.jsonl"
+          empty_base_fallback="$(DISPATCHER_GRAPHQL_FIXTURE="$tmp/graphql-empty-base-ref.jsonl" DISPATCHER_REST_FIXTURE="$tmp/rest-valid.json" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub)"
+          jq -e 'length == 1 and .[0].number == 7001' <<< "$empty_base_fallback" >/dev/null
+          if DISPATCHER_GRAPHQL_FIXTURE="$tmp/graphql-empty-base-ref.jsonl" DISPATCHER_REST_FIXTURE="$tmp/rest-invalid.json" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub; then
+            echo "empty GraphQL base ref with invalid REST fallback was incorrectly accepted" >&2; exit 1
+          else
+            [[ "$?" -eq 2 ]]
+          fi
+          printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":7005,"state":"OPEN","title":"stacked PR","headRefName":"feature/stacked","baseRefName":"feature/root","headRefOid":"stacked-head","baseRefOid":"stacked-base","isDraft":false,"url":"https://example.test/7005"}]}}}}' > "$tmp/graphql-stacked.jsonl"
+          stacked_graphql="$(DISPATCHER_GRAPHQL_FIXTURE="$tmp/graphql-stacked.jsonl" DISPATCHER_REST_FIXTURE="$tmp/rest-valid.json" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub)"
+          jq -e 'length == 1 and .[0].number == 7005 and .[0].baseRefName == "feature/root"' <<< "$stacked_graphql" >/dev/null
+          printf '%s\n' '[{"number":7006,"state":"open","title":"stacked REST PR","head":{"ref":"feature/stacked","sha":"stacked-rest-head"},"base":{"ref":"feature/root","sha":"stacked-rest-base"},"draft":false,"html_url":"https://example.test/7006"}]' > "$tmp/rest-stacked.json"
+          stacked_rest="$(DISPATCHER_GRAPHQL_EXIT=42 DISPATCHER_GRAPHQL_FIXTURE="$tmp/graphql-complete.jsonl" DISPATCHER_REST_FIXTURE="$tmp/rest-stacked.json" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub)"
+          jq -e 'length == 1 and .[0].number == 7006 and .[0].baseRefName == "feature/root"' <<< "$stacked_rest" >/dev/null
+           graphql_string_draft_fallback="$(DISPATCHER_GRAPHQL_FIXTURE="$tmp/graphql-string-draft.jsonl" DISPATCHER_REST_FIXTURE="$tmp/rest-valid.json" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub)"
+           jq -e 'length == 1 and .[0].number == 7001 and .[0].isDraft == false' <<< "$graphql_string_draft_fallback" >/dev/null
+           # A GraphQL transport outage may emit a partial page before failing.
+          # The production fetcher must discard it and use the validated REST fallback.
+          transport_fallback="$(DISPATCHER_GRAPHQL_EXIT=42 DISPATCHER_GRAPHQL_FIXTURE="$tmp/graphql-complete.jsonl" DISPATCHER_REST_FIXTURE="$tmp/rest-valid.json" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub)"
+          echo "GraphQL transport fallback fixture output: $transport_fallback"
+          jq -e 'length == 1 and .[0].number == 7001' <<< "$transport_fallback" >/dev/null
+          # A single flat REST document is not the --paginate --slurp page envelope.
+          if DISPATCHER_GRAPHQL_EXIT=42 DISPATCHER_REST_FLAT=1 DISPATCHER_GRAPHQL_FIXTURE="$tmp/graphql-complete.jsonl" DISPATCHER_REST_FIXTURE="$tmp/rest-valid.json" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub; then
+            echo "flat REST response was incorrectly accepted as a paginated envelope" >&2; exit 1
+          else
+            [[ "$?" -eq 2 ]]
+          fi
+           # The production REST command must emit exactly one JSON document with at least one page.
+           echo "REST malformed-envelope test: zero documents"
+           : > "$tmp/rest-zero-documents.json"
+           if DISPATCHER_GRAPHQL_EXIT=42 DISPATCHER_GRAPHQL_FIXTURE="$tmp/graphql-complete.jsonl" DISPATCHER_REST_RAW=1 DISPATCHER_REST_FIXTURE="$tmp/rest-zero-documents.json" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub; then
+             echo "zero-document REST response was incorrectly accepted" >&2; exit 1
+           else
+             status=$?; echo "Expected malformed REST rejection exit: $status"; [[ "$status" -eq 2 ]]
+           fi
+           echo "REST malformed-envelope test: zero pages"
+           printf '%s\n' '[]' > "$tmp/rest-zero-pages.json"
+           if DISPATCHER_GRAPHQL_EXIT=42 DISPATCHER_GRAPHQL_FIXTURE="$tmp/graphql-complete.jsonl" DISPATCHER_REST_RAW=1 DISPATCHER_REST_FIXTURE="$tmp/rest-zero-pages.json" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub; then
+             echo "zero-page REST envelope was incorrectly accepted" >&2; exit 1
+           else
+             status=$?; echo "Expected malformed REST rejection exit: $status"; [[ "$status" -eq 2 ]]
+           fi
+           echo "REST malformed-envelope test: multiple documents"
+           printf '%s\n' '[]' '[]' > "$tmp/rest-multiple-documents.json"
+           if DISPATCHER_GRAPHQL_EXIT=42 DISPATCHER_GRAPHQL_FIXTURE="$tmp/graphql-complete.jsonl" DISPATCHER_REST_RAW=1 DISPATCHER_REST_FIXTURE="$tmp/rest-multiple-documents.json" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub; then
+             echo "multiple-document REST response was incorrectly accepted" >&2; exit 1
+           else
+             status=$?; echo "Expected malformed REST rejection exit: $status"; [[ "$status" -eq 2 ]]
+           fi
+          printf '%s\n' '[{"number":9,"state":"closed","head":{"sha":"h"},"base":{"ref":"main","sha":"b"},"draft":false}]' > "$tmp/rest-invalid.json"
+           printf '%s\n' '[{"number":7001,"state":"open","title":"string draft","head":{"ref":"a","sha":"h1"},"base":{"ref":"main","sha":"b1"},"draft":"false","html_url":"https://example.test/7001"}]' > "$tmp/rest-string-draft.json"
           # Closed nodes, null nodes, missing state and malformed pages must reject
           # GraphQL and exercise the real REST fallback, not a copied jq filter.
           for malformed in closed null-node missing-state empty-page repeated-cursor overlapping-prs; do
+            echo "Testing GraphQL fallback fixture: $malformed"
             case "$malformed" in
               closed)
-                printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":7002,"state":"CLOSED","headRefOid":"h","baseRefOid":"b"}]}}}}' > "$tmp/graphql-$malformed.jsonl" ;;
+                printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":7002,"state":"CLOSED","baseRefName":"main","headRefOid":"h","baseRefOid":"b","isDraft":false}]}}}}' > "$tmp/graphql-$malformed.jsonl" ;;
               null-node)
                 printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[null]}}}}' > "$tmp/graphql-$malformed.jsonl" ;;
               missing-state)
-                printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":7002,"headRefOid":"h","baseRefOid":"b"}]}}}}' > "$tmp/graphql-$malformed.jsonl" ;;
+                printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":7002,"baseRefName":"main","headRefOid":"h","baseRefOid":"b","isDraft":false}]}}}}' > "$tmp/graphql-$malformed.jsonl" ;;
               empty-page)
                 printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"cursor-empty"},"nodes":[]}}}}' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}}' > "$tmp/graphql-$malformed.jsonl" ;;
               repeated-cursor)
-                printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"same"},"nodes":[{"number":1,"state":"OPEN","headRefOid":"h1","baseRefOid":"b1"}]}}}}' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"same"},"nodes":[{"number":2,"state":"OPEN","headRefOid":"h2","baseRefOid":"b2"}]}}}}' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}}' > "$tmp/graphql-$malformed.jsonl" ;;
+                printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"same"},"nodes":[{"number":1,"state":"OPEN","baseRefName":"main","headRefOid":"h1","baseRefOid":"b1","isDraft":false}]}}}}' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"same"},"nodes":[{"number":2,"state":"OPEN","baseRefName":"main","headRefOid":"h2","baseRefOid":"b2","isDraft":false}]}}}}' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}}' > "$tmp/graphql-$malformed.jsonl" ;;
               overlapping-prs)
-                printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"cursor-1"},"nodes":[{"number":1,"state":"OPEN","headRefOid":"h1","baseRefOid":"b1"}]}}}}' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":1,"state":"OPEN","headRefOid":"h1","baseRefOid":"b1"}]}}}}' > "$tmp/graphql-$malformed.jsonl" ;;
+                printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"cursor-1"},"nodes":[{"number":1,"state":"OPEN","baseRefName":"main","headRefOid":"h1","baseRefOid":"b1","isDraft":false}]}}}}' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":1,"state":"OPEN","baseRefName":"main","headRefOid":"h1","baseRefOid":"b1","isDraft":false}]}}}}' > "$tmp/graphql-$malformed.jsonl" ;;
             esac
             fallback="$(DISPATCHER_GRAPHQL_FIXTURE="$tmp/graphql-$malformed.jsonl" DISPATCHER_REST_FIXTURE="$tmp/rest-valid.json" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub)"
             jq -e 'length == 1 and .[0].number == 7001' <<< "$fallback" >/dev/null
           done
 
           # REST malformed state/identity must fail instead of silently producing an empty inventory.
-          printf '%s\n' '[{"number":9,"state":"closed","head":{"sha":"h"},"base":{"sha":"b"}}]' > "$tmp/rest-invalid.json"
-          if DISPATCHER_GRAPHQL_FIXTURE="$tmp/graphql-missing-state.jsonl" DISPATCHER_REST_FIXTURE="$tmp/rest-invalid.json" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub; then
+          echo "REST malformed-record test: closed PR"
+           if DISPATCHER_GRAPHQL_FIXTURE="$tmp/graphql-missing-state.jsonl" DISPATCHER_REST_FIXTURE="$tmp/rest-invalid.json" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub; then
             echo "malformed REST inventory was incorrectly accepted" >&2; exit 1
+          else
+            status=$?; echo "Expected malformed REST rejection exit: $status"; [[ "$status" -eq 2 ]]
+          fi
+          echo "REST malformed-record test: non-Boolean Draft"
+           if DISPATCHER_GRAPHQL_FIXTURE="$tmp/graphql-missing-state.jsonl" DISPATCHER_REST_FIXTURE="$tmp/rest-string-draft.json" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub; then
+             echo "REST string Draft value was incorrectly accepted" >&2; exit 1
+           else
+             status=$?; echo "Expected malformed REST rejection exit: $status"; [[ "$status" -eq 2 ]]
+           fi
+          printf '%s\n' '[{"number":7007,"state":"open","head":{"sha":"h7"},"base":"malformed-base","draft":false}]' > "$tmp/rest-string-base.json"
+          if DISPATCHER_GRAPHQL_FIXTURE="$tmp/graphql-missing-state.jsonl" DISPATCHER_REST_FIXTURE="$tmp/rest-string-base.json" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub 2>"$tmp/rest-string-base.err"; then
+            echo "REST string-valued base was incorrectly accepted" >&2; exit 1
           else
             [[ "$?" -eq 2 ]]
           fi
-          printf '%s\n' '[{"number":7001,"state":"open","head":{"sha":"h1"},"base":{"sha":"b1"}}]' '[{"number":7001,"state":"open","head":{"sha":"h1"},"base":{"sha":"b1"}}]' > "$tmp/rest-duplicate.jsonl"
-          if DISPATCHER_GRAPHQL_FIXTURE="$tmp/graphql-missing-state.jsonl" DISPATCHER_REST_FIXTURE="$tmp/rest-duplicate.jsonl" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub; then
-            echo "overlapping REST pages were incorrectly accepted" >&2; exit 1
+          grep -Fq '"baseRefType":"string"' "$tmp/rest-string-base.err"
+          printf '%s\n' '[{"number":7008,"state":"open","head":{"sha":"h8"},"base":{"ref":"main","sha":"b8"},"draft":false},"malformed-record"]' > "$tmp/rest-string-record.json"
+          if DISPATCHER_GRAPHQL_FIXTURE="$tmp/graphql-missing-state.jsonl" DISPATCHER_REST_FIXTURE="$tmp/rest-string-record.json" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub 2>"$tmp/rest-string-record.err"; then
+            echo "REST string record was incorrectly accepted" >&2; exit 1
           else
             [[ "$?" -eq 2 ]]
+          fi
+          grep -Fq '"recordType":"string"' "$tmp/rest-string-record.err"
+          echo "REST malformed record/base diagnostics preserve per-field types: PASS"
+           printf '%s\n' '[{"number":7001,"state":"open","head":{"sha":"h1"},"base":{"ref":"main","sha":"b1"},"draft":false}]' '[{"number":7001,"state":"open","head":{"sha":"h1"},"base":{"ref":"main","sha":"b1"},"draft":false}]' > "$tmp/rest-duplicate.jsonl"
+          echo "REST malformed-record test: duplicate page IDs"
+           if DISPATCHER_GRAPHQL_FIXTURE="$tmp/graphql-missing-state.jsonl" DISPATCHER_REST_FIXTURE="$tmp/rest-duplicate.jsonl" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub; then
+            echo "overlapping REST pages were incorrectly accepted" >&2; exit 1
+          else
+            status=$?; echo "Expected malformed REST rejection exit: $status"; [[ "$status" -eq 2 ]]
           fi
 
           # The preceding production CHANGED fixture returns the same new snapshot
           # on consecutive fetches, proving the bounded retry accepts only a stable result.
-          echo "dispatcher production fetcher: mixed-state filtering, malformed GraphQL fallback, malformed REST fail-closed, cursor validation and bounded stabilization: PASS"
+          echo "dispatcher production fetcher: mixed-state filtering, malformed GraphQL/Draft fallback, malformed REST/Draft fail-closed, cursor validation and bounded stabilization: PASS"
           echo "dispatcher exact-match, newest-run, metadata, Markdown, pagination, null-association and history-cap fixtures: PASS"
           TEST
-          bash "$RUNNER_TEMP/test-renderer.sh"
+          if ! bash -x "$RUNNER_TEMP/test-renderer.sh" >"$RUNNER_TEMP/test-renderer.log" 2>&1; then
+            echo "Dispatcher regression harness failed; last 160 log lines follow:" >&2
+            tail -n 160 "$RUNNER_TEMP/test-renderer.log" >&2
+            exit 1
+          fi
       - name: Build cross-workstream status report
         env:
           GH_TOKEN: ${{ github.token }}
@@ -873,31 +1359,86 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if ! bash "$RUNNER_TEMP/fetch-open-prs.sh" "$GH_REPO" > "$RUNNER_TEMP/glafira-open-prs.json"; then
+          report_file="$RUNNER_TEMP/glafira-project-dispatcher-report.md"
+          : > "$report_file"
+          publish_dispatcher_summary() {
+            [[ -f "$report_file" ]] || return 0
+            local report_bytes
+            report_bytes="$(wc -c < "$report_file")"
+            if (( report_bytes > 900000 )); then
+              {
+                echo "# GLAFIRA Project Dispatcher"
+                echo ""
+                echo "The full report is ${report_bytes} bytes and exceeds the 900,000-byte step-summary safety limit."
+                echo "Full report artifact: glafira-project-dispatcher-report-${GITHUB_RUN_ID}"
+                echo ""
+                echo "Report preview (first 8 KiB):"
+                head -c 8192 "$report_file"
+                echo ""
+              } >> "$GITHUB_STEP_SUMMARY"
+            else
+              cat "$report_file" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          }
+          trap publish_dispatcher_summary EXIT
+          fetch_error="$RUNNER_TEMP/glafira-open-prs-fetch.stderr"
+          if ! bash "$RUNNER_TEMP/fetch-open-prs.sh" "$GH_REPO" > "$RUNNER_TEMP/glafira-open-prs.json" 2>"$fetch_error"; then
+            failure_detail="$(head -c 800 "$fetch_error" | tr '\n' ' ')"
+            echo "ERROR: Initial open-PR inventory fetch failed: $failure_detail" >&2
             {
               echo "# GLAFIRA Project Dispatcher"
               echo ""
               echo "ERROR: GraphQL and REST open-PR inventory are unavailable; no status is reported as passing."
-            } >> "$GITHUB_STEP_SUMMARY"
+              echo ""
+              echo "Fetch diagnostic: $failure_detail"
+            } >> "$report_file"
             exit 1
           fi
-          if ! bash "$RUNNER_TEMP/count-initial-inventory.sh" "$RUNNER_TEMP/glafira-open-prs.json" "$GITHUB_STEP_SUMMARY" >/dev/null; then
+          if [[ -s "$fetch_error" ]]; then
+            while IFS= read -r warning; do
+              [[ -z "$warning" ]] || printf 'WARN: %s\n' "$warning" >&2
+            done < "$fetch_error"
+          fi
+          if initial_count="$(bash "$RUNNER_TEMP/count-initial-inventory.sh" "$RUNNER_TEMP/glafira-open-prs.json" "$report_file")"; then
+            echo "Initial open-PR inventory count: $initial_count"
+          else
+            echo "ERROR: initial inventory count helper failed; current identity remains UNKNOWN." >&2
+            cat "$report_file" >&2 || true
             exit 1
           fi
           # Collect fallback Actions evidence inside reconciliation, before the final
           # confirming PR-ref snapshot. Empty inventories do not trigger a runs fetch.
           printf '[]\n' > "$RUNNER_TEMP/glafira-workflow-runs.json"
-          if reconciliation_result="$(bash "$RUNNER_TEMP/reconcile-and-report.sh" "$RUNNER_TEMP/glafira-open-prs.json" "$RUNNER_TEMP/glafira-open-prs.latest.json" "$RUNNER_TEMP/fetch-open-prs.sh" "$RUNNER_TEMP/compare-pr-inventory.sh" "$GH_REPO" "$GITHUB_STEP_SUMMARY" "$RUNNER_TEMP/fetch-workflow-runs.sh" "$RUNNER_TEMP/glafira-workflow-runs.json")"; then
+          if reconciliation_result="$(bash "$RUNNER_TEMP/reconcile-and-report.sh" "$RUNNER_TEMP/glafira-open-prs.json" "$RUNNER_TEMP/glafira-open-prs.latest.json" "$RUNNER_TEMP/fetch-open-prs.sh" "$RUNNER_TEMP/compare-pr-inventory.sh" "$GH_REPO" "$report_file" "$RUNNER_TEMP/fetch-workflow-runs.sh" "$RUNNER_TEMP/glafira-workflow-runs.json")"; then
+            echo "PR inventory reconciliation result: $reconciliation_result"
             case "$reconciliation_result" in
               UNCHANGED)
-                echo "PR inventory unchanged during reconciliation; exact PR/head/base identity re-confirmed." >> "$GITHUB_STEP_SUMMARY"
+                echo "PR inventory unchanged during reconciliation; exact PR/head/base identity re-confirmed." >> "$report_file"
                 ;;
               CHANGED)
-                echo "PR inventory changed during reconciliation; rendering the latest stable snapshot. Exact run matching remains mandatory." >> "$GITHUB_STEP_SUMMARY"
+                echo "PR inventory changed during reconciliation; rendering the latest stable snapshot. Exact run matching remains mandatory." >> "$report_file"
                 ;;
             esac
           else
             exit 1
           fi
-          bash "$RUNNER_TEMP/count-initial-inventory.sh" "$RUNNER_TEMP/glafira-open-prs.latest.json" "$GITHUB_STEP_SUMMARY" >/dev/null
-          bash "$RUNNER_TEMP/render-stable-report.sh" "$RUNNER_TEMP/glafira-open-prs.latest.json" "$RUNNER_TEMP/glafira-workflow-runs.json" "$GITHUB_STEP_SUMMARY"
+          if latest_count="$(bash "$RUNNER_TEMP/count-initial-inventory.sh" "$RUNNER_TEMP/glafira-open-prs.latest.json" "$report_file")"; then
+            echo "Stable open-PR inventory count: $latest_count"
+          else
+            echo "ERROR: stable inventory count failed; current identity remains UNKNOWN." >&2
+            cat "$report_file" >&2 || true
+            exit 1
+          fi
+          if ! bash "$RUNNER_TEMP/render-stable-report.sh" "$RUNNER_TEMP/glafira-open-prs.latest.json" "$RUNNER_TEMP/glafira-workflow-runs.json" "$report_file"; then
+            echo "ERROR: stable report renderer failed; current identity remains UNKNOWN." >&2
+            cat "$report_file" >&2 || true
+            exit 1
+          fi
+      - name: Upload complete Dispatcher report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: glafira-project-dispatcher-report-${{ github.run_id }}
+          path: ${{ runner.temp }}/glafira-project-dispatcher-report.md
+          if-no-files-found: ignore
+          retention-days: 7
