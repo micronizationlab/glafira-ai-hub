@@ -668,6 +668,17 @@ class MainActivitySmokeTest {
     }
 
     @Test
+    fun readOnlyRecoveryLaunchLeaseDoesNotAdvanceMaintenanceEpoch() {
+        val epochBefore = GlafiraCoreMaintenanceGate.maintenanceEpoch
+        withCoreMaintenanceReadOnlyLock {
+            assertEquals("A read-only exclusive guard must preserve the recovery epoch",
+                epochBefore, GlafiraCoreMaintenanceGate.maintenanceEpoch)
+        }
+        assertEquals("Leaving a read-only exclusive guard must not invalidate recovery",
+            epochBefore, GlafiraCoreMaintenanceGate.maintenanceEpoch)
+    }
+
+    @Test
     fun pendingRestoreBlocksTheActualLaunchGuardWithoutDeletingItsJournal() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
