@@ -795,20 +795,33 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
-    fun failedExclusiveMkdirNeverDeletesPreexistingFixtureLookingDirectory() {
+    fun finalDirectoryCollisionPreservesPreexistingRootAndCleansOnlyStaging() {
         val runId = UUID.randomUUID().toString()
-        val existing = File(appContext.cacheDir, "glafira-backup-test-" + runId)
+        val staging = File(appContext.cacheDir, ".glafira-backup-test-staging-$runId")
+        val existing = File(appContext.cacheDir, "glafira-backup-test-$runId")
+        val alias = "glafira_test_rollback_" + runId.replace("-", "")
+        assertTrue(staging.mkdir())
+        writeFixtureRootOwnerMarker(runId, staging, alias)
         assertTrue(existing.mkdir())
         val canary = File(existing, "unowned.txt").apply { writeText("must-survive") }
         try {
-            // This is the exact failure path when mkdir() returns false: the setup did not
-            // create the directory, so its cleanup helper must be a no-op.
-            cleanupUnclaimedFixtureRoot(existing, createdByThisSetup = false, runId = runId)
-            assertTrue("Pre-existing fixture-looking directory is preserved", canary.isFile)
+            val failure = assertThrows(IllegalStateException::class.java) {
+                publishFixtureDirectory(staging, existing)
+            }
+            assertTrue(
+                "The shared publication path must report the final-directory collision",
+                failure.message.orEmpty().contains("existing backup fixture root")
+            )
+            assertTrue("The pre-existing final directory must remain untouched", canary.isFile)
+            cleanupUnclaimedFixtureRoot(staging, createdByThisSetup = true, runId = runId)
+            assertFalse("Only the staging directory created by this setup is removed", staging.exists())
+            assertTrue("The pre-existing final directory must survive cleanup", canary.isFile)
         } finally {
-            existing.deleteRecursively()
+            if (staging.exists()) deleteTreeWithoutFollowingLinks(staging.toPath())
+            if (existing.exists()) deleteTreeWithoutFollowingLinks(existing.toPath())
         }
     }
+
 
     @Test
     fun nonFileKeyOwnerRecordsArePreservedWithoutBlockingCleanup() {
