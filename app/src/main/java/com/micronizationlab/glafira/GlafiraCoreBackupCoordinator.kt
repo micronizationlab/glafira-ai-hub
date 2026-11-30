@@ -315,7 +315,7 @@ class GlafiraCoreBackupCoordinator internal constructor(
         val paths = mutableListOf<Path>()
         Files.walk(root).use { stream ->
             val iterator = stream.iterator()
-            while (iterator.hasNext()) paths += iterator.next()
+            while (iterator.hasNext()) paths.add(iterator.next())
         }
         paths.sortByDescending { it.nameCount }
         paths.forEach { path ->
@@ -823,7 +823,7 @@ class GlafiraCoreBackupCoordinator internal constructor(
             }
             var parent = target.parent
             while (parent != null && parent.startsWith(root)) {
-                directories += parent
+                directories.add(parent)
                 if (parent == root) break
                 parent = parent.parent
             }
