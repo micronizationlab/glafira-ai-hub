@@ -248,7 +248,7 @@ jobs:
             0) echo "UNCHANGED" ;;
             1) echo "CHANGED" ;;
             *)
-              if rm -f "$latest_file"; then
+              if rm -f -- "$latest_file"; then
                 echo "UNKNOWN: PR inventory comparison failed (exit $comparison_status); candidate snapshot removed." >&2
               else
                 echo "UNKNOWN: PR inventory comparison failed (exit $comparison_status); candidate snapshot removal also failed." >&2
@@ -794,6 +794,7 @@ jobs:
             [[ "$?" -eq 1 ]]
           fi
           grep -Fq "UNKNOWN: PR inventory comparison failed" "$tmp/reconcile-jq-failed.err"
+          grep -Fq "PR inventory comparison failed (jq exit 42)" "$tmp/reconcile-jq-failed.err"
           [[ "$(wc -l < "$tmp/jq-failed-fetch.log")" -eq 1 ]]
           cmp -s "$tmp/large-prs-head-delta.json" "$tmp/captured-jq-failure-candidate.json"
           [[ "$(cat "$tmp/comparator-call-log.txt")" == "called" ]]
