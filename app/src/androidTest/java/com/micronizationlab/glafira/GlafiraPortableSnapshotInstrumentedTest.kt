@@ -67,6 +67,8 @@ class GlafiraPortableSnapshotInstrumentedTest {
         override fun pauseForRestore(context: Context) {
             fixtureRestorePauseCalls++
         }
+        override fun safePreferencesFile(context: Context): File =
+            (context as IsolatedSnapshotContext).fixturePreferenceFile("glafira_prefs")
         override fun beforeCommittedJournalCleanup() = Unit
     }
 
