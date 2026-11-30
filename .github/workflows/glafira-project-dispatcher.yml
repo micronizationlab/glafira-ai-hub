@@ -175,7 +175,7 @@ jobs:
                   if .[0].data.repository.pullRequests.pageInfo.hasNextPage then
                     (.[0].data.repository.pullRequests.pageInfo.endCursor | type) == "string"
                     and (.[0].data.repository.pullRequests.pageInfo.endCursor | length) > 0
-                    and (.[0].data.repository.pullRequests.pageInfo.endCursor | test("[\\r\\n]") | not)
+                    and (.[0].data.repository.pullRequests.pageInfo.endCursor | test("[\r\n]") | not)
                   else true end
                 )
               ' <<< "$page_response" >/dev/null 2>"$validation_error"; then
@@ -192,7 +192,7 @@ jobs:
               if [[ "$has_next" == "false" ]]; then
                 return 0
               fi
-              if [[ -z "$next_cursor" || "$next_cursor" == *$'\\n'* || "$next_cursor" == *$'\\r'* ]]; then
+              if [[ -z "$next_cursor" || "$next_cursor" == *$'\n'* || "$next_cursor" == *$'\r'* ]]; then
                 echo "UNKNOWN: GraphQL pagination requested another page without a usable single-line cursor." >&2
                 graphql_failure_kind="validation"
                 return 1
@@ -202,7 +202,7 @@ jobs:
                 graphql_failure_kind="validation"
                 return 1
               fi
-              if ! printf '%s\\n' "$next_cursor" >> "$seen_cursors_file"; then
+              if ! printf '%s\n' "$next_cursor" >> "$seen_cursors_file"; then
                 echo "UNKNOWN: could not persist the GraphQL cursor ledger; inventory is incomplete." >&2
                 graphql_failure_kind="local"
                 return 1
