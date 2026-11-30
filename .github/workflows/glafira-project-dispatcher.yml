@@ -126,7 +126,7 @@ jobs:
             if [[ -r "$error_file" ]]; then
               detail="$(tail -n 3 "$error_file" 2>/dev/null || true)"
             fi
-            printf '%s' "$detail" | tr '\n' ' ' | sed -E 's/(gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_-]{20,}|[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+[-A-Za-z0-9._~+\/=_]+)/[REDACTED]/g; s/[[:space:]]+$//' || true
+            printf '%s' "$detail" | tr '\n' ' ' | sed -E 's/(gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_-]{20,}|[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+[-A-Za-z0-9._~+\/]*={0,})/[REDACTED]/g; s/[[:space:]]+$//' || true
           }
 
           fetch_graphql_pages() {
@@ -201,6 +201,13 @@ jobs:
                 echo "UNKNOWN: GraphQL pagination repeated a previously seen cursor; inventory is incomplete." >&2
                 graphql_failure_kind="validation"
                 return 1
+              else
+                grep_status=$?
+                if [[ "$grep_status" -ne 1 ]]; then
+                  echo "UNKNOWN: could not inspect the GraphQL cursor ledger (grep exit $grep_status)." >&2
+                  graphql_failure_kind="local"
+                  return 1
+                fi
               fi
               if ! printf '%s\n' "$next_cursor" >> "$seen_cursors_file"; then
                 echo "UNKNOWN: could not persist the GraphQL cursor ledger; inventory is incomplete." >&2
