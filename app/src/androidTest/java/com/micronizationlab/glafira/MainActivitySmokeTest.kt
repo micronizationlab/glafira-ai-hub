@@ -431,6 +431,28 @@ class MainActivitySmokeTest {
     }
 
     @Test
+    fun workspaceWaitFailurePreservesIdleAndDiagnosticsExceptions() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val idleFailure = IllegalStateException("idle wait failed")
+        val workspaceFailure = IllegalArgumentException("workspace wait failed")
+        val diagnosticsFailure = IOException("diagnostics capture failed")
+        val failure = assertThrows(IllegalStateException::class.java) {
+            awaitHomeScreen(
+                UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()),
+                context,
+                timeoutMillis = 1,
+                waitForIdle = { throw idleFailure },
+                waitForWorkspace = { throw workspaceFailure },
+                collectDiagnostics = { _, _ -> throw diagnosticsFailure }
+            )
+        }
+        assertSame("The workspace exception remains the primary cause", workspaceFailure, failure.cause)
+        assertTrue("The idle wait stack remains attached", failure.suppressed.any { it === idleFailure })
+        assertTrue("A diagnostics exception must not replace the wait failure",
+            failure.suppressed.any { it === diagnosticsFailure })
+    }
+
+    @Test
     fun legacyBiometricRecoveryWinsOverNewSnapshotCapturedFromTemporaryValue() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val legacy = context.getSharedPreferences("glafira_ui_smoke_recovery", Context.MODE_PRIVATE)
