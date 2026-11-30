@@ -253,32 +253,52 @@ internal fun formatHierarchySummary(
     require(maximumCharacters > 0) { "Hierarchy character limit must be positive." }
     val retained = lines.take(maximumNodes)
     val complete = retained.joinToString("")
-    val truncated = nodesOmitted || lines.size > maximumNodes || complete.length > maximumCharacters
-    if (!truncated) return complete
+    val retainedLength = retained.fold(0L) { total, line ->
+        (total + line.length).coerceAtMost(maximumCharacters.toLong() + 1L)
+    }
+    val needsNotice = nodesOmitted || lines.size > maximumNodes || retainedLength > maximumCharacters
+    if (!needsNotice) return complete
 
-    val output = StringBuilder()
+    fun notice(visited: Int) = "<hierarchy summary bounded; nodes=$visited>\n"
+    val minimumNoticeLength = notice(1).length
+    if (maximumCharacters < minimumNoticeLength) {
+        return "<truncated>".take(maximumCharacters)
+    }
+
+    // Start with a one-digit count so a large configured node cap does not reserve
+    // characters for nodes that were never visited. If the actual count needs more
+    // digits, shrink the body budget and recompute; never expand into a later sibling
+    // after an exact body boundary has already been reached.
+    var bodyLimit = maximumCharacters - minimumNoticeLength
+    var body = ""
     var visited = 0
-    for (line in retained) {
-        val nextVisited = visited + 1
-        val notice = "<hierarchy summary bounded; nodes=$nextVisited>"
-        val available = maximumCharacters - output.length - notice.length - 1
-        if (available <= 0) break
-        if (line.length <= available) {
-            output.append(line)
-            visited = nextVisited
-        } else {
-            if (available > 0) {
-                output.append(line.take(available))
-                visited = nextVisited
+    repeat(maximumNodes.toString().length + 2) {
+        val output = StringBuilder()
+        var emitted = 0
+        for ((index, line) in retained.withIndex()) {
+            if (output.length >= bodyLimit) {
+                if (retained.drop(index).any { it.isNotEmpty() }) break
+                break
             }
-            break
+            emitted++
+            val remaining = bodyLimit - output.length
+            if (line.length > remaining) {
+                output.append(line.take(remaining))
+                break
+            }
+            output.append(line)
         }
+        body = output.toString()
+        visited = emitted
+        val actualBodyLimit = maximumCharacters - notice(visited).length
+        if (actualBodyLimit >= bodyLimit) return@repeat
+        bodyLimit = actualBodyLimit.coerceAtLeast(0)
     }
-    val notice = "<hierarchy summary bounded; nodes=$visited>"
-    if (output.length + notice.length <= maximumCharacters) {
-        return output.append(notice).toString()
+    val suffix = notice(visited)
+    if (body.length + suffix.length > maximumCharacters) {
+        body = body.take((maximumCharacters - suffix.length).coerceAtLeast(0))
     }
-    return "<truncated>".take(maximumCharacters)
+    return body + suffix
 }
 internal fun noActiveAccessibilityRootSummary(maximumCharacters: Int): String {
     require(maximumCharacters > 0) { "Hierarchy character limit must be positive." }
