@@ -727,6 +727,69 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
+    fun freshCoordinatorRecoversUsingTheAliasPersistedInTheJournal() = runBlocking {
+        val passphrase = disposablePassphrase()
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
+        try {
+            isolatedCoordinator().prepareRollback(passphrase)
+            assertTrue(File(journal, "rollback-key.alias").isFile)
+            assertTrue(File(journal, ".preparation-owner").isFile)
+            val freshCoordinator = GlafiraCoreBackupCoordinator(
+                context, store, GlafiraRollbackSnapshotCipher(), fixtureRuntimeHooks
+            )
+            freshCoordinator.recover(passphrase)
+            assertFalse("Recovery removes the committed journal", journal.exists())
+            assertFalse("Recovery deletes the journal-owned fixture key", rollbackCipher.keyExists())
+        } finally {
+            if (journal.exists()) check(journal.deleteRecursively())
+            rollbackCipher.deleteKey()
+            passphrase.fill(0.toChar())
+        }
+    }
+
+    @Test
+    fun malformedCleanupMarkerIsValidatedBeforeCommittedMarkerPublication() = runBlocking {
+        val passphrase = disposablePassphrase()
+        val marker = File(context.noBackupFilesDir, ".glafira-restore-cleanup.pending")
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
+        val original = "GLAFIRA_RESTORE_CLEANUP_PENDING_BROKEN"
+        try {
+            assertTrue(journal.mkdir())
+            marker.writeText(original, Charsets.UTF_8)
+            val failure = runCatching { isolatedCoordinator().recover(passphrase) }.exceptionOrNull()
+            assertNotNull("Malformed cleanup marker must block recovery", failure)
+            assertEquals(original, marker.readText(Charsets.UTF_8))
+            assertFalse("Recovery must not publish a commit marker from malformed cleanup evidence",
+                File(journal, "restore.committed").exists())
+        } finally {
+            if (journal.exists()) check(journal.deleteRecursively())
+            if (marker.exists()) check(marker.delete())
+            passphrase.fill(0.toChar())
+        }
+    }
+
+    @Test
+    fun orphanRollbackJournalPreparationIsCleanedBeforeTheNextPreparation() = runBlocking {
+        val passphrase = disposablePassphrase()
+        val parent = context.noBackupFilesDir
+        val stale = File(parent, ".glafira-restore-journal.preparing-${UUID.randomUUID()}")
+        val journal = File(parent, "glafira-restore-journal")
+        try {
+            assertTrue(stale.mkdir()) // process death immediately after exclusive mkdir
+            isolatedCoordinator().prepareRollback(passphrase)
+            assertFalse("An empty interrupted staging directory is reclaimed", stale.exists())
+            assertTrue("Only a complete pending journal is published", File(journal, "restore.pending").isFile)
+            isolatedCoordinator().recover(passphrase)
+            assertFalse(journal.exists())
+        } finally {
+            if (journal.exists()) check(journal.deleteRecursively())
+            if (stale.exists()) check(stale.deleteRecursively())
+            rollbackCipher.deleteKey()
+            passphrase.fill(0.toChar())
+        }
+    }
+
+    @Test
     fun oversizedCommittedMarkerTempIsDiscardedDuringSafeRollbackRecovery() = runBlocking {
         val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
         val passphrase = disposablePassphrase()
