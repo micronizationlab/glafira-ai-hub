@@ -18,11 +18,13 @@ class BackupSettingsSmokeTest {
     fun manualBackupActionRemainsEnabledAndExplainsMissingFolder() = withUiSmokePreferenceLock {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
+        recoverInterruptedBiometricPreference(context)
         requireNoPendingRecoveryForUiSmokeTest(context)
 
         val biometricPreferences = context.getSharedPreferences("glafira_prefs", android.content.Context.MODE_PRIVATE)
         val originalBiometricPresent = biometricPreferences.contains("biometric_enabled")
         val originalBiometric = biometricPreferences.getBoolean("biometric_enabled", false)
+        persistBiometricPreferenceSnapshot(context, originalBiometricPresent, originalBiometric)
         val backupPreferences = context.getSharedPreferences(
             GlafiraBackupWorker.BACKUP_PREFS,
             android.content.Context.MODE_PRIVATE
@@ -116,7 +118,27 @@ class BackupSettingsSmokeTest {
                     val backupEditor = backupPreferences.edit()
                     if (originalTreePresent) backupEditor.putString(GlafiraBackupWorker.KEY_TREE_URI, originalTreeUri)
                     else backupEditor.remove(GlafiraBackupWorker.KEY_TREE_URI)
-                    biometricEditor.commit() && backupEditor.commit()
+                    val biometricFailure = runCatching {
+                        check(biometricEditor.commit()) {
+                            "Could not restore the biometric preference after Backup Settings smoke test."
+                        }
+                        clearBiometricPreferenceSnapshot(context)
+                    }.exceptionOrNull()
+                    // This commit must run even when biometric restoration returns false or throws.
+                    val backupFailure = runCatching {
+                        check(backupEditor.commit()) {
+                            "Could not restore the backup destination after Backup Settings smoke test."
+                        }
+                    }.exceptionOrNull()
+                    if (biometricFailure != null || backupFailure != null) {
+                        throw IllegalStateException(
+                            "Could not restore all Backup Settings smoke-test preferences."
+                        ).apply {
+                            biometricFailure?.let(::addSuppressed)
+                            backupFailure?.let(::addSuppressed)
+                        }
+                    }
+                    true
                 }
             )
         }
