@@ -298,14 +298,19 @@ jobs:
             printf 'Probe %s (%s) returned exit %s\n' "$probe_name" "$probe_script" "$probe_status" >&2
             return "$probe_status"
           }
+          print_probe_diagnostic() {
+            local diagnostic_file="$1"
+            if [[ -r "$diagnostic_file" ]]; then
+              echo "Captured probe stderr (last 20 lines, 400 characters per line):" >&2
+              tail -n 20 "$diagnostic_file" | cut -c1-400 >&2 || true
+            fi
+          }
           assert_probe_diagnostic() {
             local diagnostic_file="$1"
             local expected="$2"
             if ! grep -Fq "$expected" "$diagnostic_file"; then
               printf 'Expected dispatcher diagnostic was not found: %s\\n' "$expected" >&2
-              if [[ -r "$diagnostic_file" ]]; then
-                tail -n 20 "$diagnostic_file" >&2 || true
-              fi
+              print_probe_diagnostic "$diagnostic_file"
               return 1
             fi
           }
@@ -324,6 +329,7 @@ jobs:
           else
             probe_status=$?
             if [[ "$probe_status" -ne 1 ]]; then
+              print_probe_diagnostic "$tmp/dispatcher-function-probe.err"
               echo "function probe returned unexpected exit $probe_status" >&2; exit 1
             fi
           fi
@@ -334,6 +340,7 @@ jobs:
           else
             probe_status=$?
             if [[ "$probe_status" -ne 1 ]]; then
+              print_probe_diagnostic "$tmp/dispatcher-pipeline-probe.err"
               echo "pipeline probe returned unexpected exit $probe_status" >&2; exit 1
             fi
           fi
@@ -344,6 +351,7 @@ jobs:
           else
             probe_status=$?
             if [[ "$probe_status" -ne 1 ]]; then
+              print_probe_diagnostic "$tmp/dispatcher-command-substitution-probe.err"
               echo "command substitution probe returned unexpected exit $probe_status" >&2; exit 1
             fi
           fi
