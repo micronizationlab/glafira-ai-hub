@@ -13,6 +13,7 @@ internal interface GlafiraBackupRuntimeHooks {
     suspend fun <T> withPaused(block: () -> T): T
     fun pauseForRestore(context: Context)
     fun beforeCommittedJournalCleanup()
+    fun beforePortableSnapshotFinallyCleanup() = Unit
     fun performDirectorySync(directory: File) {
         val fd = android.system.Os.open(directory.absolutePath, android.system.OsConstants.O_RDONLY, 0)
         try { android.system.Os.fsync(fd) } finally { android.system.Os.close(fd) }
@@ -136,7 +137,10 @@ class GlafiraCoreBackupCoordinator internal constructor(
                     selected.delete()
                     // Remove only our known plaintext export. Never recursively erase unexpected
                     // entries that appeared in the staging directory during restore cleanup.
-                    runCatching { cleanupPortableSnapshotPreservingUnexpected() }
+                    runCatching {
+                        runtimeHooks.beforePortableSnapshotFinallyCleanup()
+                        cleanupPortableSnapshotPreservingUnexpected()
+                    }
                 }
             } }
         }
