@@ -1058,7 +1058,7 @@ This is a W08-only registration. PR #801 registers Bridge pairing UX only; it do
 
 | Work Item ID | Registered parent | Step / executable leaf | Owner | Scope | Status | Evidence / next action |
 |---|---|---|---|---|---|---|
-| GLAFIRA-S016-W03 | `1.1.4.1.1.1` | `1.1.4.1.1.1.1` (subtask `1.1.4.1.1.1`) | GLAFIRA | Step 16 claim-to-handler interruption; issue #260 | READY | Reservation branch `wbs/GLAFIRA-S016-W03-claim-handler-handoff-20261130`; exact base `dc661ef219fb742c798b6b8c40db36ec38d47ed8`; docs-only reservation; implementation file is new and remains blocked until reservation merge + post-merge pin |
+| GLAFIRA-S016-W03 | `1.1.4.1.1.1` | `1.1.4.1.1.1.1` (subtask `1.1.4.1.1.1`) | GLAFIRA | Step 16 claim-to-handler interruption; issue #260 | READY | Reservation PR #865; branch `wbs/GLAFIRA-S016-W03-claim-handler-handoff-20261130`; exact base `dc661ef219fb742c798b6b8c40db36ec38d47ed8`; docs-only reservation; implementation file is new and remains blocked until reservation merge + post-merge pin |
 
 ### GLAFIRA-S016-W03 — detailed WBS record
 
@@ -1067,7 +1067,7 @@ This is a W08-only registration. PR #801 registers Bridge pairing UX only; it do
 - **Owner authorization:** current owner instruction on 2026-11-30 to continue across all 11 workstreams, with P1 Core first. This does not authorize production changes or merging.
 - **Accountable executor:** GLAFIRA coordinator.
 - **Independent reviewer:** Proofline (review-only); final merge and owner acceptance remain separate.
-- **Reservation PR:** branch `wbs/GLAFIRA-S016-W03-claim-handler-handoff-20261130`; exact base SHA `dc661ef219fb742c798b6b8c40db36ec38d47ed8`; PR number is recorded after creation.
+- **Reservation PR:** #865; branch `wbs/GLAFIRA-S016-W03-claim-handler-handoff-20261130`; exact base SHA `dc661ef219fb742c798b6b8c40db36ec38d47ed8`.
 - **Reservation-PR allowed paths:** `docs/GLAFIRA_HIERARCHICAL_WBS_STANDARD.md` §18 and only the W03 registry row, detailed record and W03 lifecycle events in `docs/GLAFIRA_EXECUTION_LEDGER.md`. No other WBS row, prior event or history may be changed.
 - **Exclusive implementation path after reservation merge:** `app/src/androidTest/java/com/micronizationlab/glafira/GlafiraCoreClaimHandlerHandoffInstrumentedTest.kt` (new file). No production source or existing shared test file is authorized.
 - **Dependencies:** none. The current-Main executor already exposes the boundary through its authorizer call after durable claim. This test-only slice does not use #266/#366 recipient authority or any outbox/ACK path, and is independent of the blocked #827 → #828 chain.
