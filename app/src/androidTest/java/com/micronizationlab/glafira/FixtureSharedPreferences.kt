@@ -204,17 +204,20 @@ internal object BackupFixtureLifetimeLock {
         var file: RandomAccessFile? = null
         var fileLock: java.nio.channels.FileLock? = null
         try {
-            file = RandomAccessFile(File(noBackupFilesDir, "glafira-backup-fixture-lifetime.lock"), "rw")
-            fileLock = file.channel.lock()
-            check(fileLock.isValid) { "Could not hold shared backup fixture lifetime lock." }
-            val heldFile = file
-            val heldLock = fileLock
+            val acquiredFile = RandomAccessFile(
+                File(noBackupFilesDir, "glafira-backup-fixture-lifetime.lock"),
+                "rw"
+            )
+            file = acquiredFile
+            val acquiredLock = acquiredFile.channel.lock()
+            fileLock = acquiredLock
+            check(acquiredLock.isValid) { "Could not hold shared backup fixture lifetime lock." }
             return AutoCloseable {
                 try {
-                    heldLock.release()
+                    acquiredLock.release()
                 } finally {
                     try {
-                        heldFile.close()
+                        acquiredFile.close()
                     } finally {
                         processLock.unlock()
                     }
