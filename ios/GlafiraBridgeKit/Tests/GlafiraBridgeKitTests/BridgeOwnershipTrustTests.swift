@@ -30,21 +30,33 @@ final class BridgeOwnershipTrustTests: XCTestCase {
     }
 
     func testRejectsFingerprintSubstitutionAndNoncanonicalHex() throws {
-        XCTAssertThrowsError(try key(fingerprint: String(repeating: "f", count: 64)))
-        XCTAssertThrowsError(try key(fingerprint: fingerprint.uppercased()))
+        XCTAssertThrowsError(try key(fingerprint: String(repeating: "f", count: 64))) { error in
+            XCTAssertEqual(error as? BridgeOwnershipTrustError, .invalidTrustAnchor)
+        }
+        XCTAssertThrowsError(try key(fingerprint: fingerprint.uppercased())) { error in
+            XCTAssertEqual(error as? BridgeOwnershipTrustError, .invalidTrustAnchor)
+        }
         XCTAssertTrue(BridgeOwnershipTrustValidation.isCanonicalFingerprint(String(repeating: "a", count: 64)))
         XCTAssertFalse(BridgeOwnershipTrustValidation.isCanonicalFingerprint(String(repeating: "A", count: 64)))
         XCTAssertFalse(BridgeOwnershipTrustValidation.isCanonicalFingerprint("g" + String(repeating: "0", count: 63)))
     }
 
     func testRejectsInvalidIdentityEpochAndKeyEncoding() throws {
-        XCTAssertThrowsError(try key(ownerCoreId: "short"))
-        XCTAssertThrowsError(try key(ownerCoreId: "owner core 0001"))
-        XCTAssertThrowsError(try key(epoch: 0))
+        XCTAssertThrowsError(try key(ownerCoreId: "short")) { error in
+            XCTAssertEqual(error as? BridgeOwnershipTrustError, .invalidTrustAnchor)
+        }
+        XCTAssertThrowsError(try key(ownerCoreId: "owner core 0001")) { error in
+            XCTAssertEqual(error as? BridgeOwnershipTrustError, .invalidTrustAnchor)
+        }
+        XCTAssertThrowsError(try key(epoch: 0)) { error in
+            XCTAssertEqual(error as? BridgeOwnershipTrustError, .invalidTrustAnchor)
+        }
 
         let invalidDER = Data(repeating: 0x5A, count: publicKey.count)
         let matchingFingerprint = SHA256.hash(data: invalidDER).map { String(format: "%02x", $0) }.joined()
-        XCTAssertThrowsError(try key(fingerprint: matchingFingerprint, publicKey: invalidDER))
+        XCTAssertThrowsError(try key(fingerprint: matchingFingerprint, publicKey: invalidDER)) { error in
+            XCTAssertEqual(error as? BridgeOwnershipTrustError, .invalidTrustAnchor)
+        }
     }
 
     func testRejectsOversizedDERBeforeCryptographicParsing() throws {
@@ -65,6 +77,8 @@ final class BridgeOwnershipTrustTests: XCTestCase {
 
         XCTAssertFalse(isValid, "Oversized DER must be rejected by the size guard")
         XCTAssertFalse(parserInvoked, "Oversized DER must be rejected before P-256 parsing")
-        XCTAssertThrowsError(try key(fingerprint: matchingFingerprint, publicKey: oversizedDER))
+        XCTAssertThrowsError(try key(fingerprint: matchingFingerprint, publicKey: oversizedDER)) { error in
+            XCTAssertEqual(error as? BridgeOwnershipTrustError, .invalidTrustAnchor)
+        }
     }
 }
