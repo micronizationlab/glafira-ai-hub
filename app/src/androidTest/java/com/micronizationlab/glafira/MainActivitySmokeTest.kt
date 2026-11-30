@@ -372,44 +372,55 @@ class MainActivitySmokeTest {
 
     @Test
     fun recoveryDiagnosticsRemainReadOnlyAndSafeHierarchyOmitsKnownWindowText() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val targetContext = InstrumentationRegistry.getInstrumentation().targetContext
         val device = launch()
         val knownText = "ГЛАФИРА"
         val knownDescription = "Открыть очередь задач"
         assertTrue("Known text fixture must be visible before hierarchy capture", device.hasObject(By.text(knownText)))
         assertTrue("Known description fixture must be visible before hierarchy capture",
             device.hasObject(By.descContains(knownDescription)))
-        val fixtureCache = File(context.cacheDir, "ui-diagnostic-fixture-" + System.nanoTime())
-        check(fixtureCache.mkdir()) { "Could not exclusively reserve isolated diagnostic cache." }
-        val stale = File(fixtureCache, "glafira-rollback-recovery-ui-diagnostic.tmp")
-        var createdStaleFixture = false
-        try {
-            createdStaleFixture = stale.createNewFile()
-            assertTrue("The diagnostic fixture must be exclusively created", createdStaleFixture)
+        withIsolatedDiagnosticContext(targetContext) { diagnosticContext ->
+            val journal = File(diagnosticContext.noBackupFilesDir, "absent-journal")
+            val snapshot = File(diagnosticContext.filesDir, "absent-snapshot")
+            val registry = File(diagnosticContext.noBackupFilesDir, "absent-registry.json")
+            val cleanupMarker = File(diagnosticContext.noBackupFilesDir, "absent-cleanup.pending")
+            val stale = File(diagnosticContext.cacheDir, "glafira-rollback-recovery-ui-diagnostic.tmp")
+            assertTrue("The diagnostic fixture must be exclusively created", stale.createNewFile())
             stale.writeText("diagnostic fixture must remain unchanged")
-            assertTrue("Read-only diagnostics must report the outstanding rollback temp",
-                recoveryPendingForDiagnostics(context, cacheDirectory = fixtureCache))
+            val recoveryState = {
+                recoveryPendingForDiagnostics(
+                    diagnosticContext,
+                    journalDirectory = journal,
+                    snapshotDirectory = snapshot,
+                    registryFile = registry,
+                    cleanupMarkerFile = cleanupMarker,
+                    filesDirectory = diagnosticContext.filesDir,
+                    cacheDirectory = diagnosticContext.cacheDir
+                )
+            }
+            assertTrue(
+                "An isolated matching rollback temp alone must report pending recovery",
+                recoveryState()
+            )
             val formattedDiagnostics = collectHomeScreenDiagnostics(
                 device,
-                context,
+                targetContext,
                 captureHierarchy = { "safe structural fixture" },
-                recoveryState = { recoveryPendingForDiagnostics(context, cacheDirectory = fixtureCache) }
+                recoveryState = recoveryState
             )
             assertTrue(
                 "Formatted startup diagnostics must report actual pending recovery, not a hard-coded false",
                 formattedDiagnostics.contains("recoveryArtifact=true")
             )
             assertTrue("Read-only diagnostics must preserve the regular rollback temp file", stale.isFile)
-            assertEquals("diagnostic fixture must remain unchanged", "diagnostic fixture must remain unchanged", stale.readText())
+            assertEquals("diagnostic fixture must remain unchanged",
+                "diagnostic fixture must remain unchanged", stale.readText())
             val hierarchy = captureSafeWindowHierarchy()
             assertFalse("A real active window must be traversed, not replaced by the no-root fallback",
                 hierarchy.contains("<no active accessibility root>"))
             assertTrue("Captured hierarchy must contain structural node data", hierarchy.contains("children="))
             assertFalse("Known visible text must not enter diagnostics", hierarchy.contains(knownText))
             assertFalse("Known accessibility description must not enter diagnostics", hierarchy.contains(knownDescription))
-        } finally {
-            if (createdStaleFixture) check(!stale.exists() || stale.deleteRecursively())
-            check(!fixtureCache.exists() || fixtureCache.deleteRecursively())
         }
     }
 
