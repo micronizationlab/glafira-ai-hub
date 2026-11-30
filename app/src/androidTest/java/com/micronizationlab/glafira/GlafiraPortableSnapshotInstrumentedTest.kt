@@ -9,6 +9,8 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.io.File
 import java.io.FileOutputStream
+import java.nio.file.Files
+import java.nio.file.LinkOption
 import android.system.Os
 import android.system.OsConstants
 import javax.crypto.Cipher
@@ -74,6 +76,81 @@ class GlafiraPortableSnapshotInstrumentedTest {
 
     private fun coordinator() = GlafiraCoreBackupCoordinator(context, store, rollbackCipher, fixtureHooks)
 
+    private fun ensurePortableKeyOwnerDirectory(runId: String): File {
+        val parent = appContext.noBackupFilesDir
+        val directoryName = "glafira-backup-test-key-owners"
+        val ownerValue = "GLAFIRA_BACKUP_TEST_KEY_OWNERS_V1"
+        val directory = File(parent, directoryName)
+        val reservation = File(parent, ".$directoryName.portable.reservation")
+
+        if (Files.exists(reservation.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+            check(Files.isRegularFile(reservation.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+                !Files.isSymbolicLink(reservation.toPath())
+            ) { "Refusing to trust a non-file portable owner-directory reservation." }
+            val lines = reservation.readLines(Charsets.UTF_8)
+            check(lines.size == 2 && lines[0] == ownerValue &&
+                lines[1].startsWith(".$directoryName.portable-staging-")
+            ) { "Portable owner-directory reservation is malformed." }
+            val staging = File(parent, lines[1])
+            if (Files.exists(directory.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                check(Files.isDirectory(directory.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+                    !Files.isSymbolicLink(directory.toPath())
+                ) { "Portable owner directory is not a safe directory." }
+                val owner = File(directory, "directory.owner")
+                check(Files.isRegularFile(owner.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+                    !Files.isSymbolicLink(owner.toPath()) && owner.readText(Charsets.UTF_8) == ownerValue
+                ) { "Published portable owner directory has invalid ownership." }
+                check(!Files.exists(staging.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                    "Both portable owner directory and staging path exist; preserve both."
+                }
+            } else if (Files.exists(staging.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                check(Files.isDirectory(staging.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+                    !Files.isSymbolicLink(staging.toPath())
+                ) { "Interrupted portable owner staging path is unsafe." }
+                check(staging.deleteRecursively()) { "Could not reclaim interrupted portable owner staging." }
+            }
+            check(Files.deleteIfExists(reservation.toPath()))
+            syncFixtureDirectory(parent)
+        }
+
+        if (Files.exists(directory.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+            check(Files.isDirectory(directory.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+                !Files.isSymbolicLink(directory.toPath())
+            ) { "Refusing to use an unsafe portable key-owner directory." }
+            val owner = File(directory, "directory.owner")
+            check(Files.isRegularFile(owner.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+                !Files.isSymbolicLink(owner.toPath()) && owner.readText(Charsets.UTF_8) == ownerValue
+            ) { "Refusing to use a portable key-owner directory without durable ownership." }
+            return directory
+        }
+
+        val stagingName = ".$directoryName.portable-staging-$runId"
+        val staging = File(parent, stagingName)
+        val reservationTemp = File(parent, ".${reservation.name}.$runId.tmp")
+        check(reservationTemp.createNewFile()) { "Could not reserve portable key-owner directory publication." }
+        FileOutputStream(reservationTemp, false).use { output ->
+            output.write("$ownerValue\n$stagingName".toByteArray(Charsets.UTF_8))
+            output.fd.sync()
+        }
+        check(reservationTemp.renameTo(reservation)) { "Could not publish portable owner-directory reservation." }
+        syncFixtureDirectory(parent)
+
+        check(staging.mkdir()) { "Could not exclusively create portable owner staging directory." }
+        val ownerTemp = File(staging, ".directory.owner.$runId.tmp")
+        check(ownerTemp.createNewFile())
+        FileOutputStream(ownerTemp, false).use { output ->
+            output.write(ownerValue.toByteArray(Charsets.UTF_8))
+            output.fd.sync()
+        }
+        check(ownerTemp.renameTo(File(staging, "directory.owner")))
+        syncFixtureDirectory(staging)
+        check(staging.renameTo(directory)) { "Could not atomically publish portable key-owner directory." }
+        syncFixtureDirectory(parent)
+        check(Files.deleteIfExists(reservation.toPath()))
+        syncFixtureDirectory(parent)
+        return directory
+    }
+
     @Before fun prepare() {
         val runId = java.util.UUID.randomUUID().toString()
         testRoot = File(appContext.cacheDir, "glafira-portable-snapshot-$runId")
@@ -81,26 +158,9 @@ class GlafiraPortableSnapshotInstrumentedTest {
         ownsTestRoot = true
         context = IsolatedSnapshotContext(appContext, testRoot)
 
-        // Publish the same durable alias-owner record used by Core backup fixtures before
-        // any operation can create this run's Keystore key. A later Core fixture setup can
-        // reclaim the alias if instrumentation is killed before @After executes.
-        val ownerDirectory = File(appContext.noBackupFilesDir, "glafira-backup-test-key-owners")
-        if (!ownerDirectory.exists()) {
-            check(ownerDirectory.mkdir()) { "Could not create rollback fixture key-owner directory." }
-            val directoryOwner = File(ownerDirectory, "directory.owner")
-            check(directoryOwner.createNewFile())
-            FileOutputStream(directoryOwner, false).use { output ->
-                output.write("GLAFIRA_BACKUP_TEST_KEY_OWNERS_V1".toByteArray(Charsets.UTF_8))
-                output.fd.sync()
-            }
-            syncFixtureDirectory(ownerDirectory)
-            syncFixtureDirectory(appContext.noBackupFilesDir)
-        } else {
-            val directoryOwner = File(ownerDirectory, "directory.owner")
-            check(directoryOwner.isFile && directoryOwner.readText(Charsets.UTF_8) ==
-                "GLAFIRA_BACKUP_TEST_KEY_OWNERS_V1"
-            ) { "Refusing to register a portable fixture key in an unowned directory." }
-        }
+        // Publish the shared owner directory through a durable reservation and staging
+        // directory before registering this run's alias or creating its Keystore key.
+        val ownerDirectory = ensurePortableKeyOwnerDirectory(runId)
         val alias = "glafira_test_rollback_" + runId.replace("-", "")
         rollbackAliasOwnerMarker = File(ownerDirectory, "glafira-test-key-owner-$runId-primary")
         check(rollbackAliasOwnerMarker.createNewFile()) { "Rollback fixture alias owner already exists." }
