@@ -134,8 +134,8 @@ class BackupSettingsSmokeTest {
                         throw IllegalStateException(
                             "Could not restore all Backup Settings smoke-test preferences."
                         ).apply {
-                            biometricFailure?.let(::addSuppressed)
-                            backupFailure?.let(::addSuppressed)
+                            biometricFailure?.let { addSuppressed(it) }
+                            backupFailure?.let { addSuppressed(it) }
                         }
                     }
                     true
