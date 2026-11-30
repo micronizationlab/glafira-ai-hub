@@ -11,7 +11,10 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
 import java.nio.file.Files
+import java.nio.file.StandardOpenOption
 import java.nio.file.LinkOption
 import java.nio.file.SimpleFileVisitor
 import java.nio.file.FileVisitResult
@@ -314,8 +317,14 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             .getBoolean("runtime_enabled", false)
     }
 
-    private fun rollbackOwnerMarker(): File =
-        File(context.noBackupFilesDir, "glafira-backup-instrumentation-owner")
+    private fun rollbackOwnerMarker(runId: String? = null): File {
+        val name = if (runId == null || runId == testRunId) {
+            "glafira-backup-instrumentation-owner"
+        } else {
+            "glafira-backup-instrumentation-owner-$runId"
+        }
+        return File(context.noBackupFilesDir, name)
+    }
 
     private fun hasAppOwnedRollbackArtifactsReadOnly(): Boolean {
         val journal = File(appContext.noBackupFilesDir, "glafira-restore-journal")
@@ -335,31 +344,50 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         }
     }
 
-    private fun writeRollbackOwnerMarker(runId: String, beforePublish: () -> Unit = {}) {
-        val marker = rollbackOwnerMarker()
+    private fun writeRollbackOwnerMarker(
+        runId: String,
+        beforePublish: () -> Unit = {},
+        afterPartialWrite: () -> Unit = {},
+        beforeDirectorySync: () -> Unit = {}
+    ) {
+        val marker = rollbackOwnerMarker(runId)
         val parent = checkNotNull(marker.parentFile)
-        // createNewFile is exclusive; from this point the fixture owns this marker.
-        check(marker.createNewFile()) { "A previous test-owned rollback operation must be recovered first." }
+        check(!Files.exists(marker.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+            "A previous test-owned rollback operation must be recovered first."
+        }
+        val temporary = File(parent, ".${marker.name}.${UUID.randomUUID()}.tmp")
         try {
             beforePublish()
-            FileOutputStream(marker, false).use { output ->
-                output.write(runId.toByteArray(Charsets.UTF_8))
-                output.fd.sync()
+            FileChannel.open(
+                temporary.toPath(),
+                StandardOpenOption.CREATE_NEW,
+                StandardOpenOption.WRITE,
+                LinkOption.NOFOLLOW_LINKS
+            ).use { channel ->
+                val buffer = ByteBuffer.wrap(runId.toByteArray(Charsets.UTF_8))
+                val originalLimit = buffer.limit()
+                buffer.limit(buffer.position() + maxOf(1, buffer.remaining() / 2))
+                while (buffer.hasRemaining()) channel.write(buffer)
+                buffer.limit(originalLimit)
+                afterPartialWrite()
+                while (buffer.hasRemaining()) channel.write(buffer)
+                channel.force(true)
             }
+            Files.move(temporary.toPath(), marker.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+            beforeDirectorySync()
             syncMarkerDirectory(parent)
         } catch (error: Throwable) {
             try {
-                check(!marker.exists() || marker.delete()) { "Could not remove failed owner marker." }
-                syncMarkerDirectory(parent)
+                Files.deleteIfExists(temporary.toPath())
             } catch (cleanup: Throwable) {
-                error.addSuppressed(cleanup)
+                if (cleanup !== error) error.addSuppressed(cleanup)
             }
             throw error
         }
     }
 
     private fun clearRollbackOwnerMarker(runId: String) {
-        val marker = rollbackOwnerMarker()
+        val marker = rollbackOwnerMarker(runId)
         if (marker.exists()) {
             check(marker.readText(Charsets.UTF_8) == runId) { "Refusing to clear another rollback generation." }
             check(marker.delete()) { "Could not clear test rollback owner marker." }
@@ -998,13 +1026,43 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     )
     @Test
     fun markerPublishFailureLeavesNoActiveMarkerOrTemporaryFile() {
-        val marker = rollbackOwnerMarker()
+        val runId = UUID.randomUUID().toString()
+        val marker = rollbackOwnerMarker(runId)
         assertFalse(marker.exists())
         assertThrows(IOException::class.java) {
-            writeRollbackOwnerMarker(testRunId) { throw IOException("injected before atomic publish") }
+            writeRollbackOwnerMarker(runId) { throw IOException("injected before atomic publish") }
         }
         assertFalse(marker.exists())
         assertTrue(marker.parentFile?.listFiles { file -> file.name.startsWith(".${marker.name}.") }?.isEmpty() != false)
+    }
+
+    @Test
+    fun rollbackOwnerMarkerPartialWriteFailureNeverPublishesMarker() {
+        val runId = UUID.randomUUID().toString()
+        val marker = rollbackOwnerMarker(runId)
+        assertThrows(IOException::class.java) {
+            writeRollbackOwnerMarker(
+                runId,
+                afterPartialWrite = { throw IOException("injected after partial write") }
+            )
+        }
+        assertFalse(marker.exists())
+        assertTrue(marker.parentFile?.listFiles { file -> file.name.startsWith(".${marker.name}.") }?.isEmpty() != false)
+    }
+
+    @Test
+    fun rollbackOwnerMarkerDirectorySyncFailureRetainsCompletePublishedMarker() {
+        val runId = UUID.randomUUID().toString()
+        val marker = rollbackOwnerMarker(runId)
+        assertThrows(IOException::class.java) {
+            writeRollbackOwnerMarker(
+                runId,
+                beforeDirectorySync = { throw IOException("injected parent sync failure") }
+            )
+        }
+        assertTrue(marker.isFile)
+        assertEquals(runId, marker.readText(Charsets.UTF_8))
+        clearRollbackOwnerMarker(runId)
     }
 
     @Test
