@@ -91,12 +91,20 @@ Define a common provider interface for model requests. Provider-specific code ha
 
 ## Delivery roadmap
 
-### Foundation — current priority
-- Keep the Android app compiling and preserve the ICQ-inspired interface.
-- Finish and device-test incoming file handling.
-- Verify project selection and conversation persistence.
-- Improve attachment handling: safe naming, duplicate handling, multi-file sharing, and visible failures.
-- Add automated tests around project and message persistence.
+### Owner-approved execution priority — authoritative
+1. **P1 GLAFIRA Core:** durable queue, owner identity/generation fencing, atomic claim and result persistence, Trace, dispatcher, recovery and ACK semantics.
+2. **P2 Backup & Recovery:** crash-safe backup/restore, rollback, journal ownership, integrity checks and device acceptance.
+3. **P3 Bridge / Windows Desktop Hub / Android client integration:** authenticated pairing, durable handoff, one-owner semantics, outbox/ACK, reconnect and client acceptance. Windows Desktop Hub is the authoritative Bridge host/pairing authority; Android is a client, not an equal Bridge server host.
+4. **P4 iOS and specialist-agent feature work:** continue without displacing P1–P3.
+5. **P5 Token/GCU:** non-issuing and on hold unless separately authorized.
+
+Workstream 11 is cross-cutting intake, integration, review, CI and post-merge verification; it is not a separate product priority. Keep all 11 workstreams active, but assign implementation according to this order. The owner retains final authority over priorities and exceptions.
+
+### Engineering quality gates
+- Keep every change based on current `main`; reconcile stale branches before porting.
+- Fix complete issue/review registries by root cause, not one comment at a time.
+- CI success is necessary but not sufficient: inspect job logs, test counts, skipped jobs, review threads and post-merge checks.
+- Never treat skipped platform/device checks as passes. Android-specific behavior requires physical-device acceptance where specified.
 
 ### Projects and data foundation
 - Move project/message/attachment persistence behind repositories.
@@ -135,8 +143,8 @@ A feature is not complete merely because the APK compiles. It must have:
 
 ## Immediate next engineering steps
 
-1. Finish review and device verification of the incoming-file PR before merging it.
-2. Extract project and message persistence behind small repository interfaces without changing current behavior.
-3. Add attachment records with stable IDs and project ownership.
-4. Add provider-neutral request/response contracts, then connect DeepSeek through the provider registry.
-5. Implement the first real coordinator workflow: GLAFIRA creates a plan, asks one specialist agent for input, and returns a synthesized result. Keep user approval for all external actions.
+1. Continue P1 Core integration: verify owner-generation fencing across claim, handler completion, result persistence and recovery; preserve exact result delivery with explicit ACK.
+2. Continue P2 Backup & Recovery: close all journal, rollback, symlink, process-death and recovery-dispatch gaps with one consolidated failure matrix.
+3. Continue P3 Bridge prerequisites: Windows Hub authority, authenticated pairing/revocation, durable outbox and exact ACK/replay behavior; then validate Android client handoff.
+4. Reconcile old Android attachment and project-repository PRs against current `main`; do not merge their stale branches unchanged.
+5. Keep provider/agent expansion behind the above acceptance gates. All external side effects remain owner-approved.
