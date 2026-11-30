@@ -31,4 +31,4 @@ This branch and PR contain Android source and Android-specific visual evidence o
 - Validate at 360dp width and a device-sized viewport, including keyboard/insets and long text.
 - Verify accessible contrast, focus/disabled/error states and 48dp touch targets.
 - Capture emulator/device screenshots for owner review.
-- Do not claim full redesign completion from this foundation slice; remaining Android screens and the flower asset treatment require follow-up in this same Android-only workstream.
+- Do not claim full redesign completion from this foundation slice; remaining Android screens, native launcher/icon assets and detailed per-screen spacing still require follow-up in this same Android-only workstream.
