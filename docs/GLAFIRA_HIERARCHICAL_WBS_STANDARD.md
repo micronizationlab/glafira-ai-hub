@@ -379,3 +379,24 @@ A false-green check is never re-labelled PASS. A one-time exception may be used 
 - **Acceptance:** complete state/screen/control inventory; no trust based on device name or arbitrary LAN endpoint; SAS comparison and ephemeral QR/manual-code proof are displayed only in the controlled owner-approved enrollment flow; no reusable credentials or secrets are logged or persisted; distinct paired/connected/offline/pending/revoked states; independent review and owner approval. This design does not establish live LAN/two-PC acceptance.
 - **Out of scope:** TLS, cryptography, protocol, permissions, runtime, database/schema, Android HTTPS server, Hub authority and security-policy changes.
 - **Lifecycle:** PR #801 merged successfully at `995c143c252fc93454c45c646af18a0657c9235e`; W08 READY → RESERVED is now recorded against that exact merge SHA. Design-file editing remains blocked until a separate exact post-merge Main/path pin authorizes the exclusive future deliverable.
+
+
+## 18. Core claim-to-handler interruption boundary — GLAFIRA-S016-W03
+
+- **Ancestor chain:** `1.1` — Core; `1.1.4` — Core failure-injection matrix.
+- **Task:** `1.1.4.1` — Claim-to-handler handoff interruption.
+- **Subtask:** `1.1.4.1.1` — Deterministic cancellation after durable claim and before handler invocation.
+- **Acceptance subtask:** `1.1.4.1.1.1` — Verify safe recovery and exactly-once subsequent read-handler execution.
+- **Executable leaf:** `1.1.4.1.1.1.1` — Add isolated instrumentation proving the post-claim/pre-handler interruption boundary; Work Item `GLAFIRA-S016-W03`; issue #260; Program Step 16.
+- **Immediate parent:** `1.1.4.1.1.1`.
+- **Owner authorization:** current owner instruction on 2026-11-30 to continue execution across all 11 workstreams, with P1 Core first. This authorizes this bounded reservation only; it does not authorize merge or production changes.
+- **Executor:** GLAFIRA coordinator.
+- **Independent reviewer:** Proofline (review-only); owner acceptance and merge remain separate.
+- **Reservation-PR allowed paths:** this §18 and only the `GLAFIRA-S016-W03` registry extension row, detailed record and lifecycle events in `docs/GLAFIRA_EXECUTION_LEDGER.md`. All other rows and prior history are immutable.
+- **Exclusive implementation path after reservation merge and exact post-merge pin:** `app/src/androidTest/java/com/micronizationlab/glafira/GlafiraCoreClaimHandlerHandoffInstrumentedTest.kt` (new file only).
+- **Dependencies:** none. This slice uses the current-Main `GlafiraCoreTaskExecutor`, `GlafiraTaskAuthorizer` and `GlafiraTaskStore` APIs. It is independent of #266/#366 because it creates no recipient, outbox, sender, receiver or ACK behavior. It does not depend on #828/#827 or any Backup/Bridge descendant.
+- **Procedure:** (1) enqueue a READ_ONLY `project.read` task; (2) execute with an authorizer that throws `CancellationException` after the executor has durably claimed the task; (3) assert the handler was not invoked, task remains RUNNING and history contains QUEUED → RUNNING; (4) close and reopen the Core SQLite store; (5) use a fresh executor with an authorized fake read handler; (6) verify interrupted-task recovery schedules the safe read and the handler executes exactly once; (7) verify final task/result/history consistency.
+- **Acceptance:** deterministic test demonstrates the claim→authorization→handler handoff boundary; no handler invocation occurs before interruption; safe READ_ONLY work is recovered after SQLite reopen; exactly one later handler invocation commits the terminal result; no external provider/network calls, live writes or paid services; exact-head Android JVM, Debug APK, Shared Contracts, managed-emulator instrumentation, Security Scan, Project Dispatcher and independent review pass as applicable. Cancelled/skipped jobs are not passes.
+- **Non-claims:** this is a deterministic coroutine-cancellation simulation at the exact post-claim/pre-handler boundary, not an OS process-kill test, not a full Step 16 completion, and not proof of outbox/receiver ACK.
+- **Out of scope:** production executor behavior, test hooks in production, task schema, provider routing, result outbox/ACK, Desktop lease model, workflows, UI, Backup/Restore and unrelated tests.
+- **Lifecycle:** PROPOSED → READY is recorded only after scope, dependency and path review on exact Main. READY → RESERVED requires this reservation PR's accepted merge SHA and a fresh post-merge Main/path pin. Implementation remains blocked until that pin. The first implementation commit must change only the reserved new test file and atomically update only this Work Item's Status projection plus its append-only RESERVED → IN_PROGRESS event in the ledger. Draft implementation remains IN_PROGRESS; Ready-for-review triggers IN_REVIEW. Final merge is owner-controlled.
