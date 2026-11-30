@@ -146,11 +146,39 @@ internal fun persistBiometricPreferenceSnapshot(context: Context, present: Boole
 }
 
 /** Restore a snapshot left by a process-killed smoke test before starting another test. */
+private const val LEGACY_UI_SMOKE_RECOVERY_PREFS = "glafira_ui_smoke_recovery"
+
 internal fun recoverInterruptedBiometricPreference(context: Context) {
     val snapshot = biometricSmokeSnapshotFile(context)
     val temporary = File(snapshot.path + ".tmp")
     if (Files.isSymbolicLink(snapshot.toPath()) || Files.isSymbolicLink(temporary.toPath())) {
         error("Refusing to follow a biometric smoke snapshot symlink.")
+    }
+    // Migrate the previous SharedPreferences recovery record before reading/capturing a
+    // new snapshot. A newer snapshot may have captured the already-disabled temporary
+    // value, so the legacy original wins whenever its durable pending bit is still set.
+    val legacy = context.getSharedPreferences(LEGACY_UI_SMOKE_RECOVERY_PREFS, Context.MODE_PRIVATE)
+    if (legacy.getBoolean("pending", false)) {
+        val originalPresent = legacy.getBoolean("original_biometric_present", true)
+        val originalValue = legacy.getBoolean("original_biometric", false)
+        val editor = context.getSharedPreferences("glafira_prefs", Context.MODE_PRIVATE).edit()
+        if (originalPresent) editor.putBoolean("biometric_enabled", originalValue)
+        else editor.remove("biometric_enabled")
+        check(editor.commit()) {
+            "Could not recover legacy biometric preference after interrupted smoke test."
+        }
+        check(legacy.edit().clear().commit()) {
+            "Could not clear the legacy biometric recovery record after restoration."
+        }
+        // Clear a snapshot created from the legacy temporary value only after the
+        // authoritative legacy restoration and its record clear have committed.
+        if (Files.exists(snapshot.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+            check(snapshot.delete()) { "Could not remove superseded biometric smoke snapshot." }
+        }
+        if (Files.exists(temporary.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+            check(temporary.delete()) { "Could not remove superseded biometric smoke snapshot temp." }
+        }
+        return
     }
     if (!snapshot.exists()) {
         if (temporary.exists()) {
@@ -185,7 +213,7 @@ internal fun clearBiometricPreferenceSnapshot(context: Context) {
 /** Preserve the primary test failure if restoring a fixture preference also fails. */
 internal fun restorePreferencePreservingFailure(primaryFailure: Throwable?, restore: () -> Boolean) {
     val restoreFailure = runCatching {
-        check(restore()) { "Could not restore preference after startup diagnostics test" }
+        check(restore()) { "Could not restore preference after UI smoke test" }
     }.exceptionOrNull() ?: return
     if (primaryFailure != null) {
         if (primaryFailure !== restoreFailure) primaryFailure.addSuppressed(restoreFailure)
@@ -265,8 +293,23 @@ internal fun awaitHomeScreen(
     val accessibilityStatus = accessibilityWait.exceptionOrNull()?.let { "error: ${it.javaClass.simpleName}: ${it.message}" } ?: "timed out"
     val waitStatus = "idle=$idleStatus, accessibility=$accessibilityStatus"
     val hierarchyFile = File(context.cacheDir, "android-ui-smoke-window-hierarchy-${UUID.randomUUID()}.xml")
-    val diagnostics = collectHomeScreenDiagnostics(device, context, hierarchyFile, waitStatus)
-    throw IllegalStateException("Home workspace did not become accessible. $diagnostics", accessibilityWait.exceptionOrNull())
+    val diagnosticsResult = runCatching {
+        collectHomeScreenDiagnostics(device, context, hierarchyFile, waitStatus)
+    }
+    val diagnostics = diagnosticsResult.getOrElse {
+        "diagnostics=error: ${it.javaClass.simpleName}: ${it.message}"
+    }
+    val idleFailure = idleWait.exceptionOrNull()
+    val accessibilityFailure = accessibilityWait.exceptionOrNull()
+    val cause = accessibilityFailure ?: idleFailure
+    val failure = IllegalStateException("Home workspace did not become accessible. $diagnostics", cause)
+    if (idleFailure != null && accessibilityFailure != null && idleFailure !== accessibilityFailure) {
+        failure.addSuppressed(idleFailure)
+    }
+    diagnosticsResult.exceptionOrNull()?.let { diagnosticFailure ->
+        if (diagnosticFailure !== cause) failure.addSuppressed(diagnosticFailure)
+    }
+    throw failure
 }
 
 /**
@@ -321,8 +364,9 @@ internal fun recoveryPendingForDiagnostics(
 }
 /**
  * Redact every user-visible text/content description attribute while retaining structural
- * node metadata. Keep only bounded head/tail output in memory; never create a full-size
- * second copy of a potentially large hierarchy dump.
+ * node metadata. Input is capped at [maximumInputBytes] and intentionally materialized in a
+ * bounded byte buffer before UTF-8 decoding; the parser then retains only bounded head/tail
+ * output. This is bounded buffering, not a streaming/no-copy reader.
  */
 internal fun readRedactedBoundedWindowHierarchy(
     file: File,
