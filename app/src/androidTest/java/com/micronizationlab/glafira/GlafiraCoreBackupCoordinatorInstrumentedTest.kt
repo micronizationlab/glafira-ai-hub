@@ -549,7 +549,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     private fun clearRollbackOwnerMarker(runId: String) {
-        val marker = rollbackOwnerMarker()
+        val marker = rollbackOwnerMarker(runId)
         if (marker.exists()) {
             check(marker.readText(Charsets.UTF_8) == runId) { "Refusing to clear another rollback generation." }
             check(marker.delete()) { "Could not clear test rollback owner marker." }
@@ -1079,10 +1079,11 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     )
     @Test
     fun markerPublishFailureLeavesNoActiveMarkerOrTemporaryFile() {
-        val marker = rollbackOwnerMarker()
+        val runId = UUID.randomUUID().toString()
+        val marker = rollbackOwnerMarker(runId)
         assertFalse(marker.exists())
         assertThrows(IOException::class.java) {
-            writeRollbackOwnerMarker(testRunId) { throw IOException("injected before atomic publish") }
+            writeRollbackOwnerMarker(runId) { throw IOException("injected before atomic publish") }
         }
         assertFalse(marker.exists())
         assertTrue(marker.parentFile?.listFiles { file -> file.name.startsWith(".${marker.name}.") }?.isEmpty() != false)
@@ -1090,11 +1091,12 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
 
     @Test
     fun rollbackOwnerMarkerPartialWriteFailureLeavesNoPublishedMarker() {
-        val marker = rollbackOwnerMarker()
+        val runId = UUID.randomUUID().toString()
+        val marker = rollbackOwnerMarker(runId)
         assertFalse(marker.exists())
         assertThrows(IOException::class.java) {
             writeRollbackOwnerMarker(
-                testRunId,
+                runId,
                 afterPartialWrite = { throw IOException("injected after partial marker write") }
             )
         }
@@ -1107,17 +1109,18 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
 
     @Test
     fun rollbackOwnerMarkerDirectorySyncFailureRetainsPublishedOwnerRecord() {
-        val marker = rollbackOwnerMarker()
+        val runId = UUID.randomUUID().toString()
+        val marker = rollbackOwnerMarker(runId)
         assertFalse(marker.exists())
         assertThrows(IOException::class.java) {
             writeRollbackOwnerMarker(
-                testRunId,
+                runId,
                 beforeDirectorySync = { throw IOException("injected marker parent fsync failure") }
             )
         }
         assertTrue("A complete published marker must survive a parent fsync failure", marker.isFile)
-        assertEquals("The published owner record remains complete", testRunId, marker.readText(Charsets.UTF_8))
-        clearRollbackOwnerMarker(testRunId)
+        assertEquals("The published owner record remains complete", runId, marker.readText(Charsets.UTF_8))
+        clearRollbackOwnerMarker(runId)
         assertFalse(marker.exists())
     }
 
