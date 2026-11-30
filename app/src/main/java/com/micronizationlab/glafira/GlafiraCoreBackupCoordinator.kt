@@ -5,6 +5,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.NoSuchFileException
 import java.nio.file.LinkOption
 import java.util.UUID
 
@@ -170,8 +171,7 @@ class GlafiraCoreBackupCoordinator internal constructor(
         check(!Files.exists(marker.toPath(), LinkOption.NOFOLLOW_LINKS))
         check(!Files.exists(committedMarker.toPath(), LinkOption.NOFOLLOW_LINKS))
         if (Files.exists(journal.toPath(), LinkOption.NOFOLLOW_LINKS)) {
-            val allowed = setOf(JOURNAL_MARKER, COMMITTED_MARKER, "database.db", "files.glb",
-                "$JOURNAL_MARKER.tmp", "$COMMITTED_MARKER.tmp")
+            val allowed = JOURNAL_ENTRY_NAMES
             check(Files.newDirectoryStream(journal.toPath()).use { entries -> entries.all { it.fileName.toString() in allowed } }) {
                 "В журнале восстановления обнаружены неизвестные записи."
             }
@@ -394,7 +394,10 @@ class GlafiraCoreBackupCoordinator internal constructor(
     private fun cleanupPortableSnapshotPreservingUnexpected() {
         val directory = File(app.filesDir, ".glafira-core-snapshot").toPath().toAbsolutePath().normalize()
         val export = File(app.filesDir, GlafiraPortableCoreSnapshot.PATH).toPath().toAbsolutePath().normalize()
-        if (export.parent != directory) throw IOException("Некорректный путь переносимого снимка Core.")
+        val exportReplacement = export.resolveSibling(export.fileName.toString() + ".restore-tmp")
+        if (export.parent != directory || exportReplacement.parent != directory) {
+            throw IOException("Некорректный путь переносимого снимка Core.")
+        }
         if (Files.notExists(directory, LinkOption.NOFOLLOW_LINKS)) {
             // Retry the parent barrier when a previous directory unlink succeeded but its fsync failed.
             syncDirectory(app.filesDir)
@@ -409,6 +412,15 @@ class GlafiraCoreBackupCoordinator internal constructor(
         val exportExists = Files.exists(export, LinkOption.NOFOLLOW_LINKS)
         val exportAbsent = Files.notExists(export, LinkOption.NOFOLLOW_LINKS)
         if (!exportExists && !exportAbsent) throw IOException("Не удалось определить состояние файла снимка Core.")
+        val replacementExists = Files.exists(exportReplacement, LinkOption.NOFOLLOW_LINKS)
+        val replacementAbsent = Files.notExists(exportReplacement, LinkOption.NOFOLLOW_LINKS)
+        if (!replacementExists && !replacementAbsent) throw IOException("Не удалось определить состояние временного файла снимка Core.")
+        if (replacementExists) {
+            if (!Files.isRegularFile(exportReplacement, LinkOption.NOFOLLOW_LINKS) ||
+                Files.isSymbolicLink(exportReplacement)
+            ) throw IOException("Временный файл переносимого снимка Core заменён ссылкой или каталогом.")
+            Files.delete(exportReplacement)
+        }
         if (exportExists) {
             if (!Files.isRegularFile(export, LinkOption.NOFOLLOW_LINKS) || Files.isSymbolicLink(export)) {
                 throw IOException("Файл переносимого снимка Core заменён ссылкой или каталогом.")
@@ -429,7 +441,10 @@ class GlafiraCoreBackupCoordinator internal constructor(
     private fun deleteCommittedPortableSnapshot() {
         val directory = File(app.filesDir, ".glafira-core-snapshot").toPath().toAbsolutePath().normalize()
         val export = File(app.filesDir, GlafiraPortableCoreSnapshot.PATH).toPath().toAbsolutePath().normalize()
-        if (export.parent != directory) throw IOException("Некорректный путь переносимого снимка Core.")
+        val exportReplacement = export.resolveSibling(export.fileName.toString() + ".restore-tmp")
+        if (export.parent != directory || exportReplacement.parent != directory) {
+            throw IOException("Некорректный путь переносимого снимка Core.")
+        }
         val exists = Files.exists(directory, LinkOption.NOFOLLOW_LINKS)
         val absent = Files.notExists(directory, LinkOption.NOFOLLOW_LINKS)
         if (!exists && !absent) throw IOException("Не удалось определить состояние незашифрованного снимка Core.")
@@ -440,11 +455,18 @@ class GlafiraCoreBackupCoordinator internal constructor(
             val exportExists = Files.exists(export, LinkOption.NOFOLLOW_LINKS)
             val exportAbsent = Files.notExists(export, LinkOption.NOFOLLOW_LINKS)
             if (!exportExists && !exportAbsent) throw IOException("Не удалось определить состояние файла снимка Core.")
+            val replacementExists = Files.exists(exportReplacement, LinkOption.NOFOLLOW_LINKS)
+            val replacementAbsent = Files.notExists(exportReplacement, LinkOption.NOFOLLOW_LINKS)
+            if (!replacementExists && !replacementAbsent) throw IOException("Не удалось определить состояние временного файла снимка Core.")
+            if (replacementExists && (!Files.isRegularFile(exportReplacement, LinkOption.NOFOLLOW_LINKS) ||
+                Files.isSymbolicLink(exportReplacement))
+            ) throw IOException("Временный файл переносимого снимка Core заменён ссылкой или каталогом.")
             if (exportExists && (!Files.isRegularFile(export, LinkOption.NOFOLLOW_LINKS) || Files.isSymbolicLink(export))) {
                 throw IOException("Файл переносимого снимка Core заменён ссылкой или каталогом.")
             }
             // Delete the known plaintext export before reporting unexpected siblings. This
             // prevents unrelated staging data from keeping decrypted task/result data on disk.
+            if (replacementExists) Files.delete(exportReplacement)
             if (exportExists) Files.delete(export)
             // Always retry the staging-directory barrier before checking unknown siblings.
             syncDirectory(directory.toFile())
@@ -536,7 +558,13 @@ class GlafiraCoreBackupCoordinator internal constructor(
             val journalPath = journal.toPath()
             if (!isSafeJournalDirectory(journalPath)) return !Files.notExists(journalPath, LinkOption.NOFOLLOW_LINKS)
             if (Files.notExists(journalPath, LinkOption.NOFOLLOW_LINKS)) return false
-            return Files.newDirectoryStream(journalPath).use { entries -> entries.iterator().hasNext() }
+            return try {
+                Files.newDirectoryStream(journalPath).use { entries -> entries.iterator().hasNext() }
+            } catch (_: NoSuchFileException) {
+                // A concurrent cleanup may unlink the empty journal after the no-follow probe.
+                // Treat only confirmed absence as clear; an indeterminate path remains blocked.
+                !Files.notExists(journalPath, LinkOption.NOFOLLOW_LINKS)
+            }
         }
 
         private fun cleanupStaleDecryptedRollbackSnapshots(cacheDir: File): Boolean {
