@@ -861,6 +861,25 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
+    fun createRemovesNewArchiveWhenPortableSnapshotCleanupFails() = runBlocking {
+        val passphrase = "GLAFIRA-create-cleanup-failure".toCharArray()
+        val before = checkNotNull(context.cacheDir.listFiles()).filter { it.extension == "glb" }.map { it.name }.toSet()
+        try {
+            fixtureRuntimeHooks.failPlaintextSnapshotDirectorySyncOnce = true
+            assertThrows(IOException::class.java) {
+                runBlocking { isolatedCoordinator().create(passphrase) }
+            }
+            val after = checkNotNull(context.cacheDir.listFiles()).filter { it.extension == "glb" }.map { it.name }.toSet()
+            assertEquals("A failed create must not orphan an archive whose path was never returned", before, after)
+        } finally {
+            fixtureRuntimeHooks.failPlaintextSnapshotDirectorySyncOnce = false
+            passphrase.fill('\u0000')
+            val snapshotDirectory = File(context.filesDir, ".glafira-core-snapshot")
+            if (snapshotDirectory.exists()) check(snapshotDirectory.deleteRecursively())
+        }
+    }
+
+    @Test
     fun failedRestoreRemovesPlaintextExportWhenRollbackAlsoFails() = runBlocking {
         store.enqueue(task("restore-failure-existing-task"))
         val coordinator = isolatedCoordinator()
