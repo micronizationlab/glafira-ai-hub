@@ -125,11 +125,45 @@ class GlafiraCoreBackupCoordinator internal constructor(
                         // re-confirmed by recovery before success can be reported.
                         if (committedThisAttempt || (commitMarkerNeedsReconfirmation && cleanupSucceeded)) {
                             val verified = completedVerification ?: throw error
-                            if (marker.isFile || committedMarker.isFile) verified.copy(recoveryRequired = true) else verified
+                            val journalPath = journal.toPath()
+                            val recoveryEvidenceRemains =
+                                Files.exists(journalPath, LinkOption.NOFOLLOW_LINKS) ||
+                                    Files.exists(marker.toPath(), LinkOption.NOFOLLOW_LINKS) ||
+                                    Files.exists(committedMarker.toPath(), LinkOption.NOFOLLOW_LINKS)
+                            if (recoveryEvidenceRemains) verified.copy(recoveryRequired = true) else verified
                         } else throw error
                     }
+                } catch (error: Exception) {
+                    primaryRestoreFailure = error
+                    throw error
                 } finally {
-                    selected.delete()
+                    var cleanupFailure: Exception? = null
+                    try {
+                        if (Files.exists(selected.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                            check(selected.delete()) { "Не удалось удалить временную копию выбранного архива." }
+                        }
+                    } catch (failure: Exception) {
+                        cleanupFailure = failure
+                    }
+                    try {
+                        // A rejected archive may still follow a crash-left plaintext export.
+                        // Remove only the known export; unknown snapshot siblings remain untouched.
+                        deleteCommittedPortableSnapshot()
+                    } catch (failure: Exception) {
+                        if (cleanupFailure == null) cleanupFailure = failure
+                        else cleanupFailure?.addSuppressed(failure)
+                    }
+                    cleanupFailure?.let { cleanup ->
+                        val primary = primaryRestoreFailure
+                        if (primary != null) {
+                            if (primary !== cleanup) primary.addSuppressed(cleanup)
+                        } else if (committedThisAttempt) {
+                            throw IOException(
+                                "Восстановление зафиксировано, но очистка временных данных не завершена; требуется recovery.",
+                                cleanup
+                            )
+                        } else throw cleanup
+                    }
                 }
             } }
         }
@@ -369,9 +403,15 @@ class GlafiraCoreBackupCoordinator internal constructor(
 
         fun hasInterruptedRestore(context: Context): Boolean {
             val app = context.applicationContext
-            val marker = File(File(app.noBackupFilesDir, JOURNAL_DIRECTORY), JOURNAL_MARKER)
-            val committed = File(File(app.noBackupFilesDir, JOURNAL_DIRECTORY), COMMITTED_MARKER)
-            if (marker.exists() || committed.exists()) return true
+            val journal = File(app.noBackupFilesDir, JOURNAL_DIRECTORY)
+            // Any surviving journal directory is recovery evidence, including an empty
+            // directory left after marker deletion but before parent fsync/rmdir.
+            if (Files.exists(journal.toPath(), LinkOption.NOFOLLOW_LINKS)) return true
+            val marker = File(journal, JOURNAL_MARKER)
+            val committed = File(journal, COMMITTED_MARKER)
+            if (Files.exists(marker.toPath(), LinkOption.NOFOLLOW_LINKS) ||
+                Files.exists(committed.toPath(), LinkOption.NOFOLLOW_LINKS)
+            ) return true
             val stale = app.cacheDir.listFiles { file ->
                 file.name.startsWith("glafira-rollback-recovery-") && file.name.endsWith(".tmp")
             }.orEmpty()
