@@ -533,6 +533,11 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 check(Files.isDirectory(abandonedPath, LinkOption.NOFOLLOW_LINKS) &&
                     !Files.isSymbolicLink(abandonedPath)
                 ) { "Refusing to reclaim an unsafe interrupted shared-container staging path." }
+                val stagingOwner = File(abandonedStaging, "directory.owner")
+                check(Files.isRegularFile(stagingOwner.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+                    !Files.isSymbolicLink(stagingOwner.toPath()) &&
+                    stagingOwner.readText(Charsets.UTF_8) == ownerValue
+                ) { "Preserving ambiguous staging directory without durable post-mkdir ownership evidence." }
                 deleteTreeWithoutFollowingLinks(abandonedPath)
                 syncMarkerDirectory(parent)
             }
@@ -556,7 +561,15 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             throw error
         }
 
-        check(staging.mkdir()) { "Could not exclusively create shared-container staging directory." }
+        if (!staging.mkdir()) {
+            // The path may have existed before this invocation. Remove only our durable
+            // reservation and preserve the ambiguous directory for inspection.
+            check(Files.deleteIfExists(reservation.toPath())) {
+                "Could not clear the reservation after exclusive staging creation failed."
+            }
+            syncMarkerDirectory(parent)
+            error("Could not exclusively create shared-container staging directory.")
+        }
         val owner = File(staging, "directory.owner")
         check(owner.createNewFile()) { "Could not exclusively create shared-container owner marker." }
         FileOutputStream(owner, false).use { output ->
@@ -597,6 +610,9 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         require(alias == expected || alias == expected + "_second" || alias == expected + "_third") {
             "Only this run's uniquely scoped fixture aliases may be registered."
         }
+        check(!GlafiraRollbackSnapshotCipher(alias).keyExists()) {
+            "Refusing to claim a fixture alias that already exists in Android Keystore."
+        }
         val marker = fixtureKeyOwnerMarker(alias, runId)
         check(!marker.exists()) { "Fixture key ownership marker already exists." }
         val temporary = File(
@@ -621,8 +637,9 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     private fun clearFixtureKeyAliasOwner(alias: String, runId: String) {
         val marker = fixtureKeyOwnerMarker(alias, runId)
         if (marker.exists()) {
-            check(marker.readText(Charsets.UTF_8) == alias) {
-                "Refusing to clear a fixture-key owner marker for another alias."
+            val markerValue = marker.readText(Charsets.UTF_8)
+            check(markerValue == "CORE\n$alias" || markerValue == alias) {
+                "Refusing to clear a fixture-key owner marker for another alias or fixture type."
             }
             check(marker.delete()) { "Could not remove fixture-key owner marker." }
             syncMarkerDirectory(checkNotNull(marker.parentFile))
@@ -632,8 +649,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     // Reclaim only aliases whose durable owner marker proves this test created them.
     // If a matching fixture journal remains, preserve its key and recovery evidence.
     private fun cleanupOwnedLeftoverRollbackFixture() {
-        check(fixtureLifetimeFileLock?.isValid == true) {
-            "Orphan fixture reclamation requires the lifetime lock held from setup through teardown."
+        check(fixtureLifetimeLease != null) {
+            "Orphan fixture reclamation requires the shared lifetime lease held from setup through teardown."
         }
         val ownerDirectory = ensureFixtureKeyOwnerDirectory()
         val fixtureContainer = ensureFixtureRootContainer()
@@ -793,12 +810,17 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val runId = UUID.randomUUID().toString()
         val alias = "glafira_test_rollback_" + runId.replace("-", "")
         val root = File(appContext.cacheDir, "glafira-portable-snapshot-$runId")
+        assertTrue(root.mkdirs())
+        writeFixtureRootOwnerMarker(runId, root, alias)
         val journal = File(root, "no-backup/glafira-restore-journal")
         assertTrue(journal.mkdirs())
         val marker = File(ensureFixtureKeyOwnerDirectory(), "glafira-test-key-owner-$runId-primary")
         val cipher = GlafiraRollbackSnapshotCipher(alias)
         marker.writeText("PORTABLE\n$alias")
+        val source = File(root, "source.db").apply { writeText("portable-journal-rollback-canary") }
+        val encrypted = File(root, "rollback.db.enc")
         try {
+            cipher.encrypt(source, encrypted)
             cleanupOwnedLeftoverRollbackFixture()
             val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
             assertTrue("A portable restore journal must retain its matching rollback key",
