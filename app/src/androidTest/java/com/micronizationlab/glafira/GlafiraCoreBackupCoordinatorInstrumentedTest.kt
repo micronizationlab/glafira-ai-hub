@@ -1965,7 +1965,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 assertTrue("The dangling marker remains for diagnosis", Files.isSymbolicLink(committedMarker.toPath()))
                 assertFalse("Rejected recovery must not create a rollback key", rollbackKeyExists())
             } finally {
-                passphrase.fill('\\u0000')
+                passphrase.fill('\u0000')
                 if (Files.isSymbolicLink(journal.toPath())) Files.delete(journal.toPath())
                 if (Files.exists(journal.toPath(), LinkOption.NOFOLLOW_LINKS)) {
                     BackupFixtureDirectoryOwnership.deleteTreeWithoutFollowingLinks(journal.toPath())
