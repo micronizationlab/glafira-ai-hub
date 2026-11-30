@@ -235,11 +235,21 @@ class GlafiraPortableSnapshotInstrumentedTest {
         }
     }
 
-    @Test fun hasInterruptedRestoreCleansOrphanedDecryptedRollbackTemporary() {
+    @Test fun hasInterruptedRestoreReportsOrphanedDecryptedRollbackTemporaryUntilRecovery() = runBlocking {
         val stale = File(context.cacheDir, "glafira-rollback-recovery-orphan.tmp")
         stale.writeText("sensitive plaintext")
-        assertFalse(GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
-        assertFalse(stale.exists())
+        assertTrue("The read-only status probe must report the orphan", 
+            GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
+        assertTrue("A status probe must not delete plaintext recovery evidence", stale.isFile)
+        val passphrase = "portable-orphan-cleanup-recovery".toCharArray()
+        try {
+            coordinator().recover(passphrase)
+            assertFalse("Explicit maintenance recovery must remove the owned orphan", stale.exists())
+            assertFalse("Recovery must leave the status probe clear",
+                GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
+        } finally {
+            passphrase.fill(0.toChar())
+        }
     }
 
     @Test fun missingTablesAreRejectedBeforeAnyReplacement() {
