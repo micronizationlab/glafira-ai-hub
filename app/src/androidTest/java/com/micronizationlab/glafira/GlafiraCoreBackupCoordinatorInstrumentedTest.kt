@@ -57,6 +57,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         var failPlaintextSnapshotDirectorySyncOnce = false
         var plaintextSnapshotDirectorySyncCalls = 0
         var plaintextSnapshotDirectorySyncCompletedCalls = 0
+        var filesDirectorySyncAssertion: (() -> Unit)? = null
         override suspend fun <T> withPaused(block: () -> T): T {
             pauseCount++
             return block()
@@ -88,6 +89,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         override fun performDirectorySync(directory: File) {
             if (directory.absoluteFile == context.filesDir.absoluteFile) {
                 plaintextSnapshotDirectorySyncCalls++
+                filesDirectorySyncAssertion?.invoke()
                 if (failPlaintextSnapshotDirectorySyncOnce) {
                     failPlaintextSnapshotDirectorySyncOnce = false
                     throw IOException("injected plaintext snapshot parent-directory fsync failure")
@@ -1767,6 +1769,16 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
 
     @Test
     fun committedCleanupFsyncsFilesDirectoryOnlyOnceAcrossRecoveryRetry() = runBlocking {
+        val plaintextSnapshotDirectory = File(context.filesDir, ".glafira-core-snapshot").apply {
+            check(mkdir())
+        }
+        File(context.filesDir, GlafiraPortableCoreSnapshot.PATH).writeText("portable export fixture")
+        fixtureRuntimeHooks.filesDirectorySyncAssertion = {
+            assertFalse(
+                "The portable snapshot directory must be absent before its parent directory is fsynced",
+                plaintextSnapshotDirectory.exists()
+            )
+        }
         val journal = File(context.noBackupFilesDir, "glafira-restore-journal").apply { check(mkdirs()) }
         val pending = File(journal, "restore.pending").apply { writeText("GLAFIRA_RESTORE_ROLLBACK_V3") }
         val committed = File(journal, "restore.committed").apply { writeText("GLAFIRA_RESTORE_COMMITTED_V1") }
@@ -1798,6 +1810,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             assertFalse(journal.exists())
         } finally {
             fixtureRuntimeHooks.failPlaintextSnapshotDirectorySyncOnce = false
+            fixtureRuntimeHooks.filesDirectorySyncAssertion = null
+            if (plaintextSnapshotDirectory.exists()) plaintextSnapshotDirectory.deleteRecursively()
             passphrase.fill(0.toChar())
         }
     }
