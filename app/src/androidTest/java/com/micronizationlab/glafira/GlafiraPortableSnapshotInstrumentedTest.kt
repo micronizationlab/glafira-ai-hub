@@ -301,11 +301,33 @@ class GlafiraPortableSnapshotInstrumentedTest {
         val isolated = context as IsolatedSnapshotContext
         assertThrows(IllegalArgumentException::class.java) { isolated.fixturePreferenceFile("../escape") }
         assertThrows(IllegalArgumentException::class.java) { isolated.fixturePreferenceFile("./probe") }
-        assertThrows(IllegalArgumentException::class.java) { isolated.fixturePreferenceFile("probe/../escape") }
+        assertThrows(IllegalArgumentException::class.java) { isolated.fixturePreferenceFile("sub/../probe") }
         assertNotEquals(
             isolated.fixturePreferenceFile("probe").canonicalPath,
             isolated.fixturePreferenceFile("probe.xml").canonicalPath
         )
+        val parent = File(testRoot, "preference-path-ancestors").apply { check(mkdir()) }
+        val target = File(parent, "outside-preferences").apply { check(mkdir()) }
+        val linkedRoot = File(parent, "linked-shared-prefs")
+        try {
+            Files.createSymbolicLink(linkedRoot.toPath(), target.toPath())
+            assertThrows(IllegalStateException::class.java) {
+                fixturePreferenceFile(linkedRoot, "safe-name")
+            }
+            val linkedAncestor = File(parent, "linked-ancestor")
+            Files.createSymbolicLink(linkedAncestor.toPath(), target.toPath())
+            assertThrows(IllegalStateException::class.java) {
+                fixturePreferenceFile(File(linkedAncestor, "nested-shared-prefs"), "safe-name")
+            }
+            assertTrue(Files.isSymbolicLink(linkedRoot.toPath()))
+            assertTrue(Files.isSymbolicLink(linkedAncestor.toPath()))
+        } finally {
+            if (Files.isSymbolicLink(linkedRoot.toPath())) Files.delete(linkedRoot.toPath())
+            val linkedAncestor = File(parent, "linked-ancestor")
+            if (Files.isSymbolicLink(linkedAncestor.toPath())) Files.delete(linkedAncestor.toPath())
+            check(target.deleteRecursively())
+            check(parent.deleteRecursively())
+        }
     }
 
     @Test fun deleteSharedPreferencesRemovesOnlyFixtureStorageAndEvictsItsCache() {
