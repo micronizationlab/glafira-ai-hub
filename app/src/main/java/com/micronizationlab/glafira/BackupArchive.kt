@@ -231,8 +231,15 @@ object BackupArchive {
 
     /** Remove only regular files with the exact replacement-temp suffix while Core is exclusively paused. */
     internal fun cleanupRestoreReplacementTemps(context: Context) {
+        val snapshotDirectory = context.filesDir.toPath()
+            .resolve(".glafira-core-snapshot").toAbsolutePath().normalize()
+        // Snapshot staging has a stricter owner-aware cleanup path in the coordinator.
+        // The broad restore sweep must never delete unknown files from that directory.
         val temps = Files.walk(context.filesDir.toPath()).use { paths ->
-            paths.filter { it.fileName?.toString()?.endsWith(".restore-tmp") == true }.collect(java.util.stream.Collectors.toList())
+            paths.filter { path ->
+                path.fileName?.toString()?.endsWith(".restore-tmp") == true &&
+                    !path.toAbsolutePath().normalize().startsWith(snapshotDirectory)
+            }.collect(java.util.stream.Collectors.toList())
         }
         temps.forEach { path ->
             if (Files.isSymbolicLink(path)) throw IOException("Временный файл восстановления заменён символической ссылкой.")
