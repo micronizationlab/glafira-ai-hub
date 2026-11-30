@@ -1091,7 +1091,8 @@ fun ChatScreen(
             }
 
             if (!isSearching) {
-                Column(Modifier.fillMaxWidth().background(GrD)) {
+                // Keep the white message field visually distinct from its composer surface.
+                Column(Modifier.fillMaxWidth().background(GlafiraPalette.groupHeader)) {
                     selectedPhotoUri?.let {
                         Row(
                             Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
