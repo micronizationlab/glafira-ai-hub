@@ -265,7 +265,7 @@ fun StatusFlower(isOnline: Boolean, size: Dp = 12.dp) {
 @Composable
 fun GroupHeader(title: String, count: Int, expanded: Boolean, onToggle: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().background(GrD).clickable { onToggle() }.padding(horizontal = 8.dp, vertical = 6.dp),
+        Modifier.fillMaxWidth().background(GlafiraPalette.groupHeader).clickable { onToggle() }.padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(if (expanded) "▼" else "▶", color = Gr, fontSize = 10.sp)
