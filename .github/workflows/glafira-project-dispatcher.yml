@@ -591,6 +591,8 @@ jobs:
             [[ "$?" -eq 1 ]]
           fi
           grep -Fq "GraphQL response validation failed (jq exit 42); REST offset fallback is disabled. jq rejected the GraphQL response without stderr." "$tmp/graphql-validation-tail.err"
+          grep -Fq "partial-tail-output" "$tmp/graphql-validation-tail.err"
+          [[ "$(cat "$tmp/validation-tail-calls.log")" == "called" ]]
 
           if TAIL_CALL_LOG="$tmp/aggregation-tail-calls.log" CALL_LOG="$tmp/graphql-aggregation-tail-calls.log" JQ_CALL_LOG="$tmp/aggregation-tail-stages.log" EXPECTED_PAGES_FILE="$tmp/expected-valid-pages.jsonl" REAL_JQ="$real_jq" PATH="$tmp/failing-tail:$tmp/fake-gh-valid:$tmp/failing-aggregation-jq:$PATH" bash "$fetch_prs" "micronizationlab/glafira-ai-hub" > "$tmp/graphql-aggregation-tail.out" 2> "$tmp/graphql-aggregation-tail.err"; then
             echo "unreadable aggregation stderr log was incorrectly accepted" >&2; exit 1
@@ -598,6 +600,8 @@ jobs:
             [[ "$?" -eq 1 ]]
           fi
           grep -Fq "GraphQL response aggregation failed (jq exit 42); REST offset fallback is disabled. jq aggregation failed without stderr." "$tmp/graphql-aggregation-tail.err"
+          grep -Fq "partial-tail-output" "$tmp/graphql-aggregation-tail.err"
+          [[ "$(cat "$tmp/aggregation-tail-calls.log")" == "called" ]]
 
           grep -Fq 'gh api graphql --paginate -f query="$query" >"$pages_file"' "$fetch_prs"
           grep -Fq "jq -s -e 'all(.[]; .data.repository.pullRequests.nodes != null)' \"\$pages_file\"" "$fetch_prs"
