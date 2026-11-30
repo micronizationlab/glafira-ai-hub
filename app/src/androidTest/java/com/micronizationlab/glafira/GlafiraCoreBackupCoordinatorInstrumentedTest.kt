@@ -54,6 +54,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         var portableSnapshotFinallyCleanupBlocked = false
         var pauseCount = 0
         var failPauseForRestoreCount = 0
+        var beforePauseForRestoreFailureAction: (() -> Unit)? = null
         var failPlaintextSnapshotDirectorySyncOnce = false
         var plaintextSnapshotDirectorySyncCalls = 0
         var plaintextSnapshotDirectorySyncCompletedCalls = 0
@@ -67,6 +68,9 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             pauseContexts += context
             if (failPauseForRestoreCount > 0) {
                 failPauseForRestoreCount--
+                val action = beforePauseForRestoreFailureAction
+                beforePauseForRestoreFailureAction = null
+                action?.invoke()
                 throw IOException("injected pause failure after restore")
             }
         }
@@ -870,15 +874,29 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         try {
             withOwnedRollbackKey {
                 fixtureRuntimeHooks.failPauseForRestoreCount = 2
+                var pauseFailureCount = 0
+                var plaintextExportInjectedBeforeSecondPauseFailure = false
+                fixtureRuntimeHooks.beforePauseForRestoreFailureAction = {
+                    pauseFailureCount++
+                    if (pauseFailureCount == 2) {
+                        check(snapshotDirectory.mkdir())
+                        File(snapshotDirectory, GlafiraPortableCoreSnapshot.PATH).writeText(
+                            "plaintext export injected immediately before rollback failure"
+                        )
+                        plaintextExportInjectedBeforeSecondPauseFailure = true
+                    }
+                }
                 fixtureRuntimeHooks.blockPortableSnapshotFinallyCleanup = true
                 fixtureRuntimeHooks.portableSnapshotFinallyCleanupBlocked = false
                 val failure = assertThrows(IOException::class.java) {
                     runBlocking { coordinator.restore(archive, passphrase) }
                 }
+                assertTrue("The test must inject an export immediately before the rollback pause failure",
+                    plaintextExportInjectedBeforeSecondPauseFailure)
                 assertTrue("The test must block finally cleanup so the assertion exercises the catch path",
                     fixtureRuntimeHooks.portableSnapshotFinallyCleanupBlocked)
-                assertFalse("Catch-path cleanup removes the plaintext export before finally is blocked",
-                    File(snapshotDirectory, "core-portable-v2.json").exists())
+                assertFalse("Catch-path cleanup removes the exact plaintext export before finally is blocked",
+                    File(snapshotDirectory, GlafiraPortableCoreSnapshot.PATH).exists())
                 assertTrue("The rollback failure remains attached to the original restore failure",
                     failure.suppressed.any { it is IllegalStateException })
                 assertFalse("Failed restore must not leave its plaintext snapshot directory", snapshotDirectory.exists())
@@ -897,6 +915,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             }
         } finally {
             fixtureRuntimeHooks.failPauseForRestoreCount = 0
+            fixtureRuntimeHooks.beforePauseForRestoreFailureAction = null
             fixtureRuntimeHooks.blockPortableSnapshotFinallyCleanup = false
             archive.delete()
             passphrase.fill(0.toChar())
