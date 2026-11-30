@@ -96,9 +96,10 @@ class GlafiraCoreBackupCoordinator internal constructor(
                     prepareRollback(passphrase)
                     var completedVerification: BackupVerification? = null
                     try {
-                        val verification = BackupArchive.restore(app, selected, passphrase)
+                        val restoreResult = BackupArchive.restoreWithChangedPaths(app, selected, passphrase)
+                        val verification = restoreResult.verification
                         completedVerification = verification
-                        syncRestoredFiles()
+                        syncRestoredFiles(restoreResult.changedPaths)
                         portable.restore(snapshot)
                         recoverPendingAfterRestore(app)
                         runtimeHooks.pauseForRestore(app)
@@ -412,10 +413,10 @@ class GlafiraCoreBackupCoordinator internal constructor(
             if (encryptedRollback) rollbackCipherForJournal().decrypt(safetyDatabase, rollbackDatabase)
             taskStore.verifyConsistentSnapshot(rollbackDatabase)
             BackupArchive.verify(app, safetyArchive, passphrase)
-            BackupArchive.restore(app, safetyArchive, passphrase)
-            // The rollback archive's files must be durable before SQLite is checkpointed
-            // and the committed marker makes this recovery irreversible.
-            syncRestoredFiles()
+            val rollbackResult = BackupArchive.restoreWithChangedPaths(app, safetyArchive, passphrase)
+            // Only files and preferences mutated by this archive are synced. Unrelated
+            // read-only app files are never opened for append during restore or rollback.
+            syncRestoredFiles(rollbackResult.changedPaths)
             taskStore.restoreConsistentSnapshot(rollbackDatabase)
             runtimeHooks.pauseForRestore(app)
             checkpointDatabase()
@@ -783,17 +784,56 @@ class GlafiraCoreBackupCoordinator internal constructor(
         }
     }
 
-    /** Make restored payload and directory entries durable before publishing COMMITTED_MARKER. */
-    private fun syncRestoredFiles() {
-        // Safe preferences are restored under dataDir/shared_prefs, not filesDir.
-        // Their contents and directory entries must be durable before COMMITTED is published.
-        val roots = listOf(
-            app.filesDir,
-            File(app.applicationInfo.dataDir, "shared_prefs")
-        ).filter { it.exists() && it.isDirectory }
-        roots.forEach { root ->
-            root.walkTopDown().filter { it.isFile }.toList().forEach(::sync)
-            root.walkTopDown().filter { it.isDirectory }.toList().asReversed().forEach(::syncDirectory)
+    /** Sync only archive-mutated files and the restored preferences file, without following links. */
+    private fun syncRestoredFiles(changedPaths: Set<File>) {
+        val roots = listOf(app.filesDir, File(app.applicationInfo.dataDir, "shared_prefs"))
+            .map { it.toPath().toAbsolutePath().normalize() }
+        val directories = linkedSetOf<Path>()
+        changedPaths.forEach { changed ->
+            val target = changed.toPath().toAbsolutePath().normalize()
+            val root = roots.firstOrNull { target.startsWith(it) }
+                ?: throw IOException("Restore attempted to sync a path outside the app data roots.")
+            var current = root
+            if (Files.isSymbolicLink(current)) throw IOException("Restore data root is a symbolic link.")
+            for (part in root.relativize(target)) {
+                current = current.resolve(part)
+                when (pathPresenceNoFollow(current)) {
+                    PathPresence.PRESENT -> if (Files.isSymbolicLink(current)) {
+                        throw IOException("Restore path contains a symbolic link; Core remains blocked.")
+                    }
+                    PathPresence.ABSENT -> break
+                    PathPresence.UNKNOWN -> throw IOException("Could not inspect a restored path component.")
+                }
+            }
+            when (pathPresenceNoFollow(target)) {
+                PathPresence.PRESENT -> {
+                    if (Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)) {
+                        sync(target.toFile())
+                    } else if (!Files.isDirectory(target, LinkOption.NOFOLLOW_LINKS)) {
+                        throw IOException("Restored path is neither a regular file nor a directory.")
+                    }
+                }
+                PathPresence.ABSENT -> Unit // a deleted archive path is made durable by its parent fsync
+                PathPresence.UNKNOWN -> throw IOException("Could not inspect a restored file before fsync.")
+            }
+            var parent = target.parent
+            while (parent != null && parent.startsWith(root)) {
+                directories += parent
+                if (parent == root) break
+                parent = parent.parent
+            }
+        }
+        directories.sortedByDescending { it.nameCount }.forEach { directory ->
+            when (pathPresenceNoFollow(directory)) {
+                PathPresence.PRESENT -> {
+                    if (Files.isSymbolicLink(directory) ||
+                        !Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)
+                    ) throw IOException("A restored parent directory is unsafe.")
+                    syncDirectory(directory.toFile())
+                }
+                PathPresence.ABSENT -> Unit
+                PathPresence.UNKNOWN -> throw IOException("Could not inspect a restored parent directory.")
+            }
         }
     }
 
