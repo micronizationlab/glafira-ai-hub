@@ -19,6 +19,7 @@ import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
 import java.io.IOException
+import java.util.concurrent.TimeoutException
 import kotlinx.coroutines.runBlocking
 
 internal object UiSmokeTestPreferenceLock {
@@ -75,8 +76,23 @@ internal fun resetRecoveryJournalForUiSmokeTest(context: Context) {
     check(!pathExistsNoFollowOrThrow(snapshot.toPath())) {
         "Unexpected plaintext snapshot; UI smoke-test setup will not delete recovery evidence."
     }
-    check(!pathExistsNoFollowOrThrow(registry.toPath())) {
-        "Unexpected restore-temp registry; UI smoke-test setup will not delete recovery evidence."
+    // A valid empty registry is the durable clean-state sentinel written by BackupArchive.
+    // Preserve it; only a non-empty or malformed registry is recovery evidence that blocks setup.
+    if (pathExistsNoFollowOrThrow(registry.toPath())) {
+        check(!Files.isSymbolicLink(registry.toPath()) &&
+            Files.isRegularFile(registry.toPath(), LinkOption.NOFOLLOW_LINKS)
+        ) { "Unsafe restore-temp registry; UI smoke-test setup will not delete recovery evidence." }
+        val paths = try {
+            BackupArchive.readRestoreTempRegistryForDiagnostics(registry)
+        } catch (error: Exception) {
+            throw IllegalStateException(
+                "Unreadable restore-temp registry; UI smoke-test setup will not delete recovery evidence.",
+                error
+            )
+        }
+        check(paths.isEmpty()) {
+            "Non-empty restore-temp registry; UI smoke-test setup will not delete recovery evidence."
+        }
     }
     val stale = app.cacheDir.listFiles { file ->
         (file.name.startsWith("glafira-rollback-recovery-") ||
@@ -222,9 +238,11 @@ internal fun recoveryPendingForDiagnostics(
         snapshotDirectory
     )
     if (pathExistsNoFollowOrThrow(journalDirectory.toPath()) ||
-        markers.any { pathExistsNoFollowOrThrow(it.toPath()) } ||
-        pathExistsNoFollowOrThrow(registryFile.toPath())
+        markers.any { pathExistsNoFollowOrThrow(it.toPath()) }
     ) return true
+    // The empty registry is the durable clean-state sentinel, not pending recovery.
+    // Production and diagnostics must use the same parsed-path semantics.
+    if (BackupArchive.readRestoreTempRegistryForDiagnostics(registryFile).isNotEmpty()) return true
     // Only NoSuchFileException means absence. Permission/inspection failures propagate
     // to diagnostics instead of being misreported as a clean recovery state.
     val replacementTemps = Files.walk(filesDirectory.toPath()).use { paths ->

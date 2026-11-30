@@ -5,12 +5,21 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
+import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
+import java.nio.file.NoSuchFileException
+import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.StandardOpenOption
+import java.nio.file.StandardCopyOption
 import java.io.OutputStream
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -34,6 +43,7 @@ data class BackupVerification(
 object BackupArchive {
     private val MAGIC = byteArrayOf(71, 76, 65, 70, 73, 82, 65, 66) // GLAFIRAB
     private const val FORMAT_VERSION = 1
+    private const val LOCAL_ONLY_PASSWORD_VAULT_FILE = "password_vault.enc"
     private const val KDF_ITERATIONS = 310_000
     private const val MAX_KDF_ITERATIONS = 1_000_000
     private const val MAX_ARCHIVE_BYTES = 512L * 1024L * 1024L
@@ -41,6 +51,11 @@ object BackupArchive {
     private const val SALT_BYTES = 16
     private const val IV_BYTES = 12
     private const val TAG_BITS = 128
+    private const val RESTORE_TEMP_REGISTRY = ".glafira-restore-temp-registry.json"
+    private const val RESTORE_TEMP_REGISTRY_FORMAT = 1
+    // This ownership index contains paths only; keep diagnostics and smoke setup bounded to 1 MiB.
+    // Oversized/corrupt registries remain untouched and are treated as recovery evidence.
+    private const val MAX_RESTORE_TEMP_REGISTRY_BYTES = 1 * 1024 * 1024
 
     fun create(context: Context, passphrase: CharArray): File {
         require(passphrase.size >= 12) { "Пароль резервной копии должен содержать не менее 12 символов." }
@@ -171,7 +186,7 @@ object BackupArchive {
         }
     }
 
-    fun restore(context: Context, file: File, passphrase: CharArray, onFilesChanged: (Set<String>) -> Unit = {}): BackupVerification {
+    fun restore(context: Context, file: File, passphrase: CharArray): BackupVerification {
         // Keep a verified snapshot of the current state so a partial restore can be rolled back.
         val safetySnapshot = create(context, passphrase)
         val extracted = try {
@@ -185,8 +200,7 @@ object BackupArchive {
             require(extracted.appId == context.packageName) {
                 "Резервная копия создана для другого приложения."
             }
-            val changedPaths = applyStaged(context, extracted.files, extracted.safePreferences)
-            onFilesChanged(changedPaths)
+            applyStaged(context, extracted.files, extracted.safePreferences)
             return extracted.verification
         } catch (restoreError: Exception) {
             safetySnapshotCanBeDeleted = false
@@ -197,8 +211,7 @@ object BackupArchive {
                     extracted.files.map { it.relativePath }.filter { it !in safePaths }.forEach { relative ->
                         File(context.filesDir, relative).delete()
                     }
-                    val rollbackChangedPaths = applyStaged(context, rollback.files, rollback.safePreferences)
-                    onFilesChanged(rollbackChangedPaths)
+                    applyStaged(context, rollback.files, rollback.safePreferences)
                     safetySnapshotCanBeDeleted = true
                 } finally {
                     rollback.directory.deleteRecursively()
@@ -216,27 +229,287 @@ object BackupArchive {
         }
     }
 
-    private fun applyStaged(context: Context, files: List<StagedFile>, safePreferences: JSONObject): Set<String> {
+    /** A crash-left replacement is decrypted staging data and must keep Core gated until recovery. */
+    internal fun hasRestoreReplacementTemps(context: Context): Boolean =
+        hasRestoreReplacementTemps(restoreTempRegistry(context))
+
+    internal fun hasRestoreReplacementTemps(registryFile: File): Boolean {
+        if (!Files.exists(registryFile.toPath(), LinkOption.NOFOLLOW_LINKS)) return false
+        // The durable registry is the sole ownership/recovery index. Do not walk filesDir
+        // on every Bridge request or mistake ordinary archive paths ending in .restore-tmp
+        // for an interrupted replacement.
+        return try {
+            readRestoreTempRegistry(registryFile).isNotEmpty()
+        } catch (_: Exception) {
+            true
+        }
+    }
+
+    /** Diagnostic callers need the exact supplied registry and its inspection errors. */
+    internal fun readRestoreTempRegistryForDiagnostics(registryFile: File): Set<String> =
+        readRestoreTempRegistry(registryFile)
+
+    /** Record the exact app-private replacement path before writing any decrypted bytes. */
+    internal fun registerRestoreReplacementTemp(context: Context, relativePath: String) {
+        require(relativePath.endsWith(".restore-tmp") && !relativePath.startsWith("/") &&
+            relativePath.split('/').none { it.isBlank() || it == "." || it == ".." }) {
+            "Invalid restore-owned temporary path."
+        }
+        val paths = readRestoreTempRegistry(context)
+        paths += relativePath
+        writeRestoreTempRegistry(context, paths)
+    }
+
+    private fun unregisterRestoreReplacementTemp(context: Context, relativePath: String) {
+        val paths = readRestoreTempRegistry(context)
+        if (paths.remove(relativePath)) writeRestoreTempRegistry(context, paths)
+    }
+
+    /** Remove only exact replacement paths registered by this restore; preserve all unknown siblings. */
+    internal fun cleanupRestoreReplacementTemps(
+        context: Context,
+        syncDirectory: (File) -> Unit = ::syncRestoreDirectory
+    ) {
+        val registry = restoreTempRegistry(context)
+        val rawRoot = context.filesDir.toPath().toAbsolutePath().normalize()
+        if (Files.isSymbolicLink(rawRoot) ||
+            !Files.isDirectory(rawRoot, LinkOption.NOFOLLOW_LINKS)
+        ) {
+            throw IOException("Корневой каталог данных приложения заменён ссылкой или не является каталогом.")
+        }
+        val root = rawRoot
+        val paths = readRestoreTempRegistry(context)
+        paths.forEach { relative ->
+            if (!relative.endsWith(".restore-tmp") || relative.startsWith("/") ||
+                relative.split('/').any { it.isBlank() || it == "." || it == ".." }
+            ) {
+                throw IOException("Реестр восстановления содержит недопустимый путь.")
+            }
+            val target = root.resolve(relative).normalize()
+            ensureNoSymlinkPathComponents(root, target)
+            if (!target.startsWith(root) || target == root) {
+                throw IOException("Путь временного файла восстановления выходит за каталог данных приложения.")
+            }
+            val targetAttributes = readAttributesOrNull(target)
+            if (targetAttributes != null) {
+                if (Files.isSymbolicLink(target) || !targetAttributes.isRegularFile) {
+                    throw IOException("Зарегистрированный временный файл восстановления заменён ссылкой или каталогом: $relative")
+                }
+                Files.delete(target)
+            }
+            // Keep the registry entry until the parent directory deletion is durable.
+            // Inspection errors must not be mistaken for a missing parent or file.
+            val parent = target.parent
+            if (parent != null) {
+                val parentAttributes = readAttributesOrNull(parent)
+                if (parentAttributes != null) {
+                    if (Files.isSymbolicLink(parent) || !parentAttributes.isDirectory) {
+                        throw IOException("Каталог временного файла восстановления небезопасен: $parent")
+                    }
+                    syncDirectory(parent.toFile())
+                }
+            }
+        }
+        // Publish an empty durable registry instead of unlinking the last recovery
+        // indicator. If the parent fsync fails, the empty registry remains a retryable,
+        // known-clean state; non-empty entries continue to gate Core.
+        writeRestoreTempRegistry(context, emptySet())
+        syncDirectory(context.noBackupFilesDir)
+        if (readRestoreTempRegistry(context).isNotEmpty()) {
+            throw IOException("Реестр временных файлов восстановления не очищен.")
+        }
+    }
+
+    private fun readAttributesOrNull(path: Path): BasicFileAttributes? = try {
+        Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+    } catch (_: NoSuchFileException) {
+        null
+    } catch (error: Exception) {
+        throw IOException("Не удалось проверить путь временного файла восстановления: $path", error)
+    }
+
+    private fun ensureNoSymlinkPathComponents(root: Path, target: Path) {
+        val normalizedRoot = root.toAbsolutePath().normalize()
+        val normalizedTarget = target.toAbsolutePath().normalize()
+        if (!normalizedTarget.startsWith(normalizedRoot) || normalizedTarget == normalizedRoot) {
+            throw IOException("Путь временного файла восстановления выходит за каталог данных приложения.")
+        }
+        var current = normalizedRoot
+        for (component in normalizedRoot.relativize(normalizedTarget)) {
+            current = current.resolve(component)
+            if (Files.isSymbolicLink(current)) {
+                throw IOException("Путь временного файла восстановления содержит символическую ссылку: " + current)
+            }
+            if (current != normalizedTarget && Files.exists(current, LinkOption.NOFOLLOW_LINKS) &&
+                !Files.isDirectory(current, LinkOption.NOFOLLOW_LINKS)
+            ) {
+                throw IOException("Промежуточный компонент пути восстановления не является каталогом: " + current)
+            }
+        }
+    }
+
+    private fun restoreTempRegistry(context: Context): File =
+        File(context.noBackupFilesDir, RESTORE_TEMP_REGISTRY)
+
+    private fun readRestoreTempRegistry(context: Context): MutableSet<String> =
+        readRestoreTempRegistry(restoreTempRegistry(context))
+
+    private fun readRestoreTempRegistry(registry: File): MutableSet<String> {
+        val path = registry.toPath()
+        val attributes = try {
+            Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+        } catch (_: NoSuchFileException) {
+            return linkedSetOf()
+        } catch (error: Exception) {
+            throw IOException("Не удалось проверить реестр временных файлов восстановления.", error)
+        }
+        if (attributes.isSymbolicLink || !attributes.isRegularFile) {
+            throw IOException("Реестр временных файлов восстановления небезопасен.")
+        }
+        return try {
+            val bytes = ByteArrayOutputStream()
+            Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS).use { input ->
+                val buffer = ByteArray(8 * 1024)
+                var total = 0
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    total += count
+                    if (total > MAX_RESTORE_TEMP_REGISTRY_BYTES) {
+                        throw IOException("Реестр временных файлов восстановления превышает допустимый размер.")
+                    }
+                    bytes.write(buffer, 0, count)
+                }
+            }
+            val json = JSONObject(String(bytes.toByteArray(), Charsets.UTF_8))
+            if (json.optInt("format", -1) != RESTORE_TEMP_REGISTRY_FORMAT) {
+                throw IOException("Неподдерживаемая версия реестра временных файлов восстановления.")
+            }
+            val array = json.optJSONArray("paths")
+                ?: throw IOException("Реестр временных файлов восстановления повреждён.")
+            linkedSetOf<String>().apply {
+                for (index in 0 until array.length()) {
+                    val value = array.optString(index, "")
+                    if (value.isBlank() || !add(value)) {
+                        throw IOException("Реестр временных файлов восстановления содержит повторный или пустой путь.")
+                    }
+                }
+            }
+        } catch (failure: Exception) {
+            if (failure is IOException) throw failure
+            throw IOException("Не удалось прочитать реестр временных файлов восстановления.", failure)
+        }
+    }
+
+    private fun writeRestoreTempRegistry(context: Context, paths: Set<String>) {
+        val registry = restoreTempRegistry(context)
+        val parent = checkNotNull(registry.parentFile)
+        if (Files.exists(registry.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+            (Files.isSymbolicLink(registry.toPath()) ||
+                !Files.isRegularFile(registry.toPath(), LinkOption.NOFOLLOW_LINKS))
+        ) {
+            throw IOException("Реестр временных файлов восстановления небезопасен.")
+        }
+        val json = JSONObject().put("format", RESTORE_TEMP_REGISTRY_FORMAT)
+            .put("paths", JSONArray(paths.toList()))
+        val temporary = File.createTempFile(".glafira-restore-registry-", ".tmp", parent)
+        try {
+            FileOutputStream(temporary).use { output ->
+                output.write(json.toString().toByteArray(Charsets.UTF_8))
+                output.fd.sync()
+            }
+            Files.move(
+                temporary.toPath(),
+                registry.toPath(),
+                StandardCopyOption.ATOMIC_MOVE,
+                StandardCopyOption.REPLACE_EXISTING
+            )
+            syncRestoreDirectory(parent)
+        } finally {
+            if (temporary.exists()) temporary.delete()
+        }
+    }
+
+    private fun syncRestoreDirectory(directory: File) {
+        val descriptor = android.system.Os.open(directory.absolutePath, android.system.OsConstants.O_RDONLY, 0)
+        try {
+            android.system.Os.fsync(descriptor)
+        } finally {
+            android.system.Os.close(descriptor)
+        }
+    }
+
+    private fun applyStaged(context: Context, files: List<StagedFile>, safePreferences: JSONObject) {
         val targetRoot = context.filesDir.canonicalFile
         val restoredPaths = files.map { it.relativePath }.toSet()
-        val changedPaths = linkedSetOf<String>()
 
         // Restore an exact snapshot: files created after the selected backup must not survive it.
         files.forEach { staged ->
+            require(!isLocalOnlyProtectedPath(staged.relativePath)) {
+                "Обычный архив не может заменять локальное хранилище паролей."
+            }
             val target = File(targetRoot, staged.relativePath).canonicalFile
             require(target.path.startsWith(targetRoot.path + File.separator)) { "Недопустимый путь в архиве." }
             target.parentFile?.mkdirs()
             val replacement = File(target.parentFile, target.name + ".restore-tmp")
-            staged.file.copyTo(replacement, overwrite = true)
-            if (target.exists() && !target.delete()) {
-                replacement.delete()
-                throw IllegalStateException("Не удалось заменить файл ${staged.relativePath}")
+            val replacementRelative = replacement.relativeTo(targetRoot).invariantSeparatorsPath
+            var replacementCreated = false
+            var registryEntryCreated = false
+            var primaryFailure: Exception? = null
+            try {
+                if (Files.exists(replacement.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                    throw IOException("Временный файл восстановления уже существует и не принадлежит текущей операции: $replacementRelative")
+                }
+                registerRestoreReplacementTemp(context, replacementRelative)
+                registryEntryCreated = true
+                FileOutputStream(
+                    replacement,
+                    false
+                ).use { output ->
+                    // Sync the exact archive-mutated file while its write handle is open;
+                    // do not reopen unrelated files merely to force their contents.
+                    replacementCreated = true
+                    staged.file.inputStream().use { input -> input.copyTo(output) }
+                    output.fd.sync()
+                }
+                if (target.exists() && !target.delete()) {
+                    throw IllegalStateException("Не удалось заменить файл ${staged.relativePath}")
+                }
+                if (!replacement.renameTo(target)) {
+                    throw IllegalStateException("Не удалось восстановить файл ${staged.relativePath}")
+                }
+                replacementCreated = false
+                syncRestoreDirectory(checkNotNull(target.parentFile))
+                unregisterRestoreReplacementTemp(context, replacementRelative)
+                registryEntryCreated = false
+            } catch (failure: Exception) {
+                primaryFailure = failure
+                throw failure
+            } finally {
+                if (replacementCreated && Files.exists(replacement.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                    try {
+                        Files.delete(replacement.toPath())
+                        replacementCreated = false
+                    } catch (cleanup: Exception) {
+                        val primary = primaryFailure
+                        if (primary != null) primary.addSuppressed(cleanup) else throw cleanup
+                    }
+                }
+                if (registryEntryCreated && !replacementCreated) {
+                    try {
+                        val parent = replacement.parentFile
+                        if (parent != null && Files.isDirectory(parent.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+                            !Files.isSymbolicLink(parent.toPath())
+                        ) {
+                            syncRestoreDirectory(parent)
+                        }
+                        unregisterRestoreReplacementTemp(context, replacementRelative)
+                    } catch (cleanup: Exception) {
+                        val primary = primaryFailure
+                        if (primary != null) primary.addSuppressed(cleanup) else throw cleanup
+                    }
+                }
             }
-            if (!replacement.renameTo(target)) {
-                replacement.delete()
-                throw IllegalStateException("Не удалось восстановить файл ${staged.relativePath}")
-            }
-            changedPaths += staged.relativePath
         }
 
         context.filesDir.walkTopDown()
@@ -247,14 +520,15 @@ object BackupArchive {
                     "Обнаружен файл вне каталога данных приложения."
                 }
                 val relative = canonical.relativeTo(targetRoot).invariantSeparatorsPath
-                if (relative !in restoredPaths) {
-                    if (!existing.delete()) throw IllegalStateException("Не удалось удалить файл, отсутствующий в выбранной резервной копии: $relative")
-                    changedPaths += relative
+                if (!isLocalOnlyProtectedPath(relative) && relative !in restoredPaths) {
+                    if (!existing.delete()) {
+                        throw IllegalStateException("Не удалось удалить файл, отсутствующий в выбранной резервной копии: $relative")
+                    }
+                    existing.parentFile?.let(::syncRestoreDirectory)
                 }
             }
 
         restoreSafePreferences(context, safePreferences)
-        return changedPaths
     }
 
     private data class StagedFile(val relativePath: String, val file: File)
@@ -482,7 +756,14 @@ object BackupArchive {
             name.split("/").none { it == "." || it == ".." || it.isBlank() }) {
             "Обнаружен небезопасный путь в архиве."
         }
+        val relativePath = name.removePrefix("data/")
+        require(!isLocalOnlyProtectedPath(relativePath)) {
+            "Обычный архив не может содержать локальное хранилище паролей."
+        }
     }
+
+    private fun isLocalOnlyProtectedPath(relativePath: String): Boolean =
+        relativePath == LOCAL_ONLY_PASSWORD_VAULT_FILE
 
     /** Reject duplicate ZIP paths before staging; duplicate entries can otherwise shadow each other. */
     internal fun requireUniqueArchiveEntryName(names: MutableSet<String>, name: String) {
@@ -492,8 +773,11 @@ object BackupArchive {
     private fun collectFiles(root: File): List<File> {
         val result = mutableListOf<File>()
         root.walkTopDown().forEach { file ->
-            if (file.isFile && !file.name.startsWith("glafira-backup-") &&
-                !file.name.endsWith(".restore-tmp") && !file.name.endsWith(".tmp")) {
+            val relativePath = file.relativeTo(root).invariantSeparatorsPath
+            if (file.isFile && !isLocalOnlyProtectedPath(relativePath) &&
+                !file.name.startsWith("glafira-backup-") &&
+                !file.name.endsWith(".restore-tmp") && !file.name.endsWith(".tmp")
+            ) {
                 result.add(file)
             }
         }
