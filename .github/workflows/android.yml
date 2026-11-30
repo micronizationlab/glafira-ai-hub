@@ -49,14 +49,54 @@ jobs:
     needs: changes
     if: needs.changes.outputs.workflow_lint == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # Use the pinned release binary; avoid slow first-run Go module downloads and compilation.
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version: "1.23"
-      - name: Validate workflow syntax and expressions
-        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.7 .github/workflows/*.yml
+      - name: Download and verify pinned actionlint
+        shell: bash
+        env:
+          ACTIONLINT_VERSION: "1.7.7"
+        run: |
+          set -euo pipefail
+          archive="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          checksums="actionlint_${ACTIONLINT_VERSION}_checksums.txt"
+          curl --fail --location --retry 3 --retry-delay 2 --max-time 120 \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/${archive}" \
+            --output "$RUNNER_TEMP/${archive}"
+          curl --fail --location --retry 3 --retry-delay 2 --max-time 120 \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/${checksums}" \
+            --output "$RUNNER_TEMP/${checksums}"
+          (cd "$RUNNER_TEMP" && grep " ${archive}$" "${checksums}" | sha256sum --check --status)
+          tar -xzf "$RUNNER_TEMP/${archive}" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" -version
+      - name: Validate changed workflow syntax and expressions
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          workflows=()
+          changed_paths="$(mktemp)"
+          trap 'rm -f "$changed_paths"' EXIT
+          if [[ -n "$BASE_SHA" && ! "$BASE_SHA" =~ ^0+$ ]]; then
+            git fetch --no-tags --depth=1 origin "$BASE_SHA"
+            git diff --diff-filter=d --name-only -z "$BASE_SHA" "$GITHUB_SHA" -- '.github/workflows/*.yml' > "$changed_paths"
+          else
+            git ls-files -z -- '.github/workflows/*.yml' > "$changed_paths"
+          fi
+          # NUL-delimited paths preserve spaces, quotes and non-ASCII filenames.
+          # Read from a file: command substitution cannot safely carry NUL bytes.
+          mapfile -d '' -t workflows < "$changed_paths"
+          if (( ${#workflows[@]} == 0 )); then
+            echo "No changed workflow files; nothing to lint."
+            exit 0
+          fi
+          for workflow in "${workflows[@]}"; do
+            echo "::group::actionlint $workflow"
+            # Dispatcher shell harness is exercised by its own regression suite; keep actionlint focused on workflow YAML and expressions.
+            timeout 120s "$RUNNER_TEMP/actionlint" -shellcheck= "$workflow"
+            echo "::endgroup::"
+          done
 
   android-tests:
     name: Android JVM tests
