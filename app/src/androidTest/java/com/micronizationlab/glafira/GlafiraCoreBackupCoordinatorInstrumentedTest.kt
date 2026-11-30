@@ -632,7 +632,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
 
         ownerDirectory.listFiles { file ->
             file.name.startsWith("glafira-test-key-owner-")
-        }.orEmpty().forEach { marker ->
+        }.orEmpty().sortedBy { if (it.name.endsWith("-primary")) 1 else 0 }.forEach { marker ->
             if (!Files.isRegularFile(marker.toPath(), LinkOption.NOFOLLOW_LINKS)) return@forEach
             val markerName = marker.name.removePrefix("glafira-test-key-owner-")
             val kind = when {
@@ -669,12 +669,20 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 else if (root.exists()) {
                     if (!Files.isDirectory(root.toPath(), LinkOption.NOFOLLOW_LINKS)) preserve = true
                     val rootOwner = fixtureRootOwnerMarker(root)
-                    if (rootOwner.exists() && (
-                        !rootOwner.isFile || Files.isSymbolicLink(rootOwner.toPath()) ||
+                    if (existsNoFollowOrFail(rootOwner.toPath()) && (
+                        !Files.isRegularFile(rootOwner.toPath(), LinkOption.NOFOLLOW_LINKS) ||
                             rootOwner.readText(Charsets.UTF_8) != "$runId\n$primaryAlias"
                     )) preserve = true
-                    if (File(root, "no-backup/glafira-restore-journal").exists() ||
-                        File(root, "no-backup/glafira-backup-instrumentation-owner").exists()
+                    val noBackup = File(root, "no-backup")
+                    val journal = File(noBackup, "glafira-restore-journal")
+                    val recoveryOwner = File(noBackup, "glafira-backup-instrumentation-owner")
+                    if (Files.isSymbolicLink(noBackup.toPath()) ||
+                        (existsNoFollowOrFail(noBackup.toPath()) &&
+                            !Files.isDirectory(noBackup.toPath(), LinkOption.NOFOLLOW_LINKS)) ||
+                        Files.isSymbolicLink(journal.toPath()) ||
+                        Files.isSymbolicLink(recoveryOwner.toPath()) ||
+                        existsNoFollowOrFail(journal.toPath()) ||
+                        existsNoFollowOrFail(recoveryOwner.toPath())
                     ) preserve = true
                 }
             }
@@ -708,12 +716,20 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             ) return@forEach
             val rootOwner = fixtureRootOwnerMarker(root)
             val primaryAlias = "glafira_test_rollback_" + runId.replace("-", "")
-            if (rootOwner.exists() && (
-                !rootOwner.isFile || Files.isSymbolicLink(rootOwner.toPath()) ||
+            if (existsNoFollowOrFail(rootOwner.toPath()) && (
+                !Files.isRegularFile(rootOwner.toPath(), LinkOption.NOFOLLOW_LINKS) ||
                     rootOwner.readText(Charsets.UTF_8) != "$runId\n$primaryAlias"
             )) return@forEach
-            if (File(root, "no-backup/glafira-restore-journal").exists() ||
-                File(root, "no-backup/glafira-backup-instrumentation-owner").exists()
+            val noBackup = File(root, "no-backup")
+            val journal = File(noBackup, "glafira-restore-journal")
+            val recoveryOwner = File(noBackup, "glafira-backup-instrumentation-owner")
+            if (Files.isSymbolicLink(noBackup.toPath()) ||
+                (existsNoFollowOrFail(noBackup.toPath()) &&
+                    !Files.isDirectory(noBackup.toPath(), LinkOption.NOFOLLOW_LINKS)) ||
+                Files.isSymbolicLink(journal.toPath()) ||
+                Files.isSymbolicLink(recoveryOwner.toPath()) ||
+                existsNoFollowOrFail(journal.toPath()) ||
+                existsNoFollowOrFail(recoveryOwner.toPath())
             ) return@forEach
             if (ownerDirectory.listFiles { it ->
                     it.name.startsWith("glafira-test-key-owner-$runId-")
