@@ -92,6 +92,8 @@ class ProjectSelectorSmokeTest {
     fun homeProjectPickerShowsReadableNamesAndSwitchesBuiltInWorkspaces() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
+        // Reject orphaned recovery replacement temps before mutating project or preference fixtures.
+        assertNoRestoreReplacementTempsForUiLaunch(context)
         deletedProjectStore(context.filesDir).write(emptySet())
         saveProjects(context, defaultProjects())
         assertTrue(
