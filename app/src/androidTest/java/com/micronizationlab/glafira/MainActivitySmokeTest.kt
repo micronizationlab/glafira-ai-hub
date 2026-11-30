@@ -15,6 +15,7 @@ import androidx.test.uiautomator.StaleObjectException
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -138,8 +139,13 @@ class MainActivitySmokeTest {
             ApplicationInfo(super.getApplicationInfo()).apply { dataDir = root.absolutePath }
     }
 
-    private inline fun <T> withIsolatedDiagnosticContext(
+    private fun <T> withIsolatedDiagnosticContext(
         base: Context,
+        cleanup: (File) -> Unit = { root ->
+            if (root.exists()) check(root.deleteRecursively()) {
+                "Could not remove the exclusively owned diagnostic fixture."
+            }
+        },
         block: (Context) -> T
     ): T {
         val root = Files.createTempDirectory(base.cacheDir.toPath(), "glafira-ui-diagnostic-").toFile()
@@ -151,9 +157,7 @@ class MainActivitySmokeTest {
             throw failure
         } finally {
             try {
-                if (root.exists()) check(root.deleteRecursively()) {
-                    "Could not remove the exclusively owned diagnostic fixture."
-                }
+                cleanup(root)
             } catch (cleanupFailure: Throwable) {
                 if (primaryFailure != null) primaryFailure!!.addSuppressed(cleanupFailure)
                 else throw cleanupFailure
@@ -639,6 +643,37 @@ class MainActivitySmokeTest {
         assertEquals("The test must change the value before checking restoration",
             originalBiometric, preferences.getBoolean("biometric_enabled", false))
         assertEquals("Restoration must also preserve whether the preference existed",
+            originalBiometricPresent, preferences.contains("biometric_enabled"))
+    }
+
+    @Test
+    fun diagnosticFixtureCleanupFailurePreservesPrimaryFailureAndBiometricPreference() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val preferences = context.getSharedPreferences("glafira_prefs", Context.MODE_PRIVATE)
+        val primary = IllegalStateException("injected diagnostic body failure")
+        val failure = assertThrows(IllegalStateException::class.java) {
+            withBiometricPreference(context, !originalBiometric) {
+                withIsolatedDiagnosticContext(
+                    context,
+                    cleanup = { root ->
+                        if (root.exists()) check(root.deleteRecursively())
+                        throw IOException("injected fixture cleanup failure")
+                    }
+                ) {
+                    throw primary
+                }
+            }
+        }
+        assertSame("Cleanup must not replace the original diagnostic failure", primary, failure)
+        assertTrue(
+            "Fixture cleanup failure must remain attached as suppressed evidence",
+            failure.suppressed.any {
+                it is IOException && it.message == "injected fixture cleanup failure"
+            }
+        )
+        assertEquals("The original biometric value must be restored after cleanup failure",
+            originalBiometric, preferences.getBoolean("biometric_enabled", false))
+        assertEquals("The original biometric preference presence must be restored",
             originalBiometricPresent, preferences.contains("biometric_enabled"))
     }
 
