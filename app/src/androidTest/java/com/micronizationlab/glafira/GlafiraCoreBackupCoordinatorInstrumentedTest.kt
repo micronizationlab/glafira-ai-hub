@@ -224,10 +224,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             createdFixtureStagingRoot = true
             writeFixtureRootOwnerMarker(testRunId, fixtureStagingRoot, rollbackCipher.keyAlias)
             testRoot = File(appContext.cacheDir, "glafira-backup-test-$testRunId")
-            check(!testRoot.exists() && !Files.isSymbolicLink(testRoot.toPath())) {
-                "Refusing to replace an existing backup fixture root."
-            }
-            check(fixtureStagingRoot.renameTo(testRoot)) { "Could not atomically publish the owned backup fixture directory." }
+            publishFixtureDirectory(fixtureStagingRoot, testRoot)
             createdFixtureStagingRoot = false
             createdFixtureRoot = true
             syncMarkerDirectory(appContext.cacheDir)
@@ -567,16 +564,37 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
 
     private fun writeFixtureRootOwnerMarker(runId: String, root: File, alias: String) {
         val marker = fixtureRootOwnerMarker(root)
-        check(marker.createNewFile()) { "Fixture root ownership marker already exists." }
+        val temporary = File(root, ".fixture.owner.$runId.tmp")
+        check(!existsNoFollowOrFail(marker.toPath())) { "Fixture root ownership marker already exists." }
+        check(!existsNoFollowOrFail(temporary.toPath())) { "Fixture root ownership temp already exists." }
         try {
-            FileOutputStream(marker, false).use { output ->
+            FileOutputStream(temporary, false).use { output ->
                 output.write("$runId\n$alias".toByteArray(Charsets.UTF_8))
                 output.fd.sync()
             }
+            try {
+                Files.move(temporary.toPath(), marker.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+            } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+                Files.move(temporary.toPath(), marker.toPath())
+            }
+            // Once published, retain the ownership record even if this directory fsync fails.
             syncMarkerDirectory(root)
         } catch (error: Throwable) {
-            if (marker.exists()) marker.delete()
+            try {
+                Files.deleteIfExists(temporary.toPath())
+            } catch (cleanup: Throwable) {
+                if (cleanup !== error) error.addSuppressed(cleanup)
+            }
             throw error
+        }
+    }
+
+    private fun publishFixtureDirectory(stagingRoot: File, targetRoot: File) {
+        check(!existsNoFollowOrFail(targetRoot.toPath()) && !Files.isSymbolicLink(targetRoot.toPath())) {
+            "Refusing to replace an existing backup fixture root."
+        }
+        check(stagingRoot.renameTo(targetRoot)) {
+            "Could not atomically publish the owned backup fixture directory."
         }
     }
 
@@ -687,7 +705,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         if (abandonedTemporaryMarkers.isNotEmpty()) syncMarkerDirectory(ownerDirectory)
         ownerDirectory.listFiles { file ->
             file.name.startsWith("glafira-test-key-owner-")
-        }.orEmpty().forEach { marker ->
+        }.orEmpty().sortedBy { if (it.name.endsWith("-primary")) 1 else 0 }.forEach { marker ->
             if (!Files.isRegularFile(marker.toPath(), LinkOption.NOFOLLOW_LINKS)) return@forEach
             val markerName = marker.name.removePrefix("glafira-test-key-owner-")
             val kind = when {
@@ -716,13 +734,15 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 if (!Files.isDirectory(root.toPath(), LinkOption.NOFOLLOW_LINKS)) return@forEach
                 val rootOwner = fixtureRootOwnerMarker(root)
                 if (!rootOwner.isFile || Files.isSymbolicLink(rootOwner.toPath()) ||
-                    rootOwner.readText(Charsets.UTF_8) != "$runId\n$expectedAlias"
+                    rootOwner.readText(Charsets.UTF_8) != "$runId\n$expected"
                 ) return@forEach
             }
             val noBackupDirectory = File(root, "no-backup")
             val journal = File(noBackupDirectory, "glafira-restore-journal")
             val recoveryOwner = File(noBackupDirectory, "glafira-backup-instrumentation-owner")
             if (Files.isSymbolicLink(noBackupDirectory.toPath()) ||
+                (existsNoFollowOrFail(noBackupDirectory.toPath()) &&
+                    !Files.isDirectory(noBackupDirectory.toPath(), LinkOption.NOFOLLOW_LINKS)) ||
                 Files.isSymbolicLink(journal.toPath()) ||
                 Files.isSymbolicLink(recoveryOwner.toPath())
             ) return@forEach
@@ -760,6 +780,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             val journal = File(noBackupDirectory, "glafira-restore-journal")
             val recoveryOwner = File(noBackupDirectory, "glafira-backup-instrumentation-owner")
             if (Files.isSymbolicLink(noBackupDirectory.toPath()) ||
+                (existsNoFollowOrFail(noBackupDirectory.toPath()) &&
+                    !Files.isDirectory(noBackupDirectory.toPath(), LinkOption.NOFOLLOW_LINKS)) ||
                 Files.isSymbolicLink(journal.toPath()) ||
                 Files.isSymbolicLink(recoveryOwner.toPath())
             ) return@forEach
