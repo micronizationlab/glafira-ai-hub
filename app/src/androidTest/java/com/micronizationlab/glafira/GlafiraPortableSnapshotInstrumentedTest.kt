@@ -100,8 +100,13 @@ class GlafiraPortableSnapshotInstrumentedTest {
                 check(Files.isRegularFile(owner.toPath(), LinkOption.NOFOLLOW_LINKS) &&
                     !Files.isSymbolicLink(owner.toPath()) && owner.readText(Charsets.UTF_8) == ownerValue
                 ) { "Published portable owner directory has invalid ownership." }
-                check(!Files.exists(staging.toPath(), LinkOption.NOFOLLOW_LINKS)) {
-                    "Both portable owner directory and staging path exist; preserve both."
+                if (Files.exists(staging.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                    check(Files.isDirectory(staging.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+                        !Files.isSymbolicLink(staging.toPath())
+                    ) { "Interrupted portable owner staging path is unsafe." }
+                    check(staging.deleteRecursively()) {
+                        "Could not remove the reserved staging directory after final publication."
+                    }
                 }
             } else if (Files.exists(staging.toPath(), LinkOption.NOFOLLOW_LINKS)) {
                 check(Files.isDirectory(staging.toPath(), LinkOption.NOFOLLOW_LINKS) &&
@@ -202,6 +207,29 @@ class GlafiraPortableSnapshotInstrumentedTest {
     private fun task(id: String) = GlafiraTask(taskId = id, projectId = "portable-project",
         taskType = "project.read", payload = "payload-$id", origin = "owner",
         createdAtMillis = 1000, updatedAtMillis = 1000, idempotencyKey = "portable-$id")
+
+    @Test fun interruptedPortableOwnerDirectoryReservationReclaimsOnlyItsStagingPath() {
+        val runId = java.util.UUID.randomUUID().toString()
+        val parent = appContext.noBackupFilesDir
+        val directoryName = "glafira-backup-test-key-owners"
+        val ownerValue = "GLAFIRA_BACKUP_TEST_KEY_OWNERS_V1"
+        val reservation = File(parent, ".$directoryName.portable.reservation")
+        val stagingName = ".$directoryName.portable-staging-$runId"
+        val staging = File(parent, stagingName)
+        assertTrue(staging.mkdir())
+        File(staging, "partial-owner.tmp").writeText("incomplete")
+        reservation.writeText("$ownerValue\n$stagingName")
+        try {
+            val resolved = ensurePortableKeyOwnerDirectory(runId)
+            assertTrue(resolved.isDirectory)
+            assertTrue(File(resolved, "directory.owner").isFile)
+            assertFalse("The reservation's exact interrupted staging path is reclaimed", staging.exists())
+            assertFalse("The completed reservation is removed after recovery", reservation.exists())
+        } finally {
+            if (staging.exists()) staging.deleteRecursively()
+            if (reservation.exists()) reservation.delete()
+        }
+    }
 
     @Test fun portableSnapshotPreferencesNeverTouchInstalledApplicationSettings() {
         val installed = appContext.getSharedPreferences("glafira_prefs", Context.MODE_PRIVATE)
