@@ -324,6 +324,18 @@ class GlafiraPortableSnapshotInstrumentedTest {
         }
     }
 
+    @Test fun failedFixturePreferenceCommitDoesNotPublishUnpersistedValues() {
+        val blockedParent = File(context.cacheDir, "fixture-preferences-parent-file").apply {
+            writeText("not-a-directory")
+        }
+        val preferences = FixtureSharedPreferences(File(blockedParent, "glafira_prefs.bin"))
+        assertFalse("Persistence must fail when the parent path is not a directory",
+            preferences.edit().putString("uncommitted", "must-not-leak").commit())
+        assertFalse("Failed commits must not publish staged keys to fixture readers",
+            preferences.contains("uncommitted"))
+        assertNull(preferences.getString("uncommitted", null))
+    }
+
     @Test fun missingTablesAreRejectedBeforeAnyReplacement() {
         store.enqueue(task("unchanged"))
         val portable = GlafiraPortableCoreSnapshot(store)
