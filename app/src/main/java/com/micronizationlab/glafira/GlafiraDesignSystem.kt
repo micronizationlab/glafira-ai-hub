@@ -22,6 +22,7 @@ internal object GlafiraPalette {
     val onAction = Color(0xFFFFFFFF)
     val canvas = Color(0xFFF3F6F0)
     val panel = Color(0xFFFFFFFF)
+    val groupHeader = Color(0xFFE8F1E4)
     val raised = Color(0xFFFFFFFF)
     val textPrimary = Color(0xFF182019)
     val textSecondary = Color(0xFF59645B)
@@ -42,6 +43,8 @@ internal fun GlafiraTheme(content: @Composable () -> Unit) {
             onPrimary = GlafiraPalette.onAction,
             secondary = GlafiraPalette.brand,
             onSecondary = GlafiraPalette.textPrimary,
+            tertiary = GlafiraPalette.action,
+            onTertiary = GlafiraPalette.onAction,
             background = GlafiraPalette.canvas,
             onBackground = GlafiraPalette.textPrimary,
             surface = GlafiraPalette.panel,
