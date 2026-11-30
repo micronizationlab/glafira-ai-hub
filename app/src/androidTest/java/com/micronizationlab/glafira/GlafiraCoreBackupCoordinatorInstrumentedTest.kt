@@ -68,9 +68,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             pauseContexts += context
             if (failPauseForRestoreCount > 0) {
                 failPauseForRestoreCount--
-                val action = beforePauseForRestoreFailureAction
-                beforePauseForRestoreFailureAction = null
-                action?.invoke()
+                beforePauseForRestoreFailureAction?.invoke()
                 throw IOException("injected pause failure after restore")
             }
         }
