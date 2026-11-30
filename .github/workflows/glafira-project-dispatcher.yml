@@ -132,6 +132,7 @@ jobs:
           fetch_graphql_pages() {
             seen_cursors_file="$(mktemp "$RUNNER_TEMP/glafira-open-prs-cursors.XXXXXX")" || {
               echo "UNKNOWN: cannot allocate GraphQL cursor ledger." >&2
+              graphql_failure_kind="local"
               return 1
             }
             local cursor=""
@@ -147,6 +148,7 @@ jobs:
                   :
                 else
                   gh_status=$?
+                  graphql_failure_kind="transport"
                   return "$gh_status"
                 fi
               else
@@ -154,10 +156,15 @@ jobs:
                   :
                 else
                   gh_status=$?
+                  graphql_failure_kind="transport"
                   return "$gh_status"
                 fi
               fi
-              printf '%s\n' "$page_response" >> "$pages_file"
+              if ! printf '%s\n' "$page_response" >> "$pages_file"; then
+                echo "UNKNOWN: could not persist a fetched GraphQL page; inventory is incomplete." >&2
+                graphql_failure_kind="local"
+                return 1
+              fi
               if jq -s -e '
                 length == 1
                 and (.[0].errors // []) == []
@@ -175,7 +182,8 @@ jobs:
               else
                 validation_detail="$(redacted_detail "$validation_error")"
                 printf 'UNKNOWN: GraphQL page validation failed; no subsequent cursor was requested. %s\n' \
-                  "\${validation_detail:-jq rejected the page without stderr.}" >&2
+                  "${validation_detail:-jq rejected the page without stderr.}" >&2
+                graphql_failure_kind="validation"
                 return 1
               fi
               has_next="$(jq -r '.data.repository.pullRequests.pageInfo.hasNextPage' <<< "$page_response")"
@@ -183,21 +191,29 @@ jobs:
               if [[ -n "$next_cursor" ]]; then
                 if grep -Fqx -- "$next_cursor" "$seen_cursors_file"; then
                   echo "UNKNOWN: GraphQL pagination repeated a previously seen cursor; inventory is incomplete." >&2
+                graphql_failure_kind="validation"
                   return 1
                 fi
-                printf '%s\n' "$next_cursor" >> "$seen_cursors_file"
+                if ! printf '%s\n' "$next_cursor" >> "$seen_cursors_file"; then
+                  echo "UNKNOWN: could not persist the GraphQL cursor ledger; inventory is incomplete." >&2
+                  graphql_failure_kind="local"
+                  return 1
+                fi
               fi
               if [[ "$has_next" == "false" ]]; then
                 return 0
               fi
               if [[ -z "$next_cursor" ]]; then
                 echo "UNKNOWN: GraphQL pagination requested another page without a usable cursor." >&2
+                graphql_failure_kind="validation"
                 return 1
               fi
               cursor="$next_cursor"
             done
             echo "UNKNOWN: GraphQL pagination exceeded the bounded 100-page limit." >&2
+                graphql_failure_kind="validation"
             return 1
+          graphql_failure_kind=""
           }
 
           if fetch_graphql_pages; then
@@ -278,7 +294,13 @@ jobs:
               exit 1
             fi
           else
-            gh_status=$?
+            fetch_status=$?
+            if [[ "$graphql_failure_kind" == "transport" ]]; then
+              graphql_detail="$(redacted_detail "$graphql_error")"
+              printf 'UNKNOWN: GraphQL cursor-based open-PR request failed (gh exit %s); REST offset fallback is disabled. %s\n' \
+                "$fetch_status" "${graphql_detail:-No GraphQL stderr was captured.}" >&2
+            fi
+            exit 1
             graphql_detail="$(redacted_detail "$graphql_error")"
             printf 'UNKNOWN: GraphQL cursor-based open-PR request failed (gh exit %s); REST offset fallback is disabled. %s\n' \
               "$gh_status" "${graphql_detail:-No GraphQL stderr was captured.}" >&2
