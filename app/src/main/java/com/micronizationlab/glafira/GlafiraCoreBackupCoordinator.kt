@@ -6,6 +6,9 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.nio.file.NoSuchFileException
+import java.nio.file.Path
+import java.nio.file.attribute.BasicFileAttributes
 import java.util.UUID
 
 /** Runtime boundary used by backup maintenance. The production implementation pauses pending delivery and the Core runtime. Only tests that explicitly inject fixture-local hooks bypass those production side effects; tests using the public two-argument constructor still exercise the real pause behavior. */
@@ -241,15 +244,19 @@ class GlafiraCoreBackupCoordinator internal constructor(
 
     private fun recoverInterruptedRestore(passphrase: CharArray, onCommitted: () -> Unit = {}) {
         cleanupStaleDecryptedRollbackSnapshots()
-        val cleanupPendingPath = cleanupPendingMarker.toPath()
-        val cleanupPendingExists = Files.exists(cleanupPendingPath, LinkOption.NOFOLLOW_LINKS)
-        if (!cleanupPendingExists && !Files.notExists(cleanupPendingPath, LinkOption.NOFOLLOW_LINKS)) {
-            throw IOException("Не удалось определить состояние маркера незавершённой очистки; Core заблокирован.")
+        val cleanupPendingExists = when (pathPresenceNoFollow(cleanupPendingMarker.toPath())) {
+            PathPresence.PRESENT -> true
+            PathPresence.ABSENT -> false
+            PathPresence.UNKNOWN -> throw IOException(
+                "Не удалось определить состояние маркера незавершённой очистки; Core заблокирован."
+            )
         }
-        val journalPathForProbe = journal.toPath()
-        val journalExistsForProbe = Files.exists(journalPathForProbe, LinkOption.NOFOLLOW_LINKS)
-        if (!journalExistsForProbe && !Files.notExists(journalPathForProbe, LinkOption.NOFOLLOW_LINKS)) {
-            throw IOException("Не удалось определить состояние каталога журнала восстановления; Core заблокирован.")
+        val journalExistsForProbe = when (pathPresenceNoFollow(journal.toPath())) {
+            PathPresence.PRESENT -> true
+            PathPresence.ABSENT -> false
+            PathPresence.UNKNOWN -> throw IOException(
+                "Не удалось определить состояние каталога журнала восстановления; Core заблокирован."
+            )
         }
         if (!journalExistsForProbe && cleanupPendingExists) {
             clearCleanupPendingMarker()
@@ -677,25 +684,32 @@ class GlafiraCoreBackupCoordinator internal constructor(
         // Marker durability is re-confirmed by fsyncing its exact journal directory
         // whenever a committed marker is observed, including from a fresh coordinator.
 
+        private enum class PathPresence { PRESENT, ABSENT, UNKNOWN }
+
+        private fun pathPresenceNoFollow(path: Path): PathPresence = try {
+            Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+            PathPresence.PRESENT
+        } catch (_: NoSuchFileException) {
+            PathPresence.ABSENT
+        } catch (_: Exception) {
+            PathPresence.UNKNOWN
+        }
+
         fun hasInterruptedRestore(context: Context): Boolean {
             val app = context.applicationContext
             val journal = File(app.noBackupFilesDir, JOURNAL_DIRECTORY)
-            val journalPath = journal.toPath()
-            if (Files.exists(journalPath, LinkOption.NOFOLLOW_LINKS) &&
-                (Files.isSymbolicLink(journalPath) ||
-                    !Files.isDirectory(journalPath, LinkOption.NOFOLLOW_LINKS))
-            ) return true
+            if (pathPresenceNoFollow(journal.toPath()) != PathPresence.ABSENT) return true
             val marker = File(journal, JOURNAL_MARKER)
             val committed = File(journal, COMMITTED_MARKER)
             val cleanupPending = File(app.noBackupFilesDir, CLEANUP_PENDING_MARKER)
-            if (Files.exists(marker.toPath(), LinkOption.NOFOLLOW_LINKS) ||
-                Files.exists(committed.toPath(), LinkOption.NOFOLLOW_LINKS) ||
-                Files.exists(cleanupPending.toPath(), LinkOption.NOFOLLOW_LINKS)
+            if (pathPresenceNoFollow(marker.toPath()) != PathPresence.ABSENT ||
+                pathPresenceNoFollow(committed.toPath()) != PathPresence.ABSENT ||
+                pathPresenceNoFollow(cleanupPending.toPath()) != PathPresence.ABSENT
             ) return true
             val stale = app.cacheDir.listFiles { file ->
                 file.name.startsWith("glafira-rollback-recovery-") && file.name.endsWith(".tmp")
-            }.orEmpty()
-            return stale.any { it.exists() && !it.delete() }
+            } ?: return true
+            return stale.any { pathPresenceNoFollow(it.toPath()) != PathPresence.ABSENT && !it.delete() }
         }
     }
 }

@@ -2,6 +2,7 @@ package com.micronizationlab.glafira
 
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.pm.ApplicationInfo
 import android.database.DatabaseErrorHandler
 import android.database.sqlite.SQLiteDatabase
 import android.util.Base64
@@ -35,6 +36,9 @@ class GlafiraPortableSnapshotInstrumentedTest {
         private val noBackup = File(root, "no-backup").apply { mkdirs() }
         private val cache = File(root, "cache").apply { mkdirs() }
         override fun getApplicationContext(): Context = this
+        override fun getApplicationInfo(): ApplicationInfo =
+            ApplicationInfo(super.getApplicationInfo()).apply { dataDir = root.absolutePath }
+        override fun getDataDir(): File = root
         override fun getDatabasePath(name: String): File = File(databases, name)
         override fun openOrCreateDatabase(name: String, mode: Int, factory: SQLiteDatabase.CursorFactory?, errorHandler: DatabaseErrorHandler?): SQLiteDatabase =
             SQLiteDatabase.openDatabase(getDatabasePath(name).absolutePath, factory, SQLiteDatabase.CREATE_IF_NECESSARY, errorHandler)
@@ -45,11 +49,13 @@ class GlafiraPortableSnapshotInstrumentedTest {
         override fun getCacheDir(): File = cache
         // Keep the production preference name, but namespace its backing file per fixture.
         // BackupArchive.restoreSafePreferences must never mutate the installed app's settings.
-        private fun fixturePreferenceName(name: String) = "glafira_fixture_${root.name}_$name"
-        override fun getSharedPreferences(name: String, mode: Int) =
-            baseContext.getSharedPreferences(fixturePreferenceName(name), mode)
-        override fun deleteSharedPreferences(name: String): Boolean =
-            baseContext.deleteSharedPreferences(fixturePreferenceName(name))
+        private val preferences = java.util.concurrent.ConcurrentHashMap<String, FixtureSharedPreferences>()
+        override fun getSharedPreferences(name: String, mode: Int): android.content.SharedPreferences =
+            preferences.computeIfAbsent(name) { FixtureSharedPreferences(File(root, "shared_prefs/$name.fixture")) }
+        override fun deleteSharedPreferences(name: String): Boolean {
+            preferences.remove(name)
+            return File(root, "shared_prefs/$name.fixture").delete()
+        }
     }
 
     private var fixturePauseCalls = 0

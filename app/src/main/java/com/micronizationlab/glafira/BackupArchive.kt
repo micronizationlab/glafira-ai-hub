@@ -217,10 +217,14 @@ object BackupArchive {
 
     private fun applyStaged(context: Context, files: List<StagedFile>, safePreferences: JSONObject) {
         val targetRoot = context.filesDir.canonicalFile
-        val restoredPaths = files.map { it.relativePath }.toSet()
+        val portableSnapshotPrefix = ".glafira-core-snapshot"
+        fun isPortableSnapshotPath(relativePath: String): Boolean =
+            relativePath == portableSnapshotPrefix || relativePath.startsWith("$portableSnapshotPrefix/")
 
-        // Restore an exact snapshot: files created after the selected backup must not survive it.
-        files.forEach { staged ->
+        val restoredPaths = files.map { it.relativePath }.filterNot(::isPortableSnapshotPath).toSet()
+
+        // Portable recovery staging has its own owner and lifecycle; never replace or sweep it.
+        files.filterNot { isPortableSnapshotPath(it.relativePath) }.forEach { staged ->
             val target = File(targetRoot, staged.relativePath).canonicalFile
             require(target.path.startsWith(targetRoot.path + File.separator)) { "Недопустимый путь в архиве." }
             target.parentFile?.mkdirs()
@@ -244,7 +248,7 @@ object BackupArchive {
                     "Обнаружен файл вне каталога данных приложения."
                 }
                 val relative = canonical.relativeTo(targetRoot).invariantSeparatorsPath
-                if (relative !in restoredPaths && !existing.delete()) {
+                if (!isPortableSnapshotPath(relative) && relative !in restoredPaths && !existing.delete()) {
                     throw IllegalStateException("Не удалось удалить файл, отсутствующий в выбранной резервной копии: $relative")
                 }
             }

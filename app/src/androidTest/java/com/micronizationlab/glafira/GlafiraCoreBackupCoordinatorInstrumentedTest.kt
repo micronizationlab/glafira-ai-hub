@@ -1,6 +1,7 @@
 package com.micronizationlab.glafira
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.pm.ApplicationInfo
 import android.content.SharedPreferences
 import android.system.Os
 import android.system.OsConstants
@@ -257,6 +258,9 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         private val databases = File(root, "databases").apply { mkdirs() }
         private val files = File(root, "files").apply { mkdirs() }; private val noBackup = File(root, "no-backup").apply { mkdirs() }; private val cache = File(root, "cache").apply { mkdirs() }
         override fun getApplicationContext(): Context = this
+        override fun getApplicationInfo(): ApplicationInfo =
+            ApplicationInfo(super.getApplicationInfo()).apply { dataDir = root.absolutePath }
+        override fun getDataDir(): File = root
         override fun getDatabasePath(name: String): File = File(databases, name)
         override fun openOrCreateDatabase(name: String, mode: Int, factory: android.database.sqlite.SQLiteDatabase.CursorFactory?, errorHandler: android.database.DatabaseErrorHandler?) =
             android.database.sqlite.SQLiteDatabase.openDatabase(
@@ -640,7 +644,15 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     fun uiSmokeResetRefusesProductionCleanupMarkerWithoutDeletingIt() {
         val marker = File(appContext.noBackupFilesDir, ".glafira-restore-cleanup.pending")
         val journal = File(appContext.noBackupFilesDir, "glafira-restore-journal")
+        val snapshot = File(appContext.filesDir, ".glafira-core-snapshot")
+        val registry = File(appContext.noBackupFilesDir, ".glafira-restore-temp-registry.json")
+        val stale = appContext.cacheDir.listFiles { file ->
+            file.name.startsWith("glafira-rollback-recovery-") && file.name.endsWith(".tmp")
+        } ?: error("Could not inspect smoke-reset cache.")
         assertFalse(journal.exists())
+        assertFalse(snapshot.exists())
+        assertFalse(registry.exists())
+        assertTrue(stale.none { it.exists() })
         val createdHere = !marker.exists()
         if (createdHere) marker.writeText("GLAFIRA_RESTORE_CLEANUP_PENDING_V1")
         val original = marker.readText(Charsets.UTF_8)
@@ -958,6 +970,33 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         } finally {
             archive.delete()
             passphrase.fill('\u0000')
+        }
+    }
+
+    @Test
+    fun successfulRestorePreservesUnexpectedPortableSnapshotOwnerData() = runBlocking {
+        val passphrase = disposablePassphrase()
+        val coordinator = isolatedCoordinator()
+        store.enqueue(task("portable-owner-source"))
+        val selectedArchive = coordinator.create(passphrase)
+        val snapshotDirectory = File(context.filesDir, ".glafira-core-snapshot")
+        val ownerFile = File(snapshotDirectory, "owner.bin")
+        try {
+            ownerFile.writeText("owner-data-created-after-backup")
+            store.enqueue(task("portable-owner-post-snapshot"))
+            val verification = coordinator.restore(selectedArchive, passphrase)
+            assertTrue("Selected archive restore is verified", verification.fileCount > 0)
+            assertTrue("Unexpected portable staging owner data is preserved", ownerFile.isFile)
+            assertEquals("owner-data-created-after-backup", ownerFile.readText())
+            assertFalse("The known portable export is cleaned after commit",
+                File(snapshotDirectory, "core-portable-v2.json").exists())
+            assertFalse("Unrelated staging data does not retain a committed journal",
+                File(context.noBackupFilesDir, "glafira-restore-journal").exists())
+            assertNotNull(store.getTask("portable-owner-source"))
+            assertNull(store.getTask("portable-owner-post-snapshot"))
+        } finally {
+            selectedArchive.delete()
+            passphrase.fill(0.toChar())
         }
     }
 
