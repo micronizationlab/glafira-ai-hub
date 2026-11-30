@@ -1445,6 +1445,48 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         }
     }
     @Test
+    fun emptyRestoreJournalStillBlocksCoreDispatch() {
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
+        check(journal.mkdir())
+        try {
+            assertTrue(
+                "An empty journal directory can be left by interrupted marker cleanup and must remain pending",
+                GlafiraCoreBackupCoordinator.hasInterruptedRestore(context)
+            )
+        } finally {
+            check(journal.delete())
+        }
+    }
+
+    @Test
+    fun rejectedRestoreDeletesKnownPlaintextExportButPreservesUnknownSnapshotSibling() = runBlocking {
+        val snapshotDirectory = File(context.filesDir, ".glafira-core-snapshot").apply { check(mkdir()) }
+        val export = File(context.filesDir, GlafiraPortableCoreSnapshot.PATH).apply {
+            writeText("decrypted portable snapshot")
+        }
+        val unknown = File(snapshotDirectory, "owner-inspection-data.bin").apply {
+            writeText("preserve unexpected staging")
+        }
+        val invalidArchive = File(context.cacheDir, "invalid-restore-archive.glb").apply {
+            writeText("not a valid encrypted archive")
+        }
+        val passphrase = "invalid-archive-cleanup-test".toCharArray()
+        try {
+            assertThrows(Exception::class.java) {
+                runBlocking { isolatedCoordinator().restore(invalidArchive, passphrase) }
+            }
+            assertFalse("Rejected restore must remove the recognized plaintext export", export.exists())
+            assertTrue("Unknown snapshot data must remain untouched", unknown.isFile)
+            assertTrue("Unknown snapshot data must retain its containing directory", snapshotDirectory.isDirectory)
+        } finally {
+            passphrase.fill('\u0000')
+            invalidArchive.delete()
+            unknown.delete()
+            snapshotDirectory.delete()
+        }
+    }
+
+    @Test
     fun restoreReportsSuccessWhenRecoveryResyncsCommitBeforeCleanupFailure() = runBlocking {
         val taskId = "commit-resync-before-cleanup"
         store.enqueue(task(taskId))
