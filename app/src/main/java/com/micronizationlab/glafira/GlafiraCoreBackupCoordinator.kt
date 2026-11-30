@@ -534,13 +534,12 @@ class GlafiraCoreBackupCoordinator internal constructor(
         syncDirectory(app.noBackupFilesDir)
     }
 
-    /** Returns true when journal recovery already performed portable-snapshot cleanup. */
     private fun recoverInterruptedRestore(
         passphrase: CharArray,
         onCommitted: () -> Unit = {},
         onSnapshotCleaned: () -> Unit = {},
         snapshotAlreadyDurable: Boolean = false
-    ): Boolean {
+    ) {
         if (pathExistsNoFollow(journal.toPath()) && Files.isSymbolicLink(journal.toPath())) {
             throw IOException("Обнаружена символическая ссылка вместо журнала восстановления; чтение и очистка остановлены.")
         }
@@ -580,7 +579,7 @@ class GlafiraCoreBackupCoordinator internal constructor(
                 onSnapshotCleaned = onSnapshotCleaned,
                 snapshotAlreadyDurable = snapshotAlreadyDurable
             )
-            return true
+            return
         }
         if (!pathExistsNoFollow(marker.toPath())) {
             if (pathExistsNoFollow(journal.toPath())) {
@@ -613,7 +612,7 @@ class GlafiraCoreBackupCoordinator internal constructor(
                         validateCommittedMarker()
                         onCommitted()
                         cleanupCommittedJournal(onSnapshotCleaned, snapshotAlreadyDurable)
-                        return true
+                        return
                     }
                     // The temp name is created only after rollback evidence and the pending marker
                     // have been removed. A partial regular temp therefore represents committed cleanup.
@@ -626,7 +625,7 @@ class GlafiraCoreBackupCoordinator internal constructor(
                     if (pathExistsNoFollow(File(app.filesDir, ".glafira-core-snapshot").toPath())) {
                         throw IOException("После committed cleanup остались данные снимка Core; Core заблокирован.")
                     }
-                    return true
+                    return
                 }
                 val expectedPreparationArtifacts = setOf(
                     safetyDatabase.name,
@@ -706,7 +705,7 @@ class GlafiraCoreBackupCoordinator internal constructor(
             if (pathExistsNoFollow(File(app.filesDir, ".glafira-core-snapshot").toPath())) {
                 throw IOException("В каталоге переносимого снимка Core остались данные; Core остаётся заблокирован для проверки.")
             }
-            return snapshotCleaned
+            return
         }
         require(
             Files.isRegularFile(safetyArchive.toPath(), LinkOption.NOFOLLOW_LINKS) &&
@@ -746,7 +745,7 @@ class GlafiraCoreBackupCoordinator internal constructor(
             runtimeHooks.pauseForRestore(app)
             checkpointDatabase()
             clearJournal(onSnapshotCleaned = onSnapshotCleaned)
-            return true
+            return
         } catch (error: Exception) {
             throw IllegalStateException("Не удалось проверить или восстановить safety snapshot. Core остаётся заблокирован до успешного отката.", error)
         } finally {
