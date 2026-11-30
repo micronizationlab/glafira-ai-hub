@@ -580,13 +580,14 @@ This checkpoint updates the live integration state after the previous Outbox/res
 
 ## WBS reservation — Android operational screens UX — 2026-11-25
 
-- **Work Item / WBS / parent:** `GLAFIRA-DESIGN-ANDROID-OPS-W01` / `1.11.1.2.2` / `1.11.1.2 — Android owner-facing information architecture`.
+- **Work Item / executable leaf / parent:** `GLAFIRA-DESIGN-ANDROID-OPS-W01` / leaf `1.11.1.2.2.1.1` — specify and validate Android operational screens / parent subtask `1.11.1.2.2.1` — Projects, Tasks, Settings and provider/voice operational UX / task `1.11.1.2.2` — Android operational screens UX.
 - **Tracker / umbrella:** issue #712 / design umbrella #672.
 - **Executor / reviewer:** GLAFIRA coordinator; owner review required before implementation.
 - **Branch / base:** `design/android-operational-screens-ux-stacked-20261125`, based on Android owner-workspace UX branch head `9408938907f7065a65f62d6232cffc9d52c211fe`; this is intentionally stacked on PR #714 to serialize append-only ledger updates.
 - **Exclusive deliverable:** `docs/design/ANDROID_OPERATIONAL_SCREENS_UX.md` only; this ledger reservation is recorded before the design document is created on this branch.
-- **Dependencies:** shared tokens #679 remain provisional; provider/model selector detail #680 is separate; primary Android workspace #711 is predecessor/stacked base.
+- **Dependencies:** executable workspace leaf `1.11.1.2.1.1.1` (#714) is the predecessor for navigation/context consistency; this PR remains stacked on #714 and must be retargeted to Main only after #714 is accepted. Shared tokens `1.11.1.1.1` (#679) gate final token adoption only, not text wireframes. Provider/model selector detail #680 remains a separate handoff.
 - **Scope:** owner-facing project list/detail, task queue/approvals, settings grouping, provider connection summary, voice/microphone permission education and disabled/error/recovery states, grounded in current Android screens.
 - **Out of scope:** Compose/Kotlin/runtime, Core queue semantics, provider integration, permission behavior, secrets, database, protocol, security or backup implementation changes.
+- **Numbered drafting / review procedure:** (1) inspect current Projects, Task Queue, Settings and provider/voice permission screens and record actual state/data boundaries; (2) draft the screen inventory and navigation handoffs; (3) specify approval, unknown-outcome, provider-unavailable, offline and OS-permission states separately; (4) add compact-phone, keyboard/inset and accessibility behavior; (5) mark unsupported actions as unavailable rather than promising implementation; (6) reconcile review findings and run Docs CI, Security Scan and Dispatcher on the exact head; (7) obtain independent review and owner acceptance.
 - **Acceptance:** screen inventories, state and action matrices, grouping/navigation, 360dp and keyboard behavior, approval scope visibility, reason-specific disabled/error explanations, accessible labels, owner decisions, exact-head docs/security CI, independent review and owner acceptance.
 - **Status:** RESERVED before design-document creation. No implementation or functional acceptance is claimed.
