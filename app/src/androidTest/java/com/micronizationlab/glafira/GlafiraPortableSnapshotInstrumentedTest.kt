@@ -240,7 +240,7 @@ class GlafiraPortableSnapshotInstrumentedTest {
         val staging = File(parent, stagingName).apply { check(mkdir()) }
         File(staging, "directory.owner").writeText(ownerValue)
         val reservation = File(parent, ".$directoryName.reservation").apply {
-            writeText("$ownerValue\\n$stagingName")
+            writeText("$ownerValue\n$stagingName")
         }
         val sibling = File(parent, "unrelated-sibling").apply { writeText("preserve-me") }
         try {
