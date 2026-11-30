@@ -28,7 +28,8 @@ import javax.crypto.spec.SecretKeySpec
 data class BackupVerification(
     val createdAt: String,
     val fileCount: Int,
-    val totalBytes: Long
+    val totalBytes: Long,
+    val recoveryRequired: Boolean = false
 )
 
 object BackupArchive {
@@ -171,7 +172,7 @@ object BackupArchive {
         }
     }
 
-    fun restore(context: Context, file: File, passphrase: CharArray, onFilesChanged: (Set<String>) -> Unit = {}): BackupVerification {
+    fun restore(context: Context, file: File, passphrase: CharArray): BackupVerification {
         // Keep a verified snapshot of the current state so a partial restore can be rolled back.
         val safetySnapshot = create(context, passphrase)
         val extracted = try {
@@ -185,8 +186,7 @@ object BackupArchive {
             require(extracted.appId == context.packageName) {
                 "Резервная копия создана для другого приложения."
             }
-            val changedPaths = applyStaged(context, extracted.files, extracted.safePreferences)
-            onFilesChanged(changedPaths)
+            applyStaged(context, extracted.files, extracted.safePreferences)
             return extracted.verification
         } catch (restoreError: Exception) {
             safetySnapshotCanBeDeleted = false
@@ -197,8 +197,7 @@ object BackupArchive {
                     extracted.files.map { it.relativePath }.filter { it !in safePaths }.forEach { relative ->
                         File(context.filesDir, relative).delete()
                     }
-                    val rollbackChangedPaths = applyStaged(context, rollback.files, rollback.safePreferences)
-                    onFilesChanged(rollbackChangedPaths)
+                    applyStaged(context, rollback.files, rollback.safePreferences)
                     safetySnapshotCanBeDeleted = true
                 } finally {
                     rollback.directory.deleteRecursively()
@@ -216,10 +215,9 @@ object BackupArchive {
         }
     }
 
-    private fun applyStaged(context: Context, files: List<StagedFile>, safePreferences: JSONObject): Set<String> {
+    private fun applyStaged(context: Context, files: List<StagedFile>, safePreferences: JSONObject) {
         val targetRoot = context.filesDir.canonicalFile
         val restoredPaths = files.map { it.relativePath }.toSet()
-        val changedPaths = linkedSetOf<String>()
 
         // Restore an exact snapshot: files created after the selected backup must not survive it.
         files.forEach { staged ->
@@ -236,7 +234,6 @@ object BackupArchive {
                 replacement.delete()
                 throw IllegalStateException("Не удалось восстановить файл ${staged.relativePath}")
             }
-            changedPaths += staged.relativePath
         }
 
         context.filesDir.walkTopDown()
@@ -247,14 +244,12 @@ object BackupArchive {
                     "Обнаружен файл вне каталога данных приложения."
                 }
                 val relative = canonical.relativeTo(targetRoot).invariantSeparatorsPath
-                if (relative !in restoredPaths) {
-                    if (!existing.delete()) throw IllegalStateException("Не удалось удалить файл, отсутствующий в выбранной резервной копии: $relative")
-                    changedPaths += relative
+                if (relative !in restoredPaths && !existing.delete()) {
+                    throw IllegalStateException("Не удалось удалить файл, отсутствующий в выбранной резервной копии: $relative")
                 }
             }
 
         restoreSafePreferences(context, safePreferences)
-        return changedPaths
     }
 
     private data class StagedFile(val relativePath: String, val file: File)

@@ -330,9 +330,9 @@ fun BackupSettingsSection() {
                                 withContext(Dispatchers.IO) {
                                     withCoreBackupCoordinator(context) { it.recover(recoveryPassphrase) }
                                 }
-                                status = "Откат завершён. Можно продолжить работу."
+                                status = "Обработка журнала восстановления завершена. Можно продолжить работу."
                             } catch (error: Exception) {
-                                status = "Ошибка отката: ${error.message}"
+                                status = "Ошибка обработки журнала восстановления: ${error.message}"
                             } finally {
                                 recoveryPassphrase.fill('\u0000')
                                 busy = false
@@ -385,24 +385,17 @@ fun BackupSettingsSection() {
                                             temp.outputStream().use { output -> input.copyTo(output) }
                                         } ?: error("Не удалось прочитать выбранный файл.")
                                         val verification = withCoreBackupCoordinator(context) { it.restore(temp, recoveryPassphrase) }
-                                        "Восстановлено: ${verification.fileCount} файлов из копии от ${verification.createdAt}."
+                                        "Восстановлено: ${verification.fileCount} файлов из копии от ${verification.createdAt}." +
+                                            if (verification.recoveryRequired) {
+                                                " Данные применены, но очистка журнала отката не завершена. Нажмите «Завершить прерванное восстановление»."
+                                            } else ""
                                     } finally {
                                         temp.delete()
                                         recoveryPassphrase.fill('\u0000')
                                     }
                                 }
                             }
-                            status = result.fold(
-                                onSuccess = { it },
-                                onFailure = { error ->
-                                    val committed = error as? CommittedRestoreCleanupPendingException
-                                    if (committed != null) {
-                                        "Данные восстановлены: ${committed.verification.fileCount} файлов из копии от ${committed.verification.createdAt}. Очистка журнала ожидает recovery; заверши очистку отдельно, не запускай восстановление повторно."
-                                    } else {
-                                        "Ошибка восстановления: ${error.message ?: "неизвестная ошибка"}"
-                                    }
-                                }
-                            )
+                            status = result.getOrElse { "Ошибка восстановления: ${it.message ?: "неизвестная ошибка"}" }
                             busy = false
                         }
                     }
