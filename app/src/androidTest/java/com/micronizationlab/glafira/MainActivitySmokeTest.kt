@@ -917,13 +917,20 @@ class MainActivitySmokeTest {
 
     @Test
     fun recoveryDiagnosticsFailClosedWhenCacheInspectionIsUnavailable() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val unavailableCache = File(context.cacheDir, "missing-diagnostic-cache-${System.nanoTime()}")
-        assertFalse(unavailableCache.exists())
-        val failure = assertThrows(java.io.IOException::class.java) {
-            recoveryPendingForDiagnostics(context, cacheDirectory = unavailableCache)
+        val targetContext = InstrumentationRegistry.getInstrumentation().targetContext
+        withIsolatedDiagnosticContext(targetContext) { diagnosticContext ->
+            val unavailableCache = File.createTempFile(
+                "missing-diagnostic-cache-",
+                ".tmp",
+                diagnosticContext.cacheDir
+            )
+            val failure = assertThrows(java.io.IOException::class.java) {
+                recoveryPendingForDiagnostics(diagnosticContext, cacheDirectory = unavailableCache)
+            }
+            assertTrue(failure.message.orEmpty().contains("Could not inspect rollback recovery cache directory"))
+            assertTrue("The deliberately non-directory cache fixture must remain owned by this test",
+                unavailableCache.isFile)
         }
-        assertTrue(failure.message.orEmpty().contains("Could not inspect rollback recovery cache directory"))
     }
 
 }
