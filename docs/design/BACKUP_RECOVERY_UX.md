@@ -151,6 +151,7 @@ Selected archive read → stage and authenticate → preview/digest confirmation
 
 - **Restored and verified:** show archive identity/date and categories supported by the manifest; disclose new installation identity, non-authoritative replica status, vault unlock requirement and fresh owner review/re-pairing.
 - **Rejected before mutation:** explain wrong passphrase, authentication failure, unsupported version, corrupt manifest or incompatibility; say current data is unchanged only when proven.
+- **Restore committed; journal cleanup pending:** the selected snapshot is already committed and verified, but cleanup did not finish. Show “Восстановление завершено и проверено. Очистка журнала ожидает повторного запуска.” Keep Core paused. **Continue recovery** completes committed cleanup without asking for a passphrase; it must not roll back or claim that previous data was restored.
 - **Apply failed; rollback verified:** state that restore failed and previous local state was restored and verified.
 - **Rollback failed/interrupted/unknown:** enter Recovery required; preserve journal/safety material; keep Core paused; no Ignore action or success claim.
 
@@ -160,7 +161,8 @@ This is a blocking state, not an ordinary error banner.
 
 - Title: **Recovery required**. Explain that restore was interrupted or rollback could not be verified.
 - Show only verified, non-sensitive facts: last durably known stage, journal presence and Core paused status. If stage cannot be reconstructed, show **last stage unknown**.
-- **Continue recovery** invokes the coordinator's fail-closed recovery attempt only when interrupted recovery is detected. The owner must enter the same passphrase used for the interrupted restore's rollback archive. Do not store it; allow a fresh retry after authentication failure.
+- **Committed state:** when a valid durable `restore.committed` marker exists, **Continue recovery** only re-syncs the journal and finishes committed cleanup. This path does not need the backup passphrase and must not attempt rollback. On success report `COMMITTED_CLEANUP_COMPLETED`: restored data remains committed; journal cleanup is complete.
+- **Pending rollback state:** when `restore.pending` exists without a committed marker, **Continue recovery** requires the same passphrase used to create the interrupted restore's safety archive, because recovery must authenticate and apply that archive. Do not store the passphrase; allow a fresh retry after authentication failure.
 - Recovery may fail because safety material is missing/corrupt, the journal is unsafe, or its Keystore key is unavailable. In that terminal state, keep Core blocked, preserve every remaining artifact, explain that automatic recovery cannot continue, and offer only safe escalation: export redacted diagnostics and contact the owner/operator. Never offer Ignore, delete, or bypass.
 - No ordinary backup, task dispatch or project mutation while the Core recovery gate is closed.
 - Do not expose raw paths, keys, decrypted snapshots or stack traces. Any diagnostic export must be explicitly redacted.
@@ -171,10 +173,11 @@ Use **what happened → what is confirmed safe → next action**. The copy must 
 
 - Permission expired, prior copy confirmed: “GLAFIRA can’t write to this folder. Your last verified backup remains at [recorded destination]. Reconnect or choose another destination.”
 - Permission expired, no prior copy: “GLAFIRA can’t write to this folder. No verified backup exists yet. Reconnect or choose another destination.”
-- Upload interrupted, provider state reconciled: “The new backup was not promoted. [Confirmed copy status]. Reconcile the previous operation before trying again.”
+- Upload interrupted, provider state reconciled and no valid object exists: “The previous upload did not produce a verified copy. [Confirmed last-copy status]. Check destination access, then retry the backup.”
+- Upload interrupted, provider state reconciled and the exact object is present: “The uploaded archive matches this operation. Verify/promote this saved copy; do not upload it again.”
 - Upload interrupted, provider state unknown: “The provider did not confirm whether the upload completed. Backup status is unknown. Recheck this operation before starting another upload.”
-- Remote verification failed: “The destination copy could not be verified and was not made current. The last verified copy is [confirmed status].”
-- Wrong passphrase: “This backup could not be authenticated. Your current data has not been changed.” Use only when pre-mutation failure is established.
+- Remote verification failed: “The destination copy could not be verified and was not made current. The last verified copy is [confirmed status]. Recheck folder access, then run Verify latest copy; start a new backup only after provider inventory is reconciled.”
+- Wrong passphrase: “This backup could not be authenticated. Your current data has not been changed.” Use only when pre-mutation failure is established; offer **Try again** with the correct passphrase.
 - Rollback failed: “Recovery is incomplete. Core is paused to protect your data. Enter the passphrase used for the interrupted restore or export redacted diagnostics for support.”
 
 Never claim a previous backup exists, remains unchanged, or is still available without a current confirmed record or provider reconciliation. Never claim rollback succeeded without verification.
