@@ -59,6 +59,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         var injectUnexpectedStagingFileOnCleanup = false
         var partialCommittedMarkerTempDeleted = 0
         var completeCommittedMarkerTempSynced = 0
+        var committedMarkerDirectorySyncCompleted = false
         var failCleanupPendingPostDeleteSyncOnce = false
         var failCommittedCleanupWithAssertionOnce = false
         override suspend fun <T> withPaused(block: () -> T): T {
@@ -99,7 +100,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 stagingDirectorySyncCalls++
             }
             if (directory.absoluteFile == context.noBackupFilesDir.absoluteFile &&
-                completeCommittedMarkerTempSynced > 0 &&
+                committedMarkerDirectorySyncCompleted &&
                 !File(context.noBackupFilesDir, "glafira-restore-journal").exists() &&
                 failNoBackupParentSyncCount > 0
             ) {
@@ -110,6 +111,11 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         override fun afterDirectorySync(directory: File) {
             if (directory.absoluteFile == File(context.filesDir, ".glafira-core-snapshot").absoluteFile) {
                 stagingDirectorySyncCompletedCalls++
+            }
+            if (directory.absoluteFile == File(context.noBackupFilesDir, "glafira-restore-journal").absoluteFile &&
+                File(directory, "restore.committed").isFile
+            ) {
+                committedMarkerDirectorySyncCompleted = true
             }
         }
     }
@@ -131,6 +137,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             fixtureRuntimeHooks.injectUnexpectedStagingFileOnCleanup = false
             fixtureRuntimeHooks.partialCommittedMarkerTempDeleted = 0
             fixtureRuntimeHooks.completeCommittedMarkerTempSynced = 0
+            fixtureRuntimeHooks.committedMarkerDirectorySyncCompleted = false
             fixtureRuntimeHooks.failCleanupPendingPostDeleteSyncOnce = false
             fixtureRuntimeHooks.failCommittedCleanupWithAssertionOnce = false
             val aliasSuffix = testRunId.replace("-", "")
