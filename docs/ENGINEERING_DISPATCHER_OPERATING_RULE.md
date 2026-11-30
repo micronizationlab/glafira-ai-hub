@@ -13,7 +13,7 @@ Maintain a rolling backlog of at least 50 concrete, independently actionable wor
 - conflict/resource notes;
 - current status, owner, branch/PR/issue and latest validation SHA.
 
-When Action Pool A is exhausted of currently safe work, prepare Action Pool B with at least 50 additional actions. After every completed or newly unblocked action, re-evaluate Pool A from its highest priority before taking another item from Pool B. Refill pools continuously; never let the queue run empty.
+When Action Pool A is exhausted of currently safe work, and Pool B is due, prepare Pool B with at least 50 additional actions. After every completed or newly unblocked action, rescan Pool A from its highest priority before taking another item from Pool B. Do not pre-create Pool B, and do not delay safe Pool A work while waiting for a nonexistent Pool B.
 
 Do not interpret "50 actions" as permission to make 50 simultaneous conflicting edits. Parallelize only independent work. Use separate branches/worktrees or non-overlapping files and avoid multiple writers to the same file or subsystem. Respect dependency order and merge boundaries.
 
