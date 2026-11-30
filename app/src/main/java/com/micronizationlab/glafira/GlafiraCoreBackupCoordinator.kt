@@ -589,16 +589,22 @@ class GlafiraCoreBackupCoordinator internal constructor(
             val snapshot = File(app.filesDir, ".glafira-core-snapshot").toPath()
             if (Files.exists(snapshot, LinkOption.NOFOLLOW_LINKS)) return true
             if (!Files.notExists(snapshot, LinkOption.NOFOLLOW_LINKS)) return true
-            val journal = File(app.noBackupFilesDir, JOURNAL_DIRECTORY)
-            val journalPath = journal.toPath()
-            if (!isSafeJournalDirectory(journalPath)) return !Files.notExists(journalPath, LinkOption.NOFOLLOW_LINKS)
-            if (Files.notExists(journalPath, LinkOption.NOFOLLOW_LINKS)) return false
+            val journalPath = File(app.noBackupFilesDir, JOURNAL_DIRECTORY).toPath()
+            // The journal path itself is the recovery boundary, including an empty directory
+            // left after marker removal but before its parent fsync/rmdir. A single no-follow
+            // attribute read avoids reopening the directory and treats every indeterminate I/O
+            // result as blocked rather than allowing dispatch to escape recovery.
             return try {
-                Files.newDirectoryStream(journalPath).use { entries -> entries.iterator().hasNext() }
+                Files.readAttributes(
+                    journalPath,
+                    java.nio.file.attribute.BasicFileAttributes::class.java,
+                    LinkOption.NOFOLLOW_LINKS
+                )
+                true
             } catch (_: NoSuchFileException) {
-                // A concurrent cleanup may unlink the empty journal after the no-follow probe.
-                // Treat only confirmed absence as clear; an indeterminate path remains blocked.
-                !Files.notExists(journalPath, LinkOption.NOFOLLOW_LINKS)
+                false
+            } catch (_: Exception) {
+                true
             }
         }
 
