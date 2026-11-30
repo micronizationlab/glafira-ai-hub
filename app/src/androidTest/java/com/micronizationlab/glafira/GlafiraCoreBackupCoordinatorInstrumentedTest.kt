@@ -792,6 +792,29 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
+    fun portableFixtureJournalPreservesItsTypedRollbackKeyOwner() {
+        val runId = UUID.randomUUID().toString()
+        val alias = "glafira_test_rollback_" + runId.replace("-", "")
+        val root = File(appContext.cacheDir, "glafira-portable-snapshot-$runId")
+        val journal = File(root, "no-backup/glafira-restore-journal")
+        assertTrue(journal.mkdirs())
+        val marker = File(ensureFixtureKeyOwnerDirectory(), "glafira-test-key-owner-$runId-primary")
+        val cipher = GlafiraRollbackSnapshotCipher(alias)
+        marker.writeText("PORTABLE\n$alias")
+        try {
+            cleanupOwnedLeftoverRollbackFixture()
+            val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            assertTrue("A portable restore journal must retain its matching rollback key",
+                keyStore.containsAlias(alias))
+            assertTrue("The portable typed owner marker must remain while recovery is pending", marker.isFile)
+        } finally {
+            cipher.deleteKey()
+            if (marker.exists()) marker.delete()
+            deleteTreeWithoutFollowingLinks(root.toPath())
+        }
+    }
+
+    @Test
     fun orphanSweepPreservesFinalFixtureDirectoryWithoutOwnerRecord() {
         val runId = UUID.randomUUID().toString()
         val root = File(ensureFixtureRootContainer(), "glafira-backup-test-$runId")
