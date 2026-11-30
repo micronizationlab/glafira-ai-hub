@@ -15,6 +15,8 @@ import java.util.UUID
 internal interface GlafiraBackupRuntimeHooks {
     suspend fun <T> withPaused(block: () -> T): T
     fun pauseForRestore(context: Context)
+    fun safePreferencesFile(context: Context): File =
+        File(context.applicationInfo.dataDir, "shared_prefs/glafira_prefs.xml")
     fun beforeCommittedJournalCleanup()
     fun beforeDirectorySync(directory: File) = Unit
     fun afterDirectorySync(directory: File) = Unit
@@ -96,7 +98,7 @@ class GlafiraCoreBackupCoordinator internal constructor(
                     prepareRollback(passphrase)
                     var completedVerification: BackupVerification? = null
                     try {
-                        val restoreResult = BackupArchive.restoreWithChangedPaths(app, selected, passphrase)
+                        val restoreResult = BackupArchive.restoreWithChangedPaths(app, selected, passphrase, runtimeHooks.safePreferencesFile(app))
                         val verification = restoreResult.verification
                         completedVerification = verification
                         syncRestoredFiles(restoreResult.changedPaths)
@@ -413,7 +415,7 @@ class GlafiraCoreBackupCoordinator internal constructor(
             if (encryptedRollback) rollbackCipherForJournal().decrypt(safetyDatabase, rollbackDatabase)
             taskStore.verifyConsistentSnapshot(rollbackDatabase)
             BackupArchive.verify(app, safetyArchive, passphrase)
-            val rollbackResult = BackupArchive.restoreWithChangedPaths(app, safetyArchive, passphrase)
+            val rollbackResult = BackupArchive.restoreWithChangedPaths(app, safetyArchive, passphrase, runtimeHooks.safePreferencesFile(app))
             // Only files and preferences mutated by this archive are synced. Unrelated
             // read-only app files are never opened for append during restore or rollback.
             syncRestoredFiles(rollbackResult.changedPaths)
