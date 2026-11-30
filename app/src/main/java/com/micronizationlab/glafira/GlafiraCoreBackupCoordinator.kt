@@ -156,11 +156,39 @@ class GlafiraCoreBackupCoordinator internal constructor(
             }
         }
         check(directory.mkdir()) { "Не удалось создать каталог переносимого снимка Core." }
-        return try {
+        var createdArchive: File? = null
+        var primaryFailure: Exception? = null
+        try {
             portable.exportTo(File(app.filesDir, GlafiraPortableCoreSnapshot.PATH))
-            BackupArchive.create(app, passphrase)
+            BackupArchive.create(app, passphrase).also { createdArchive = it }
+        } catch (error: Exception) {
+            primaryFailure = error
+            throw error
         } finally {
-            cleanupPortableSnapshotPreservingUnexpected()
+            try {
+                cleanupPortableSnapshotPreservingUnexpected()
+            } catch (cleanupFailure: Exception) {
+                val primary = primaryFailure
+                if (primary != null) {
+                    if (primary !== cleanupFailure) primary.addSuppressed(cleanupFailure)
+                } else {
+                    // A failed cleanup prevents returning the archive path. Do not orphan
+                    // a large, apparently successful backup in cache on each retry.
+                    val archive = createdArchive
+                    if (archive != null && Files.exists(archive.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                        try {
+                            check(Files.deleteIfExists(archive.toPath())) {
+                                "Не удалось удалить архив после сбоя очистки переносимого снимка."
+                            }
+                        } catch (archiveCleanupFailure: Exception) {
+                            if (cleanupFailure !== archiveCleanupFailure) {
+                                cleanupFailure.addSuppressed(archiveCleanupFailure)
+                            }
+                        }
+                    }
+                    throw cleanupFailure
+                }
+            }
         }
     }
 
@@ -260,21 +288,28 @@ class GlafiraCoreBackupCoordinator internal constructor(
             return true
         }
         if (!Files.exists(marker.toPath(), LinkOption.NOFOLLOW_LINKS)) {
-            val hasOrphanedEntries = try {
-                if (Files.notExists(journal.toPath(), LinkOption.NOFOLLOW_LINKS)) {
-                    false
-                } else {
-                    Files.newDirectoryStream(journal.toPath()).use { entries ->
-                        entries.iterator().hasNext()
-                    }
+            val journalPath = journal.toPath()
+            if (Files.exists(journalPath, LinkOption.NOFOLLOW_LINKS)) {
+                val entries = Files.newDirectoryStream(journalPath).use { stream -> stream.toList() }
+                val knownPreparationArtifacts = setOf("database.db", "files.glb", "$JOURNAL_MARKER.tmp")
+                val onlyKnownRegularFiles = entries.all { entry ->
+                    entry.fileName.toString() in knownPreparationArtifacts &&
+                        !Files.isSymbolicLink(entry) &&
+                        Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS)
                 }
-            } catch (_: NoSuchFileException) {
-                // Another safe cleanup may have removed the empty journal after the
-                // no-follow probe. Absence is a clean state; other I/O failures still fail closed.
-                false
-            }
-            if (hasOrphanedEntries) {
-                throw IOException("Журнал восстановления содержит данные без pending/committed-маркера; Core заблокирован.")
+                if (entries.isNotEmpty() && onlyKnownRegularFiles) {
+                    // The pending marker is the publication boundary. Known rollback
+                    // artifacts without it prove preparation was interrupted before live
+                    // state could be changed; discard only these exact regular files.
+                    entries.forEach(Files::delete)
+                    Files.delete(journalPath)
+                    syncDirectory(app.noBackupFilesDir)
+                } else if (entries.isNotEmpty()) {
+                    throw IOException("Журнал восстановления содержит неизвестные данные без маркера; Core заблокирован.")
+                } else {
+                    Files.delete(journalPath)
+                    syncDirectory(app.noBackupFilesDir)
+                }
             }
             // An interrupted portable export can leave plaintext staging without a journal.
             // Recovery removes only the known export/replacement and refuses unknown siblings.
