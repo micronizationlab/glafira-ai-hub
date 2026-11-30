@@ -192,4 +192,4 @@ Never claim a previous backup exists, remains unchanged, or is still available w
 - Acceptance covers first-run/no-verified-backup, empty activity, loading, selected versus verified destination, local export/read-back, remote operation reconciliation, overlap/fencing, success/error/unknown/cancel states, staged-archive identity, Core replacement, vault disclosure, recovery passphrase retry, terminal recovery failure, secret exclusion and Android/Desktop adaptation.
 - Shared visual tokens remain pending #679.
 - Explicit owner approval of this design is required before this WBS leaf can be marked DONE or any implementation begins.
-- This design does not close #670, Program Step 95, clean-device restore, provider round-trip, process-death recovery or physical-device acceptance.
+- This proposal does not close the separate clean-device restore, provider round-trip, process-death recovery or physical-device acceptance work.
