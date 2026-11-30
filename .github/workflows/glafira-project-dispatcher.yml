@@ -590,7 +590,7 @@ jobs:
           else
             [[ "$?" -eq 1 ]]
           fi
-          grep -Fq "GraphQL response validation failed (jq exit 42); REST offset fallback is disabled. jq rejected the GraphQL response without stderr." "$tmp/graphql-validation-tail.err"
+          grep -Fq "GraphQL response validation failed (jq exit 42); REST offset fallback is disabled. partial-tail-output" "$tmp/graphql-validation-tail.err"
           grep -Fq "partial-tail-output" "$tmp/graphql-validation-tail.err"
           [[ "$(cat "$tmp/validation-tail-calls.log")" == "called" ]]
 
@@ -599,7 +599,7 @@ jobs:
           else
             [[ "$?" -eq 1 ]]
           fi
-          grep -Fq "GraphQL response aggregation failed (jq exit 42); REST offset fallback is disabled. jq aggregation failed without stderr." "$tmp/graphql-aggregation-tail.err"
+          grep -Fq "GraphQL response aggregation failed (jq exit 42); REST offset fallback is disabled. partial-tail-output" "$tmp/graphql-aggregation-tail.err"
           grep -Fq "partial-tail-output" "$tmp/graphql-aggregation-tail.err"
           [[ "$(cat "$tmp/aggregation-tail-calls.log")" == "called" ]]
 
