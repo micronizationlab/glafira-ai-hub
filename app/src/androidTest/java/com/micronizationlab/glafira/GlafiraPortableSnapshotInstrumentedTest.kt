@@ -117,6 +117,11 @@ class GlafiraPortableSnapshotInstrumentedTest {
                     check(Files.isDirectory(staging.toPath(), LinkOption.NOFOLLOW_LINKS) &&
                         !Files.isSymbolicLink(staging.toPath())
                     ) { "Interrupted portable owner staging path is unsafe." }
+                    val stagingOwner = File(staging, "directory.owner")
+                    check(Files.isRegularFile(stagingOwner.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+                        !Files.isSymbolicLink(stagingOwner.toPath()) &&
+                        stagingOwner.readText(Charsets.UTF_8) == ownerValue
+                    ) { "Preserving ambiguous portable staging directory without post-mkdir ownership evidence." }
                     check(staging.deleteRecursively()) {
                         "Could not remove the reserved staging directory after final publication."
                     }
@@ -125,6 +130,11 @@ class GlafiraPortableSnapshotInstrumentedTest {
                 check(Files.isDirectory(staging.toPath(), LinkOption.NOFOLLOW_LINKS) &&
                     !Files.isSymbolicLink(staging.toPath())
                 ) { "Interrupted portable owner staging path is unsafe." }
+                val stagingOwner = File(staging, "directory.owner")
+                check(Files.isRegularFile(stagingOwner.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+                    !Files.isSymbolicLink(stagingOwner.toPath()) &&
+                    stagingOwner.readText(Charsets.UTF_8) == ownerValue
+                ) { "Preserving ambiguous portable staging directory without post-mkdir ownership evidence." }
                 check(staging.deleteRecursively()) { "Could not reclaim interrupted portable owner staging." }
             }
             check(Files.deleteIfExists(reservation.toPath()))
@@ -153,7 +163,13 @@ class GlafiraPortableSnapshotInstrumentedTest {
         check(reservationTemp.renameTo(reservation)) { "Could not publish portable owner-directory reservation." }
         syncFixtureDirectory(parent)
 
-        check(staging.mkdir()) { "Could not exclusively create portable owner staging directory." }
+        if (!staging.mkdir()) {
+            check(Files.deleteIfExists(reservation.toPath())) {
+                "Could not clear portable owner reservation after staging creation failed."
+            }
+            syncFixtureDirectory(parent)
+            error("Could not exclusively create portable owner staging directory.")
+        }
         val ownerTemp = File(staging, ".directory.owner.$runId.tmp")
         check(ownerTemp.createNewFile())
         FileOutputStream(ownerTemp, false).use { output ->
@@ -248,6 +264,7 @@ class GlafiraPortableSnapshotInstrumentedTest {
         val staging = File(parent, stagingName)
         val sibling = File(parent, "unrelated-sibling").apply { writeText("preserve-me") }
         assertTrue(staging.mkdir())
+        File(staging, "directory.owner").writeText(ownerValue)
         File(staging, "partial-owner.tmp").writeText("incomplete")
         reservation.writeText("$ownerValue\n$stagingName")
         try {
@@ -257,6 +274,29 @@ class GlafiraPortableSnapshotInstrumentedTest {
             assertFalse("The reservation's exact interrupted staging path is reclaimed", staging.exists())
             assertTrue("An unrelated sibling must survive staging recovery", sibling.readText() == "preserve-me")
             assertFalse("The completed reservation is removed after recovery", reservation.exists())
+        } finally {
+            parent.deleteRecursively()
+        }
+    }
+
+    @Test fun portableOwnerReservationPreservesStagingWithoutPostMkdirOwnership() {
+        val runId = java.util.UUID.randomUUID().toString()
+        val parent = File(appContext.cacheDir, "portable-owner-unclaimed-$runId").apply { check(mkdir()) }
+        val directoryName = "glafira-backup-test-key-owners"
+        val ownerValue = "GLAFIRA_BACKUP_TEST_KEY_OWNERS_V1"
+        val stagingName = ".$directoryName.portable-staging-$runId"
+        val staging = File(parent, stagingName).apply { check(mkdir()) }
+        val canary = File(staging, "unowned-canary.txt").apply { writeText("preserve-me") }
+        val reservation = File(parent, ".$directoryName.portable.reservation").apply {
+            writeText("$ownerValue\n$stagingName")
+        }
+        try {
+            assertThrows(IllegalStateException::class.java) {
+                ensurePortableKeyOwnerDirectory(runId, parent, directoryName)
+            }
+            assertTrue(staging.isDirectory)
+            assertEquals("preserve-me", canary.readText())
+            assertTrue("Ambiguous reservation is retained for safe manual recovery", reservation.isFile)
         } finally {
             parent.deleteRecursively()
         }
