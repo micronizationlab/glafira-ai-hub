@@ -870,7 +870,13 @@ class GlafiraCoreBackupCoordinator internal constructor(
         return actual.contentEquals(expectedBytes)
     }
 
-    /** Validate the pending marker before restore/commit; this method does not perform cleanup. */
+    /**
+     * Validate only the rollback-generation marker; this method does not perform cleanup and may
+     * run before commit. Accepts the legacy V2 and current V3 marker values. After commit,
+     * [cleanupCommittedJournal] retains this marker and the encrypted rollback evidence until
+     * the committed journal cleanup barriers succeed; retries revalidate it before deleting the
+     * journal. A missing marker is valid only for a markerless committed-cleanup retry.
+     */
     private fun validatePendingMarker() {
         if (!Files.isRegularFile(marker.toPath(), LinkOption.NOFOLLOW_LINKS)) {
             throw IOException("Отметка начала восстановления отсутствует или небезопасна; commit запрещён.")
