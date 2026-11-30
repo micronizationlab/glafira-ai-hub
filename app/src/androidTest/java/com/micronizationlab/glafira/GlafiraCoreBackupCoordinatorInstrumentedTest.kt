@@ -759,6 +759,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val coordinator = isolatedCoordinator()
         val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
         val aliasFile = File(journal, "rollback-key.alias")
+        val productionAlias = GlafiraRollbackSnapshotCipher()
+        val productionKeyExistedBefore = productionAlias.keyExists()
         try {
             coordinator.prepareRollback(passphrase)
             aliasFile.writeText("unrelated_application_key", Charsets.UTF_8)
@@ -770,8 +772,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             assertEquals("unrelated_application_key", aliasFile.readText(Charsets.UTF_8))
             assertTrue("The journal-owned rollback key is preserved", rollbackCipher.keyExists())
             assertTrue("Safety archive remains available", File(journal, "files.glb").isFile)
-            assertFalse("The default production alias is not created or deleted",
-                GlafiraRollbackSnapshotCipher().keyExists())
+            assertEquals("The default production alias is not touched by the untrusted journal",
+                productionKeyExistedBefore, productionAlias.keyExists())
         } finally {
             if (journal.exists()) check(journal.deleteRecursively())
             rollbackCipher.deleteKey()
