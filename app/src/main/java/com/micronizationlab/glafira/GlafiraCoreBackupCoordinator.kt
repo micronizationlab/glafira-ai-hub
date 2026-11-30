@@ -148,12 +148,19 @@ class GlafiraCoreBackupCoordinator internal constructor(
 
     private fun createArchive(passphrase: CharArray): File {
         val directory = File(app.filesDir, ".glafira-core-snapshot")
-        if (directory.exists()) check(directory.deleteRecursively())
-        check(directory.mkdirs())
+        if (Files.exists(directory.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+            cleanupPortableSnapshotPreservingUnexpected()
+            if (Files.exists(directory.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                throw IOException("Каталог переносимого снимка содержит посторонние данные; экспорт остановлен.")
+            }
+        }
+        check(directory.mkdir()) { "Не удалось создать каталог переносимого снимка Core." }
         return try {
             portable.exportTo(File(app.filesDir, GlafiraPortableCoreSnapshot.PATH))
             BackupArchive.create(app, passphrase)
-        } finally { directory.deleteRecursively() }
+        } finally {
+            cleanupPortableSnapshotPreservingUnexpected()
+        }
     }
 
     internal fun prepareRollback(passphrase: CharArray) {
@@ -163,7 +170,7 @@ class GlafiraCoreBackupCoordinator internal constructor(
         check(!Files.exists(marker.toPath(), LinkOption.NOFOLLOW_LINKS))
         check(!Files.exists(committedMarker.toPath(), LinkOption.NOFOLLOW_LINKS))
         if (Files.exists(journal.toPath(), LinkOption.NOFOLLOW_LINKS)) {
-            val allowed = setOf(JOURNAL_MARKER, COMMITTED_MARKER, "database.db", "files.glb", "test-owner",
+            val allowed = setOf(JOURNAL_MARKER, COMMITTED_MARKER, "database.db", "files.glb",
                 "$JOURNAL_MARKER.tmp", "$COMMITTED_MARKER.tmp")
             check(Files.newDirectoryStream(journal.toPath()).use { entries -> entries.all { it.fileName.toString() in allowed } }) {
                 "В журнале восстановления обнаружены неизвестные записи."
@@ -268,6 +275,14 @@ class GlafiraCoreBackupCoordinator internal constructor(
             }
             if (hasOrphanedEntries) {
                 throw IOException("Журнал восстановления содержит данные без pending/committed-маркера; Core заблокирован.")
+            }
+            // An interrupted portable export can leave plaintext staging without a journal.
+            // Recovery removes only the known export/replacement and refuses unknown siblings.
+            BackupArchive.cleanupRestoreReplacementTemps(app)
+            cleanupPortableSnapshotPreservingUnexpected()
+            val snapshotDirectory = File(app.filesDir, ".glafira-core-snapshot").toPath()
+            if (Files.exists(snapshotDirectory, LinkOption.NOFOLLOW_LINKS)) {
+                throw IOException("В каталоге переносимого снимка остались неизвестные данные; Core заблокирован.")
             }
             return false
         }
