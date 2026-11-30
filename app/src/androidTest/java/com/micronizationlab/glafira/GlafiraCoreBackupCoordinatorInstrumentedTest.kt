@@ -1935,7 +1935,6 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
 
     @Test
     fun recoveryRejectsJournalRootSymlinkAndDanglingCommittedMarker() = runBlocking {
-        withFixtureLocks {
             val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
             val target = File(context.cacheDir, "recovery-journal-symlink-target-$testRunId").apply {
                 check(mkdir())
@@ -1972,7 +1971,6 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 }
                 check(target.deleteRecursively())
             }
-        }
     }
 
     @Test
