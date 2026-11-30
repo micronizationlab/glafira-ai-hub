@@ -612,7 +612,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         )
         try {
             FileOutputStream(temporary, false).use {
-                it.write(alias.toByteArray(Charsets.UTF_8))
+                it.write("CORE\n$alias".toByteArray(Charsets.UTF_8))
                 it.fd.sync()
             }
             check(temporary.renameTo(marker)) { "Could not atomically publish fixture key ownership." }
@@ -673,7 +673,10 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             val parsed = try { UUID.fromString(runId) } catch (_: IllegalArgumentException) { null }
             if (parsed == null || parsed.toString() != runId) return@forEach
             val primaryAlias = "glafira_test_rollback_" + runId.replace("-", "")
-            val alias = marker.readText(Charsets.UTF_8)
+            val markerLines = marker.readLines(Charsets.UTF_8)
+            val fixtureType = if (markerLines.size == 2) markerLines[0] else "CORE" // legacy markers were Core-only
+            val alias = markerLines.lastOrNull() ?: return@forEach
+            if (fixtureType != "CORE" && fixtureType != "PORTABLE") return@forEach
             val expectedAlias = when (kind) {
                 "second" -> primaryAlias + "_second"
                 "third" -> primaryAlias + "_third"
@@ -684,23 +687,32 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
 
             val primaryMarker = File(ownerDirectory, "glafira-test-key-owner-$runId-primary")
             if (!primaryMarker.isFile || Files.isSymbolicLink(primaryMarker.toPath()) ||
-                primaryMarker.readText(Charsets.UTF_8) != primaryAlias
+                primaryMarker.readLines(Charsets.UTF_8).let { lines ->
+                    (lines.size == 2 && lines[0] == fixtureType && lines[1] == primaryAlias) ||
+                        (lines.size == 1 && fixtureType == "CORE" && lines[0] == primaryAlias)
+                } == false
             ) return@forEach
 
-            val roots = listOf(
-                File(fixtureContainer, "glafira-backup-test-$runId"),
-                File(fixtureContainer, ".glafira-backup-test-staging-$runId")
-            )
+            val roots = if (fixtureType == "PORTABLE") {
+                listOf(File(appContext.cacheDir, "glafira-portable-snapshot-$runId"))
+            } else {
+                listOf(
+                    File(fixtureContainer, "glafira-backup-test-$runId"),
+                    File(fixtureContainer, ".glafira-backup-test-staging-$runId")
+                )
+            }
             var preserve = false
             roots.forEach { root ->
                 if (Files.isSymbolicLink(root.toPath())) preserve = true
                 else if (root.exists()) {
                     if (!Files.isDirectory(root.toPath(), LinkOption.NOFOLLOW_LINKS)) preserve = true
-                    val rootOwner = fixtureRootOwnerMarker(root)
-                    if (existsNoFollowOrFail(rootOwner.toPath()) && (
-                        !Files.isRegularFile(rootOwner.toPath(), LinkOption.NOFOLLOW_LINKS) ||
-                            rootOwner.readText(Charsets.UTF_8) != "$runId\n$primaryAlias"
-                    )) preserve = true
+                    if (fixtureType == "CORE") {
+                        val rootOwner = fixtureRootOwnerMarker(root)
+                        if (existsNoFollowOrFail(rootOwner.toPath()) && (
+                            !Files.isRegularFile(rootOwner.toPath(), LinkOption.NOFOLLOW_LINKS) ||
+                                rootOwner.readText(Charsets.UTF_8) != "$runId\n$primaryAlias"
+                        )) preserve = true
+                    }
                     val noBackup = File(root, "no-backup")
                     val journal = File(noBackup, "glafira-restore-journal")
                     val recoveryOwner = File(noBackup, "glafira-backup-instrumentation-owner")
@@ -720,6 +732,13 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             // until all alias markers are gone; the verified parent container owns even
             // a staging directory whose internal fixture.owner was never written.
             GlafiraRollbackSnapshotCipher(alias).deleteKey()
+            if (fixtureType == "PORTABLE") {
+                roots.forEach { root ->
+                    if (Files.isDirectory(root.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+                        !Files.isSymbolicLink(root.toPath())
+                    ) deleteTreeWithoutFollowingLinks(root.toPath())
+                }
+            }
             val otherAliasMarkersRemain = ownerDirectory.listFiles { candidate ->
                 candidate.name.startsWith("glafira-test-key-owner-$runId-") && candidate != marker &&
                     Files.isRegularFile(candidate.toPath(), LinkOption.NOFOLLOW_LINKS)
