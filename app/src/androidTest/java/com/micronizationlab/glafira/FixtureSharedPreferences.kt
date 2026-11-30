@@ -1,6 +1,8 @@
 package com.micronizationlab.glafira
 
 import android.content.SharedPreferences
+import android.os.Handler
+import android.os.Looper
 import java.io.DataOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -138,30 +140,46 @@ internal class FixtureSharedPreferences(private val file: File) : SharedPreferen
 
         override fun clear(): SharedPreferences.Editor = apply { clearFirst = true }
 
-        override fun commit(): Boolean = synchronized(lock) {
-            val staged = values.toMutableMap()
-            val changed = linkedSetOf<String>()
-            if (clearFirst) {
-                changed += staged.keys
-                staged.clear()
-            }
-            updates.forEach { (key, value) ->
-                if (value === RemovedValue) {
-                    if (staged.remove(key) != null) changed += key
-                } else if (staged[key] != value) {
-                    staged[key] = value as Any
-                    changed += key
+        override fun commit(): Boolean {
+            val notification = synchronized(lock) {
+                val staged = values.toMutableMap()
+                val changed = linkedSetOf<String>()
+                if (clearFirst) {
+                    changed += staged.keys
+                    staged.clear()
+                }
+                updates.forEach { (key, value) ->
+                    if (value === RemovedValue) {
+                        if (staged.remove(key) != null) changed += key
+                    } else if (staged[key] != value) {
+                        staged[key] = value as Any
+                        changed += key
+                    }
+                }
+                // Persist a complete staged snapshot through a synced temp file and atomic
+                // replacement before making the new values visible to fixture readers.
+                if (!persistSnapshot(staged)) return@synchronized null
+                values.clear()
+                values.putAll(staged)
+                // An Editor is reusable only for subsequent edits, never as a replay of its
+                // already committed clear/update set.
+                clearFirst = false
+                updates.clear()
+                listeners.toList() to changed.toList()
+            } ?: return false
+
+            val (listenersToNotify, changedKeys) = notification
+            val notify = Runnable {
+                listenersToNotify.forEach { listener ->
+                    changedKeys.forEach { key ->
+                        listener.onSharedPreferenceChanged(this@FixtureSharedPreferences, key)
+                    }
                 }
             }
-            // Persist a complete staged snapshot through a synced temp file and atomic
-            // replacement before making the new values visible to fixture readers.
-            if (!persistSnapshot(staged)) return@synchronized false
-            values.clear()
-            values.putAll(staged)
-            listeners.toList().forEach { listener ->
-                changed.forEach { key -> listener.onSharedPreferenceChanged(this@FixtureSharedPreferences, key) }
-            }
-            true
+            val mainLooper = Looper.getMainLooper()
+            if (Looper.myLooper() == mainLooper) notify.run()
+            else Handler(mainLooper).post(notify)
+            return true
         }
 
         override fun apply() {
