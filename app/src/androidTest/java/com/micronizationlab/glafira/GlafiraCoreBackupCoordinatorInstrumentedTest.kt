@@ -164,9 +164,18 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                         "Preserving fixture root because it was replaced by a symbolic link."
                     }
                     val installationMarker = rollbackOwnerMarker()
-                    val fixtureJournal = File(testRoot, "no-backup/glafira-restore-journal")
-                    check(!installationMarker.exists() && !fixtureJournal.exists()) {
-                        "Preserving fixture root because rollback ownership/recovery evidence remains."
+                    val noBackupDirectory = File(testRoot, "no-backup")
+                    val fixtureJournal = File(noBackupDirectory, "glafira-restore-journal")
+                    check(
+                        !Files.isSymbolicLink(noBackupDirectory.toPath()) &&
+                            (!existsNoFollowOrFail(noBackupDirectory.toPath()) ||
+                                Files.isDirectory(noBackupDirectory.toPath(), LinkOption.NOFOLLOW_LINKS)) &&
+                            !Files.isSymbolicLink(installationMarker.toPath()) &&
+                            !Files.isSymbolicLink(fixtureJournal.toPath()) &&
+                            !existsNoFollowOrFail(installationMarker.toPath()) &&
+                            !existsNoFollowOrFail(fixtureJournal.toPath())
+                    ) {
+                        "Preserving fixture root because rollback ownership/recovery evidence or unsafe path components remain."
                     }
                     checkFixtureRootOwnership(testRunId, testRoot)
                     rollbackCipher.deleteKey()
@@ -683,8 +692,12 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             if (parsed == null || parsed.toString() != runId) return@forEach
             val primaryAlias = "glafira_test_rollback_" + runId.replace("-", "")
             val markerLines = marker.readLines(Charsets.UTF_8)
-            val fixtureType = if (markerLines.size == 2) markerLines[0] else "CORE" // legacy markers were Core-only
-            val alias = markerLines.lastOrNull() ?: return@forEach
+            val fixtureType = when (markerLines.size) {
+                1 -> "CORE" // legacy markers were Core-only
+                2 -> markerLines[0]
+                else -> return@forEach // malformed secondary records never prove ownership
+            }
+            val alias = markerLines.last()
             if (fixtureType != "CORE" && fixtureType != "PORTABLE") return@forEach
             val expectedAlias = when (kind) {
                 "second" -> primaryAlias + "_second"
@@ -715,13 +728,13 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 if (Files.isSymbolicLink(root.toPath())) preserve = true
                 else if (root.exists()) {
                     if (!Files.isDirectory(root.toPath(), LinkOption.NOFOLLOW_LINKS)) preserve = true
-                    if (fixtureType == "CORE") {
-                        val rootOwner = fixtureRootOwnerMarker(root)
-                        if (existsNoFollowOrFail(rootOwner.toPath()) && (
-                            !Files.isRegularFile(rootOwner.toPath(), LinkOption.NOFOLLOW_LINKS) ||
-                                rootOwner.readText(Charsets.UTF_8) != "$runId\n$primaryAlias"
-                        )) preserve = true
-                    }
+                    val rootOwner = fixtureRootOwnerMarker(root)
+                    val rootOwnerExists = existsNoFollowOrFail(rootOwner.toPath())
+                    if (fixtureType == "PORTABLE" && !rootOwnerExists) preserve = true
+                    if (rootOwnerExists && (
+                        !Files.isRegularFile(rootOwner.toPath(), LinkOption.NOFOLLOW_LINKS) ||
+                            rootOwner.readText(Charsets.UTF_8) != "$runId\n$primaryAlias"
+                    )) preserve = true
                     val noBackup = File(root, "no-backup")
                     val journal = File(noBackup, "glafira-restore-journal")
                     val recoveryOwner = File(noBackup, "glafira-backup-instrumentation-owner")
