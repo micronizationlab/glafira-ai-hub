@@ -314,22 +314,23 @@ class GlafiraPortableSnapshotInstrumentedTest {
     @Test fun fixturePreferenceListenersRunOutsideTheStorageLock() {
         val preferences = context.getSharedPreferences("listener-lock", Context.MODE_PRIVATE)
         val callbackFinished = CountDownLatch(1)
-        val readerFinishedInsideCallback = AtomicBoolean(false)
+        val readerFinished = AtomicBoolean(false)
+        val readerFinishedDuringCallback = AtomicBoolean(false)
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { changed, key ->
             val reader = Thread {
                 changed.getString(key, null)
-                readerFinishedInsideCallback.set(true)
+                readerFinished.set(true)
                 callbackFinished.countDown()
             }
             reader.start()
-            callbackFinished.await(1, TimeUnit.SECONDS)
+            readerFinishedDuringCallback.set(callbackFinished.await(1, TimeUnit.SECONDS))
         }
         preferences.registerOnSharedPreferenceChangeListener(listener)
         try {
             assertTrue(preferences.edit().putString("probe", "value").commit())
             assertTrue("A listener must not hold the storage lock while waiting on another reader",
-                callbackFinished.await(2, TimeUnit.SECONDS))
-            assertTrue(readerFinishedInsideCallback.get())
+                readerFinishedDuringCallback.get())
+            assertTrue(readerFinished.get())
         } finally {
             preferences.unregisterOnSharedPreferenceChangeListener(listener)
         }
