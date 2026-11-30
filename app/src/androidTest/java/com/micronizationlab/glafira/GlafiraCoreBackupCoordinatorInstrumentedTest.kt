@@ -700,8 +700,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                             val marker = rollbackOwnerMarker()
                             if (marker.isFile && marker.readText(Charsets.UTF_8) == runId) {
                                 val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
-                                val journalOwner = File(journal, "test-owner")
-                                if (primaryFailure != null && (journal.exists() || rollbackKeyExists())) {
+                                                    if (primaryFailure != null && (journal.exists() || rollbackKeyExists())) {
                                     throw IllegalStateException(
                                         "Preserving fixture root, journal and fixture key after a failed test."
                                     )
@@ -1493,7 +1492,9 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                         if (owner.exists()) {
                             val previous = owner.readText(Charsets.UTF_8)
                             if (journal.exists()) {
-                                check(journalOwner.isFile && journalOwner.readText(Charsets.UTF_8) == previous)
+                                val ownerMarker = rollbackOwnerMarker()
+                                check(ownerMarker.isFile && ownerMarker.readText(Charsets.UTF_8) == previous)
+                                check(!Files.isSymbolicLink(journal.toPath()) && journal.isDirectory)
                                 check(journal.deleteRecursively())
                                 if (rollbackKeyExists()) deleteFixtureRollbackKey()
                             } else check(!rollbackKeyExists()) {
@@ -1516,7 +1517,6 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                         ownsFixture = true
                         try {
                             isolatedCoordinator().prepareRollback(passphrase)
-                            journalOwner.writeText(runId, Charsets.UTF_8)
                         } catch (error: Exception) {
                             // A partial prepareRollback is not proof that this fixture owns
                             // the installation-wide key. Leave ambiguous recovery state intact.
@@ -1573,7 +1573,9 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                     )
                                 }
                                 if (journal.exists()) {
-                                    check(journalOwner.isFile && journalOwner.readText(Charsets.UTF_8) == runId)
+                                    val ownerMarker = rollbackOwnerMarker()
+                                    check(ownerMarker.isFile && ownerMarker.readText(Charsets.UTF_8) == runId)
+                                    check(!Files.isSymbolicLink(journal.toPath()) && journal.isDirectory)
                                     if (rollbackKeyExists()) deleteFixtureRollbackKey()
                                     check(journal.deleteRecursively())
                                 } else check(!rollbackKeyExists()) {
