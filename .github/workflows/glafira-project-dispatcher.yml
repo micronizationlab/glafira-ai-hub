@@ -191,7 +191,7 @@ jobs:
               if [[ -n "$next_cursor" ]]; then
                 if grep -Fqx -- "$next_cursor" "$seen_cursors_file"; then
                   echo "UNKNOWN: GraphQL pagination repeated a previously seen cursor; inventory is incomplete." >&2
-                graphql_failure_kind="validation"
+                  graphql_failure_kind="validation"
                   return 1
                 fi
                 if ! printf '%s\n' "$next_cursor" >> "$seen_cursors_file"; then
@@ -211,7 +211,7 @@ jobs:
               cursor="$next_cursor"
             done
             echo "UNKNOWN: GraphQL pagination exceeded the bounded 100-page limit." >&2
-                graphql_failure_kind="validation"
+            graphql_failure_kind="validation"
             return 1
           graphql_failure_kind=""
           }
@@ -302,10 +302,6 @@ jobs:
             fi
             exit 1
             graphql_detail="$(redacted_detail "$graphql_error")"
-            printf 'UNKNOWN: GraphQL cursor-based open-PR request failed (gh exit %s); REST offset fallback is disabled. %s\n' \
-              "$gh_status" "${graphql_detail:-No GraphQL stderr was captured.}" >&2
-            exit 1
-          fi
           FETCH
           cat > "$RUNNER_TEMP/fetch-workflow-runs.sh" <<'RUNS'
           #!/usr/bin/env bash
