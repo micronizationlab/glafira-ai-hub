@@ -314,12 +314,12 @@ class GlafiraPortableSnapshotInstrumentedTest {
         try {
             assertTrue("The orphaned plaintext rollback temp must keep Core blocked",
                 GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
-            coordinator().recover(passphrase)
+            runBlocking { coordinator().recover(passphrase) }
             assertFalse("Explicit recovery removes the orphaned decrypted rollback temp", stale.exists())
             assertFalse("Core is unblocked only after recovery cleanup", 
                 GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
         } finally {
-            passphrase.fill('\\u0000')
+            passphrase.fill('\u0000')
             if (stale.exists()) check(stale.delete())
         }
     }
