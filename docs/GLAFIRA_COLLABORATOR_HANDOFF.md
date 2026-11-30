@@ -40,12 +40,12 @@ Berestovkon (and every future helper) must acknowledge this startup instruction 
 
 ## 2. Owner's confirmed product direction
 
-GLAFIRA is a commercial distributed AI + VPN ecosystem. The owner's business benefit is to use the network's pooled compute capacity to build and operate multiple projects and later offer services to outside customers. The consumer benefit is token-priced access to GLAFIRA AI and VPN.
+Target-state concept only (not an active implementation or dispatch authorization): GLAFIRA may become a commercial distributed AI + VPN ecosystem. The owner's proposed business benefit is to use pooled compute capacity across projects; a possible consumer model is token-priced access. Under the current owner order, only non-issuing P5 research/calculator/specification is eligible, and no wallet, issuer, earning, transfer, billing or VPN-token runtime work is authorized.
 
-- Owner-operated **GLAFIRA-Mother** is hosted on the owner's server and is the initial authoritative network registry, control plane and token issuer.
+- Proposed future **GLAFIRA-Mother** may be hosted on the owner's server as a network registry/control plane. Any token-issuer role is deferred and requires separate written owner approval; no issuer or issuance runtime is authorized.
 - User installs a client, registers with Mother and receives an immutable account ID, unique public username and revocable device identity.
 - Token remains a concept only. No authoritative wallet, ledger, issuance, transfer or blockchain implementation is authorized without separate written owner approval.
-- Users earn tokens for verified, accepted contribution, spend them on AI and VPN services, and can transfer tokens to another user by unique username.
+- Future target-state hypothesis: users could receive verified contribution rewards and spend or transfer them under an approved settlement model. No earning, spending, transfer, wallet or settlement behavior is currently authorized or implemented.
 - Offline username transfers are deferred with the wallet/ledger scope; do not implement synchronization or settlement before owner approval.
 - Smartphone contribution ceiling: 10% of available compute, Wi-Fi only, never cellular. Apply battery, thermal, charging and OS limits.
 - Windows Desktop contribution: dynamic 20–100% of available capacity when idle, always yielding to owner activity.
