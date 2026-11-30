@@ -283,6 +283,9 @@ internal fun awaitHomeScreen(
     },
     waitForWorkspace: () -> Boolean = {
         device.wait(Until.hasObject(By.descContains("Открыть очередь задач")), timeoutMillis)
+    },
+    collectDiagnostics: (File, String) -> String = { hierarchyFile, waitStatus ->
+        collectHomeScreenDiagnostics(device, context, hierarchyFile, waitStatus)
     }
 ) {
     val idleWait = runCatching(waitForIdle)
@@ -294,7 +297,7 @@ internal fun awaitHomeScreen(
     val waitStatus = "idle=$idleStatus, accessibility=$accessibilityStatus"
     val hierarchyFile = File(context.cacheDir, "android-ui-smoke-window-hierarchy-${UUID.randomUUID()}.xml")
     val diagnosticsResult = runCatching {
-        collectHomeScreenDiagnostics(device, context, hierarchyFile, waitStatus)
+        collectDiagnostics(hierarchyFile, waitStatus)
     }
     val diagnostics = diagnosticsResult.getOrElse {
         "diagnostics=error: ${it.javaClass.simpleName}: ${it.message}"
