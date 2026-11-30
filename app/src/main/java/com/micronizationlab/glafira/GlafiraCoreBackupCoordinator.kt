@@ -158,7 +158,7 @@ class GlafiraCoreBackupCoordinator internal constructor(
         check(directory.mkdir()) { "Не удалось создать каталог переносимого снимка Core." }
         var createdArchive: File? = null
         var primaryFailure: Exception? = null
-        try {
+        return try {
             portable.exportTo(File(app.filesDir, GlafiraPortableCoreSnapshot.PATH))
             BackupArchive.create(app, passphrase).also { createdArchive = it }
         } catch (error: Exception) {
