@@ -57,7 +57,125 @@ internal fun fixturePreferenceFile(sharedPreferencesDirectory: File, name: Strin
  * suites. Both suites use the same owner marker, reservation name and staging-name format.
  */
 internal object BackupFixtureDirectoryOwnership {
-${method}
+    fun ensureOwnedTestDirectory(
+        parent: File,
+        directoryName: String,
+        ownerValue: String,
+        reservationName: String,
+        runId: String = UUID.randomUUID().toString()
+    ): File {
+        val directory = File(parent, directoryName)
+        val reservation = File(parent, reservationName)
+        val reservationTempPattern = Regex(Regex.escape(reservationName) + """\.([0-9a-f-]{36})\.tmp""")
+
+        parent.listFiles { file -> reservationTempPattern.matches(file.name) }.orEmpty().forEach { temporary ->
+            val path = temporary.toPath()
+            if (Files.exists(path, LinkOption.NOFOLLOW_LINKS)) {
+                check(Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) && !Files.isSymbolicLink(path)) {
+                    "Refusing to remove a non-file container reservation temp."
+                }
+                check(Files.deleteIfExists(path)) { "Could not remove an interrupted container reservation temp." }
+                syncDirectory(parent)
+            }
+        }
+
+        fun reservedStagingName(): String? {
+            val path = reservation.toPath()
+            if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return null
+            check(Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) && !Files.isSymbolicLink(path)) {
+                "Refusing to trust a non-file shared-container reservation."
+            }
+            val lines = reservation.readLines(Charsets.UTF_8)
+            check(lines.size == 2 && lines[0] == ownerValue) {
+                "Shared-container reservation is malformed; preserve it for inspection."
+            }
+            val stagingName = lines[1]
+            val prefix = ".$directoryName.staging-"
+            val suffix = stagingName.removePrefix(prefix)
+            check(stagingName.startsWith(prefix) && UUID.fromString(suffix).toString() == suffix) {
+                "Shared-container reservation names an invalid staging path."
+            }
+            return stagingName
+        }
+
+        if (Files.exists(directory.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+            check(Files.isDirectory(directory.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+                !Files.isSymbolicLink(directory.toPath())
+            ) { "Refusing to use a non-directory or symbolic-link shared test container." }
+            val owner = File(directory, "directory.owner")
+            check(Files.isRegularFile(owner.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+                !Files.isSymbolicLink(owner.toPath()) && owner.readText(Charsets.UTF_8) == ownerValue
+            ) { "Refusing to sweep a shared test container without its ownership marker." }
+            val staleStagingName = reservedStagingName()
+            if (staleStagingName != null) {
+                val staleStaging = File(parent, staleStagingName)
+                check(!Files.exists(staleStaging.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                    "Both final and staging shared test containers exist; preserve both for inspection."
+                }
+                check(Files.deleteIfExists(reservation.toPath()))
+                syncMarkerDirectory(parent)
+            }
+            return directory
+        }
+
+        val abandonedStagingName = reservedStagingName()
+        if (abandonedStagingName != null) {
+            val abandonedStaging = File(parent, abandonedStagingName)
+            val abandonedPath = abandonedStaging.toPath()
+            if (Files.exists(abandonedPath, LinkOption.NOFOLLOW_LINKS)) {
+                check(Files.isDirectory(abandonedPath, LinkOption.NOFOLLOW_LINKS) &&
+                    !Files.isSymbolicLink(abandonedPath)
+                ) { "Refusing to reclaim an unsafe interrupted shared-container staging path." }
+                val stagingOwner = File(abandonedStaging, "directory.owner")
+                check(Files.isRegularFile(stagingOwner.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+                    !Files.isSymbolicLink(stagingOwner.toPath()) &&
+                    stagingOwner.readText(Charsets.UTF_8) == ownerValue
+                ) { "Preserving ambiguous staging directory without durable post-mkdir ownership evidence." }
+                deleteTreeWithoutFollowingLinks(abandonedPath)
+                syncMarkerDirectory(parent)
+            }
+            check(Files.deleteIfExists(reservation.toPath()))
+            syncMarkerDirectory(parent)
+        }
+
+        val stagingName = ".$directoryName.staging-$runId"
+        val staging = File(parent, stagingName)
+        val reservationTemporary = File(parent, "$reservationName.${UUID.randomUUID()}.tmp")
+        check(reservationTemporary.createNewFile()) { "Could not exclusively create shared-container reservation temp." }
+        try {
+            FileOutputStream(reservationTemporary, false).use { output ->
+                output.write("$ownerValue\n$stagingName".toByteArray(Charsets.UTF_8))
+                output.fd.sync()
+            }
+            check(reservationTemporary.renameTo(reservation)) { "Could not publish shared-container reservation." }
+            syncMarkerDirectory(parent)
+        } catch (error: Throwable) {
+            if (reservationTemporary.exists()) reservationTemporary.delete()
+            throw error
+        }
+
+        if (!staging.mkdir()) {
+            // The path may have existed before this invocation. Remove only our durable
+            // reservation and preserve the ambiguous directory for inspection.
+            check(Files.deleteIfExists(reservation.toPath())) {
+                "Could not clear the reservation after exclusive staging creation failed."
+            }
+            syncMarkerDirectory(parent)
+            error("Could not exclusively create shared-container staging directory.")
+        }
+        val owner = File(staging, "directory.owner")
+        check(owner.createNewFile()) { "Could not exclusively create shared-container owner marker." }
+        FileOutputStream(owner, false).use { output ->
+            output.write(ownerValue.toByteArray(Charsets.UTF_8))
+            output.fd.sync()
+        }
+        syncMarkerDirectory(staging)
+        check(staging.renameTo(directory)) { "Could not atomically publish shared test container." }
+        syncMarkerDirectory(parent)
+        check(Files.deleteIfExists(reservation.toPath())) { "Could not clear published shared-container reservation." }
+        syncMarkerDirectory(parent)
+        return directory
+    }
 
     fun deleteTreeWithoutFollowingLinks(root: Path) {
         if (!Files.exists(root, LinkOption.NOFOLLOW_LINKS)) return
