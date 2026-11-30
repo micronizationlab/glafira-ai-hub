@@ -80,6 +80,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         var plaintextSnapshotDirectorySyncCalls = 0
         var plaintextSnapshotDirectorySyncCompletedCalls = 0
         val directorySyncTrace = mutableListOf<String>()
+        val restoredPreferencesFileSyncTrace = mutableListOf<String>()
+        val cleanupMarkerPresenceAtNoBackupDirectorySync = mutableListOf<Boolean>()
         override suspend fun <T> withPaused(block: () -> T): T {
             pauseCount++
             return block()
@@ -136,6 +138,9 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             beforeSelectedArchiveCleanupAction = null
             action?.invoke(selectedArchive)
         }
+        override fun beforeRestoredPreferencesFileSync(file: File) {
+            restoredPreferencesFileSyncTrace += file.canonicalPath
+        }
         override fun beforeDirectorySync(directory: File) {
             val journalDirectory = File(context.noBackupFilesDir, "glafira-restore-journal").absoluteFile
             directorySyncTrace += when {
@@ -148,6 +153,9 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             }
             if (directory.canonicalFile == context.noBackupFilesDir.canonicalFile) {
                 noBackupDirectorySyncCalls++
+                cleanupMarkerPresenceAtNoBackupDirectorySync += File(
+                    context.noBackupFilesDir, ".glafira-restore-cleanup.pending"
+                ).isFile
                 if (failNoBackupParentSyncOnce) {
                     failNoBackupParentSyncOnce = false
                     throw IOException("injected noBackupFilesDir fsync failure")
@@ -1740,6 +1748,13 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 2,
                 fixtureRuntimeHooks.plaintextSnapshotDirectorySyncCompletedCalls
             )
+            val expectedPreferencesPath = File(
+                File(context.applicationInfo.dataDir, "shared_prefs"), "glafira_prefs.xml"
+            ).canonicalPath
+            assertTrue(
+                "The exact allowlisted preferences XML file must be fsynced before its shared_prefs parent barrier",
+                expectedPreferencesPath in fixtureRuntimeHooks.restoredPreferencesFileSyncTrace
+            )
             assertTrue(
                 "The restored allowlisted preferences payload requires its own shared_prefs parent barrier",
                 fixtureRuntimeHooks.directorySyncTrace.count { it == "sharedPrefsFixture" } >= 1
@@ -1801,11 +1816,24 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 assertTrue("Rollback journal remains available for owner recovery", File(journal, "restore.pending").isFile)
                 assertTrue("Original Core task remains present after failed restore",
                     store.getTask("restore-failure-existing-task") != null)
+                store.enqueue(task("live-only-after-failed-rollback"))
+                assertNotNull(
+                    "The live-only task is present before owner recovery begins",
+                    store.getTask("live-only-after-failed-rollback")
+                )
                 fixtureRuntimeHooks.failPauseForRestoreCount = 0
                 fixtureRuntimeHooks.failPlaintextSnapshotDirectorySyncOnce = false
                 fixtureRuntimeHooks.armPlaintextSnapshotDirectorySyncBeforeRollbackCleanup = false
                 isolatedCoordinator().recover(passphrase)
                 assertFalse("Owner recovery clears the retained rollback journal", journal.exists())
+                assertNotNull(
+                    "Owner recovery preserves the task from the original pre-restore snapshot",
+                    store.getTask("restore-failure-existing-task")
+                )
+                assertNull(
+                    "Owner recovery removes tasks enqueued after the failed rollback snapshot",
+                    store.getTask("live-only-after-failed-rollback")
+                )
                 assertTrue("Original Core task remains present after owner recovery",
                     store.getTask("restore-failure-existing-task") != null)
             }
@@ -2145,6 +2173,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             assertTrue(File(journal, "restore.pending").delete())
             File(journal, "restore.pending.tmp").writeText("partial marker publication")
             fixtureRuntimeHooks.noBackupDirectorySyncCalls = 0
+            fixtureRuntimeHooks.cleanupMarkerPresenceAtNoBackupDirectorySync.clear()
             fixtureRuntimeHooks.failNoBackupParentSyncOnCall = 2
             val firstRecoveryFailure = try {
                 coordinator.recover(passphrase)
@@ -2153,6 +2182,10 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 error
             }
             assertTrue("The injected parent-directory fsync failure must be reported", firstRecoveryFailure != null)
+            assertTrue(
+                "The cleanup marker must be present at the first noBackupFilesDir parent fsync, before journal deletion",
+                fixtureRuntimeHooks.cleanupMarkerPresenceAtNoBackupDirectorySync.firstOrNull() == true
+            )
             assertFalse("Markerless cleanup removed the journal before its parent fsync failed", journal.exists())
             assertTrue("Independent cleanup marker keeps recovery pending after the journal disappears",
                 GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
