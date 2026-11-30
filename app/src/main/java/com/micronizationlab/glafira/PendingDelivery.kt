@@ -145,4 +145,7 @@ internal suspend fun replayPendingMessages(context: Context) {
 
 /** A process may have died between restore commit phases; no remote operation may use that snapshot. */
 internal fun isPendingDispatchBlocked(context: Context): Boolean =
-    File(context.noBackupFilesDir, "glafira-restore-journal/restore.pending").exists()
+    // Share the complete fail-closed recovery probe with the UI and retry controls:
+    // pending/committed journals, markerless entries, snapshot staging and rollback temps
+    // must all block replay until the maintenance recovery path has completed.
+    GlafiraCoreBackupCoordinator.hasInterruptedRestore(context)
