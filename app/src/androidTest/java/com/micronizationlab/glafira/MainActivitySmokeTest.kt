@@ -1,6 +1,8 @@
 package com.micronizationlab.glafira
 
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.pm.ApplicationInfo
 import android.content.SharedPreferences
 import android.content.Intent
 import android.os.SystemClock
@@ -13,6 +15,7 @@ import androidx.test.uiautomator.StaleObjectException
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import java.io.File
+import java.nio.file.Files
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -73,7 +76,8 @@ class MainActivitySmokeTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         UiSmokeTestPreferenceLock.acquire()
         try {
-            resetRecoveryJournalForUiSmokeTest(context)
+            // Never clear the target app's restore journal from a smoke-test setup hook.
+            // Real launches are guarded read-only; diagnostic fixtures use isolated directories.
             preferences = context.getSharedPreferences("glafira_prefs", Context.MODE_PRIVATE)
             recoverInterruptedBiometricPreference(context, preferences)
             originalBiometricPresent = preferences.contains("biometric_enabled")
@@ -116,6 +120,75 @@ class MainActivitySmokeTest {
             }
         }
         throw AssertionError("Accessibility node remained stale for selector: $selector", lastStale)
+    }
+
+    private class IsolatedDiagnosticContext(
+        base: Context,
+        private val root: File
+    ) : ContextWrapper(base) {
+        private val isolatedFiles = File(root, "files").apply { check(mkdirs()) }
+        private val isolatedNoBackup = File(root, "no_backup").apply { check(mkdirs()) }
+        private val isolatedCache = File(root, "cache").apply { check(mkdirs()) }
+
+        override fun getApplicationContext(): Context = this
+        override fun getFilesDir(): File = isolatedFiles
+        override fun getNoBackupFilesDir(): File = isolatedNoBackup
+        override fun getCacheDir(): File = isolatedCache
+        override fun getApplicationInfo(): ApplicationInfo =
+            ApplicationInfo(super.getApplicationInfo()).apply { dataDir = root.absolutePath }
+    }
+
+    private inline fun <T> withIsolatedDiagnosticContext(
+        base: Context,
+        block: (Context) -> T
+    ): T {
+        val root = Files.createTempDirectory(base.cacheDir.toPath(), "glafira-ui-diagnostic-").toFile()
+        var primaryFailure: Throwable? = null
+        try {
+            return block(IsolatedDiagnosticContext(base, root))
+        } catch (failure: Throwable) {
+            primaryFailure = failure
+            throw failure
+        } finally {
+            try {
+                if (root.exists()) check(root.deleteRecursively()) {
+                    "Could not remove the exclusively owned diagnostic fixture."
+                }
+            } catch (cleanupFailure: Throwable) {
+                if (primaryFailure != null) primaryFailure!!.addSuppressed(cleanupFailure)
+                else throw cleanupFailure
+            }
+        }
+    }
+
+    private inline fun <T> withBiometricPreference(
+        context: Context,
+        value: Boolean,
+        block: () -> T
+    ): T {
+        val prefs = context.getSharedPreferences("glafira_prefs", Context.MODE_PRIVATE)
+        val originalPresent = prefs.contains("biometric_enabled")
+        val originalValue = prefs.getBoolean("biometric_enabled", false)
+        check(prefs.edit().putBoolean("biometric_enabled", value).commit()) {
+            "Could not set the isolated diagnostic biometric value."
+        }
+        var primaryFailure: Throwable? = null
+        try {
+            return block()
+        } catch (failure: Throwable) {
+            primaryFailure = failure
+            throw failure
+        } finally {
+            try {
+                val editor = prefs.edit()
+                if (originalPresent) editor.putBoolean("biometric_enabled", originalValue)
+                else editor.remove("biometric_enabled")
+                check(editor.commit()) { "Could not restore the original biometric preference." }
+            } catch (cleanupFailure: Throwable) {
+                if (primaryFailure != null) primaryFailure!!.addSuppressed(cleanupFailure)
+                else throw cleanupFailure
+            }
+        }
     }
 
     private fun prepareUnlockedHome(context: Context) {
