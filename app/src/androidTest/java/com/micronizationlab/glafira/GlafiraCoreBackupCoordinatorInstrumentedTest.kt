@@ -113,6 +113,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             fixtureRuntimeHooks.pauseCount = 0
             fixtureRuntimeHooks.failPauseForRestoreCount = 0
             fixtureRuntimeHooks.failPlaintextSnapshotDirectorySyncOnce = false
+            fixtureRuntimeHooks.blockPortableSnapshotFinallyCleanup = false
+            fixtureRuntimeHooks.portableSnapshotFinallyCleanupBlocked = false
             val aliasSuffix = testRunId.replace("-", "")
             rollbackCipher = GlafiraRollbackSnapshotCipher("glafira_test_rollback_$aliasSuffix")
             check(rollbackCipher.keyAlias != GlafiraRollbackSnapshotCipher.PRODUCTION_KEY_ALIAS)
@@ -1667,8 +1669,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             val failure = assertThrows(IOException::class.java) {
                 runBlocking { isolatedCoordinator().recover(passphrase) }
             }
-            assertTrue("Recovery must identify the unknown journal entry",
-                failure.message.orEmpty().contains(unexpected.name))
+            assertTrue("Recovery must reject the unsafe markerless journal",
+                failure.message.orEmpty().contains("небезопас"))
             assertTrue("Unknown journal data is preserved for owner inspection", unexpected.isFile)
             assertEquals("preserve-me", unexpected.readText())
         } finally {
