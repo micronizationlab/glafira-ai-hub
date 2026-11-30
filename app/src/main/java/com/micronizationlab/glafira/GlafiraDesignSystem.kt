@@ -5,6 +5,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
@@ -18,6 +19,7 @@ import androidx.compose.ui.unit.dp
  */
 internal object GlafiraPalette {
     val brand = Color(0xFF78B83A)
+    val brandBrush = Brush.verticalGradient(listOf(Color(0xFF659844), Color(0xFF3E6F20)))
     val action = Color(0xFF3E6F20)
     val onAction = Color(0xFFFFFFFF)
     val canvas = Color(0xFFF3F6F0)
