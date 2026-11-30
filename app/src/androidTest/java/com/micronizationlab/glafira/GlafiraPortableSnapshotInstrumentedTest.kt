@@ -313,6 +313,9 @@ class GlafiraPortableSnapshotInstrumentedTest {
         File(directory, "directory.owner").writeText(ownerValue)
         val stagingName = ".$directoryName.portable-staging-$runId"
         val staging = File(parent, stagingName).apply { check(mkdir()) }
+        // Recovery may remove this exact staging directory only after its ownership marker
+        // proves the directory was created for this run.
+        File(staging, "directory.owner").writeText(ownerValue)
         val reservation = File(parent, ".$directoryName.portable.reservation").apply {
             writeText("$ownerValue\n$stagingName")
         }
@@ -359,7 +362,7 @@ class GlafiraPortableSnapshotInstrumentedTest {
     }
 
     @Test fun fixturePreferencesReloadExistingSnapshotWithoutDroppingUntouchedValues() {
-        val file = context.fixturePreferenceFile("reopen")
+        val file = (context as IsolatedSnapshotContext).fixturePreferenceFile("reopen")
         val first = FixtureSharedPreferences(file)
         assertTrue(first.edit().putString("kept", "value").putInt("count", 7).commit())
 
@@ -373,24 +376,26 @@ class GlafiraPortableSnapshotInstrumentedTest {
 
     @Test fun fixturePreferenceListenersRunOutsideTheStorageLock() {
         val preferences = context.getSharedPreferences("listener-lock", Context.MODE_PRIVATE)
-        val callbackFinished = CountDownLatch(1)
-        val readerFinished = AtomicBoolean(false)
+        val readerFinished = CountDownLatch(1)
+        val callbackRecorded = CountDownLatch(1)
         val readerFinishedDuringCallback = AtomicBoolean(false)
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { changed, key ->
             val reader = Thread {
                 changed.getString(key, null)
-                readerFinished.set(true)
-                callbackFinished.countDown()
+                readerFinished.countDown()
             }
             reader.start()
-            readerFinishedDuringCallback.set(callbackFinished.await(1, TimeUnit.SECONDS))
+            readerFinishedDuringCallback.set(readerFinished.await(1, TimeUnit.SECONDS))
+            callbackRecorded.countDown()
         }
         preferences.registerOnSharedPreferenceChangeListener(listener)
         try {
             assertTrue(preferences.edit().putString("probe", "value").commit())
+            assertTrue("The listener callback must finish within the bounded wait",
+                callbackRecorded.await(2, TimeUnit.SECONDS))
             assertTrue("A listener must not hold the storage lock while waiting on another reader",
                 readerFinishedDuringCallback.get())
-            assertTrue(readerFinished.get())
+            assertTrue("The listener's reader must complete", readerFinished.await(1, TimeUnit.SECONDS))
         } finally {
             preferences.unregisterOnSharedPreferenceChangeListener(listener)
         }
@@ -563,10 +568,13 @@ class GlafiraPortableSnapshotInstrumentedTest {
     }
 
     @Test fun failedFixturePreferenceCommitDoesNotPublishUnpersistedValues() {
-        val blockedParent = File(context.cacheDir, "fixture-preferences-parent-file").apply {
-            writeText("not-a-directory")
-        }
+        val blockedParent = File(context.cacheDir, "fixture-preferences-parent-file")
+        assertTrue("Create a valid preferences parent before constructing the fixture", blockedParent.mkdir())
         val preferences = FixtureSharedPreferences(File(blockedParent, "glafira_prefs.bin"))
+        assertTrue("The fixture must start with a usable parent", blockedParent.isDirectory)
+        assertTrue("Replace the already-open parent with a regular file to inject a persist failure",
+            blockedParent.delete())
+        blockedParent.writeText("not-a-directory")
         assertFalse("Persistence must fail when the parent path is not a directory",
             preferences.edit().putString("uncommitted", "must-not-leak").commit())
         assertFalse("Failed commits must not publish staged keys to fixture readers",
