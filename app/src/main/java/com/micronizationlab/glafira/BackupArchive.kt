@@ -28,7 +28,13 @@ import javax.crypto.spec.SecretKeySpec
 data class BackupVerification(
     val createdAt: String,
     val fileCount: Int,
-    val totalBytes: Long
+    val totalBytes: Long,
+    val recoveryRequired: Boolean = false
+)
+
+internal data class BackupRestoreResult(
+    val verification: BackupVerification,
+    val changedPaths: Set<File>
 )
 
 object BackupArchive {
@@ -171,7 +177,15 @@ object BackupArchive {
         }
     }
 
-    fun restore(context: Context, file: File, passphrase: CharArray, onFilesChanged: (Set<String>) -> Unit = {}): BackupVerification {
+    fun restore(context: Context, file: File, passphrase: CharArray): BackupVerification =
+        restoreWithChangedPaths(context, file, passphrase).verification
+
+    internal fun restoreWithChangedPaths(
+        context: Context,
+        file: File,
+        passphrase: CharArray,
+        safePreferencesFile: File = File(context.applicationInfo.dataDir, "shared_prefs/glafira_prefs.xml")
+    ): BackupRestoreResult {
         // Keep a verified snapshot of the current state so a partial restore can be rolled back.
         val safetySnapshot = create(context, passphrase)
         val extracted = try {
@@ -185,9 +199,8 @@ object BackupArchive {
             require(extracted.appId == context.packageName) {
                 "Резервная копия создана для другого приложения."
             }
-            val changedPaths = applyStaged(context, extracted.files, extracted.safePreferences)
-            onFilesChanged(changedPaths)
-            return extracted.verification
+            val changedPaths = applyStaged(context, extracted.files, extracted.safePreferences, safePreferencesFile)
+            return BackupRestoreResult(extracted.verification, changedPaths)
         } catch (restoreError: Exception) {
             safetySnapshotCanBeDeleted = false
             try {
@@ -195,10 +208,10 @@ object BackupArchive {
                 try {
                     val safePaths = rollback.files.map { it.relativePath }.toSet()
                     extracted.files.map { it.relativePath }.filter { it !in safePaths }.forEach { relative ->
-                        File(context.filesDir, relative).delete()
+                        val removed = File(context.filesDir, relative)
+                        if (removed.delete()) Unit
                     }
-                    val rollbackChangedPaths = applyStaged(context, rollback.files, rollback.safePreferences)
-                    onFilesChanged(rollbackChangedPaths)
+                    applyStaged(context, rollback.files, rollback.safePreferences, safePreferencesFile)
                     safetySnapshotCanBeDeleted = true
                 } finally {
                     rollback.directory.deleteRecursively()
@@ -216,13 +229,26 @@ object BackupArchive {
         }
     }
 
-    private fun applyStaged(context: Context, files: List<StagedFile>, safePreferences: JSONObject): Set<String> {
+    private fun applyStaged(
+        context: Context,
+        files: List<StagedFile>,
+        safePreferences: JSONObject,
+        safePreferencesFile: File
+    ): Set<File> {
+        val changedPaths = linkedSetOf<File>()
+        fun recordChanged(path: File) {
+            changedPaths += path
+            path.parentFile?.let(changedPaths::add)
+        }
         val targetRoot = context.filesDir.canonicalFile
-        val restoredPaths = files.map { it.relativePath }.toSet()
-        val changedPaths = linkedSetOf<String>()
+        val portableSnapshotPrefix = ".glafira-core-snapshot"
+        fun isPortableSnapshotPath(relativePath: String): Boolean =
+            relativePath == portableSnapshotPrefix || relativePath.startsWith("$portableSnapshotPrefix/")
 
-        // Restore an exact snapshot: files created after the selected backup must not survive it.
-        files.forEach { staged ->
+        val restoredPaths = files.map { it.relativePath }.filterNot(::isPortableSnapshotPath).toSet()
+
+        // Portable recovery staging has its own owner and lifecycle; never replace or sweep it.
+        files.filterNot { isPortableSnapshotPath(it.relativePath) }.forEach { staged ->
             val target = File(targetRoot, staged.relativePath).canonicalFile
             require(target.path.startsWith(targetRoot.path + File.separator)) { "Недопустимый путь в архиве." }
             target.parentFile?.mkdirs()
@@ -236,7 +262,9 @@ object BackupArchive {
                 replacement.delete()
                 throw IllegalStateException("Не удалось восстановить файл ${staged.relativePath}")
             }
-            changedPaths += staged.relativePath
+            // Keep the original app-relative path (not canonicalFile): the durability
+            // guard must still be able to detect symlinked components during fsync.
+            recordChanged(File(context.filesDir, staged.relativePath))
         }
 
         context.filesDir.walkTopDown()
@@ -247,13 +275,16 @@ object BackupArchive {
                     "Обнаружен файл вне каталога данных приложения."
                 }
                 val relative = canonical.relativeTo(targetRoot).invariantSeparatorsPath
-                if (relative !in restoredPaths) {
-                    if (!existing.delete()) throw IllegalStateException("Не удалось удалить файл, отсутствующий в выбранной резервной копии: $relative")
-                    changedPaths += relative
+                if (!isPortableSnapshotPath(relative) && relative !in restoredPaths) {
+                    if (!existing.delete()) {
+                        throw IllegalStateException("Не удалось удалить файл, отсутствующий в выбранной резервной копии: $relative")
+                    }
+                    recordChanged(existing)
                 }
             }
 
         restoreSafePreferences(context, safePreferences)
+        recordChanged(safePreferencesFile)
         return changedPaths
     }
 
