@@ -317,11 +317,11 @@ class GlafiraCoreBackupCoordinator internal constructor(
             val iterator = stream.iterator()
             while (iterator.hasNext()) paths.add(iterator.next())
         }
-        if (paths.any(Files::isSymbolicLink)) {
+        if (paths.any { Files.isSymbolicLink(it) }) {
             throw IOException("Staging-каталог содержит символическую ссылку; очистка остановлена.")
         }
         paths.sortByDescending { it.nameCount }
-        paths.forEach(Files::deleteIfExists)
+        paths.forEach { Files.deleteIfExists(it) }
         syncDirectory(app.noBackupFilesDir)
     }
 
