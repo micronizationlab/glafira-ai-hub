@@ -405,13 +405,21 @@ class MainActivitySmokeTest {
             val formattedDiagnostics = collectHomeScreenDiagnostics(
                 device,
                 targetContext,
-                captureHierarchy = { "safe structural fixture" },
+                captureHierarchy = { captureSafeWindowHierarchy() },
                 recoveryState = recoveryState
             )
             assertTrue(
                 "Formatted startup diagnostics must report actual pending recovery, not a hard-coded false",
                 formattedDiagnostics.contains("recoveryArtifact=true")
             )
+            assertTrue(
+                "The successful in-memory hierarchy capture must be included in diagnostics",
+                formattedDiagnostics.contains("children=")
+            )
+            assertFalse("Collected diagnostics must not expose known visible text",
+                formattedDiagnostics.contains(knownText))
+            assertFalse("Collected diagnostics must not expose known accessibility descriptions",
+                formattedDiagnostics.contains(knownDescription))
             assertTrue("Read-only diagnostics must preserve the regular rollback temp file", stale.isFile)
             assertEquals("diagnostic fixture must remain unchanged",
                 "diagnostic fixture must remain unchanged", stale.readText())
@@ -540,6 +548,26 @@ class MainActivitySmokeTest {
             hierarchy.contains("nodes=nodes="))
         assertTrue("Hierarchy output must respect its configured character bound",
             hierarchy.length <= maximumCharacters)
+    }
+
+    @Test
+    fun hierarchySummaryPreservesDistinctFirstAndLastRetainedNodeIds() {
+        val summary = formatHierarchySummary(
+            lines = listOf(
+                "<node node-id=\"first\"/>",
+                "<node node-id=\"middle\"/>",
+                "<node node-id=\"last\"/>",
+                "<node node-id=\"omitted\"/>"
+            ),
+            maximumNodes = 3,
+            maximumCharacters = 256,
+            nodesOmitted = true
+        )
+        assertTrue("The first retained node must survive the bounded summary", summary.contains("node-id=\"first\""))
+        assertTrue("The last retained node must survive the bounded summary", summary.contains("node-id=\"last\""))
+        assertFalse("Nodes beyond the configured cap must not be emitted", summary.contains("node-id=\"omitted\""))
+        assertTrue("The bounded summary must report omitted nodes",
+            summary.contains("<hierarchy summary bounded; nodes=3>"))
     }
 
     @Test
