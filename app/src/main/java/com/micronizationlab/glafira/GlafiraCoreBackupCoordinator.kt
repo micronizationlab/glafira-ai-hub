@@ -349,14 +349,16 @@ class GlafiraCoreBackupCoordinator internal constructor(
             if (exportExists && (!Files.isRegularFile(export, LinkOption.NOFOLLOW_LINKS) || Files.isSymbolicLink(export))) {
                 throw IOException("Файл переносимого снимка Core заменён ссылкой или каталогом.")
             }
-            Files.newDirectoryStream(directory).use { entries ->
-                for (entry in entries) {
-                    if (entry.toAbsolutePath().normalize() != export) {
-                        throw IOException("В каталоге переносимого снимка Core обнаружены посторонние данные.")
-                    }
-                }
-            }
+            // Remove the recognized plaintext export even when unknown siblings exist;
+            // preserve those siblings and the containing directory for owner inspection.
             if (exportExists) Files.delete(export)
+            syncDirectory(directory.toFile())
+            val hasUnexpectedEntries = Files.newDirectoryStream(directory).use { entries ->
+                entries.iterator().hasNext()
+            }
+            if (hasUnexpectedEntries) {
+                throw IOException("В каталоге переносимого снимка Core обнаружены посторонние данные; они сохранены.")
+            }
             Files.delete(directory)
         }
         syncDirectory(app.filesDir)
