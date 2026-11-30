@@ -113,7 +113,7 @@ internal object BackupFixtureDirectoryOwnership {
                     "Both final and staging shared test containers exist; preserve both for inspection."
                 }
                 check(Files.deleteIfExists(reservation.toPath()))
-                syncMarkerDirectory(parent)
+                syncDirectory(parent)
             }
             return directory
         }
@@ -132,10 +132,10 @@ internal object BackupFixtureDirectoryOwnership {
                     stagingOwner.readText(Charsets.UTF_8) == ownerValue
                 ) { "Preserving ambiguous staging directory without durable post-mkdir ownership evidence." }
                 deleteTreeWithoutFollowingLinks(abandonedPath)
-                syncMarkerDirectory(parent)
+                syncDirectory(parent)
             }
             check(Files.deleteIfExists(reservation.toPath()))
-            syncMarkerDirectory(parent)
+            syncDirectory(parent)
         }
 
         val stagingName = ".$directoryName.staging-$runId"
@@ -148,7 +148,7 @@ internal object BackupFixtureDirectoryOwnership {
                 output.fd.sync()
             }
             check(reservationTemporary.renameTo(reservation)) { "Could not publish shared-container reservation." }
-            syncMarkerDirectory(parent)
+            syncDirectory(parent)
         } catch (error: Throwable) {
             if (reservationTemporary.exists()) reservationTemporary.delete()
             throw error
@@ -160,7 +160,7 @@ internal object BackupFixtureDirectoryOwnership {
             check(Files.deleteIfExists(reservation.toPath())) {
                 "Could not clear the reservation after exclusive staging creation failed."
             }
-            syncMarkerDirectory(parent)
+            syncDirectory(parent)
             error("Could not exclusively create shared-container staging directory.")
         }
         val owner = File(staging, "directory.owner")
@@ -169,11 +169,11 @@ internal object BackupFixtureDirectoryOwnership {
             output.write(ownerValue.toByteArray(Charsets.UTF_8))
             output.fd.sync()
         }
-        syncMarkerDirectory(staging)
+        syncDirectory(staging)
         check(staging.renameTo(directory)) { "Could not atomically publish shared test container." }
-        syncMarkerDirectory(parent)
+        syncDirectory(parent)
         check(Files.deleteIfExists(reservation.toPath())) { "Could not clear published shared-container reservation." }
-        syncMarkerDirectory(parent)
+        syncDirectory(parent)
         return directory
     }
 
