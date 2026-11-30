@@ -1,6 +1,7 @@
 package com.micronizationlab.glafira
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.content.ContextWrapper
 import android.database.DatabaseErrorHandler
 import android.database.sqlite.SQLiteDatabase
@@ -11,6 +12,9 @@ import java.io.File
 import java.io.FileOutputStream
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import android.system.Os
 import android.system.OsConstants
 import javax.crypto.Cipher
@@ -293,6 +297,42 @@ class GlafiraPortableSnapshotInstrumentedTest {
             installed.contains(canary))
         assertEquals("Installed preferences must remain byte-for-byte logically unchanged",
             before, installed.all)
+    }
+
+    @Test fun fixturePreferenceEditorDoesNotReplayCommittedChanges() {
+        val preferences = context.getSharedPreferences("editor-reuse", Context.MODE_PRIVATE)
+        val editor = preferences.edit().clear().putString("first", "one")
+        assertTrue(editor.commit())
+        assertTrue(preferences.edit().putString("intervening", "keep").commit())
+        assertTrue(editor.putString("second", "two").commit())
+
+        assertEquals("one", preferences.getString("first", null))
+        assertEquals("two", preferences.getString("second", null))
+        assertEquals("keep", preferences.getString("intervening", null))
+    }
+
+    @Test fun fixturePreferenceListenersRunOutsideTheStorageLock() {
+        val preferences = context.getSharedPreferences("listener-lock", Context.MODE_PRIVATE)
+        val callbackFinished = CountDownLatch(1)
+        val readerFinishedInsideCallback = AtomicBoolean(false)
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { changed, key ->
+            val reader = Thread {
+                changed.getString(key, null)
+                readerFinishedInsideCallback.set(true)
+                callbackFinished.countDown()
+            }
+            reader.start()
+            callbackFinished.await(1, TimeUnit.SECONDS)
+        }
+        preferences.registerOnSharedPreferenceChangeListener(listener)
+        try {
+            assertTrue(preferences.edit().putString("probe", "value").commit())
+            assertTrue("A listener must not hold the storage lock while waiting on another reader",
+                callbackFinished.await(2, TimeUnit.SECONDS))
+            assertTrue(readerFinishedInsideCallback.get())
+        } finally {
+            preferences.unregisterOnSharedPreferenceChangeListener(listener)
+        }
     }
 
     @Test fun importedPayloadAndResultAreReencryptedWithRecipientKey() {
