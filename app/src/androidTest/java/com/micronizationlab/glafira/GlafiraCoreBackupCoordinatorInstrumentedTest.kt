@@ -59,6 +59,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         var partialCommittedMarkerTempDeleted = 0
         var completeCommittedMarkerTempSynced = 0
         var failCleanupPendingPostDeleteSyncOnce = false
+        var failCommittedCleanupWithAssertionOnce = false
         override suspend fun <T> withPaused(block: () -> T): T {
             pauseCount++
             return block()
@@ -74,6 +75,10 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             }
         }
         override fun beforeCommittedJournalCleanup() {
+            if (failCommittedCleanupWithAssertionOnce) {
+                failCommittedCleanupWithAssertionOnce = false
+                throw AssertionError("injected fatal committed cleanup failure")
+            }
             if (injectUnexpectedStagingFileOnCleanup) {
                 injectUnexpectedStagingFileOnCleanup = false
                 val snapshotDirectory = File(context.filesDir, ".glafira-core-snapshot")
@@ -125,6 +130,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             fixtureRuntimeHooks.partialCommittedMarkerTempDeleted = 0
             fixtureRuntimeHooks.completeCommittedMarkerTempSynced = 0
             fixtureRuntimeHooks.failCleanupPendingPostDeleteSyncOnce = false
+            fixtureRuntimeHooks.failCommittedCleanupWithAssertionOnce = false
             val aliasSuffix = testRunId.replace("-", "")
             rollbackCipher = GlafiraRollbackSnapshotCipher("glafira_test_rollback_$aliasSuffix")
             check(rollbackCipher.keyAlias != GlafiraRollbackSnapshotCipher.PRODUCTION_KEY_ALIAS)
@@ -784,6 +790,69 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         } finally {
             if (journal.exists()) check(journal.deleteRecursively())
             if (stale.exists()) check(stale.deleteRecursively())
+            rollbackCipher.deleteKey()
+            passphrase.fill(0.toChar())
+        }
+    }
+
+    @Test
+    fun pendingRollbackMarkerWithCrLfIsAcceptedAndRecovered() = runBlocking {
+        val passphrase = disposablePassphrase()
+        val coordinator = isolatedCoordinator()
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
+        try {
+            coordinator.prepareRollback(passphrase)
+            File(journal, "restore.pending").appendText("\r\n", Charsets.UTF_8)
+            isolatedCoordinator().recover(passphrase)
+            assertFalse("CRLF marker recovery completes and removes its journal", journal.exists())
+        } finally {
+            if (journal.exists()) check(journal.deleteRecursively())
+            rollbackCipher.deleteKey()
+            passphrase.fill(0.toChar())
+        }
+    }
+
+    @Test
+    fun unrelatedReadOnlyPortableStagingFileDoesNotBlockRestore() = runBlocking {
+        val passphrase = disposablePassphrase()
+        val coordinator = isolatedCoordinator()
+        val archive = coordinator.create(passphrase)
+        val ownerFile = File(context.filesDir, ".glafira-core-snapshot/unrelated-owner-readonly.tmp")
+        try {
+            check(ownerFile.parentFile?.mkdirs() == true || ownerFile.parentFile?.isDirectory == true)
+            ownerFile.writeText("owner-owned read-only data")
+            assertTrue("Fixture is read-only", ownerFile.setReadOnly())
+            val result = coordinator.restore(archive, passphrase)
+            assertTrue("Restore completes without syncing unrelated owner data", result.fileCount > 0)
+            assertTrue("Unrelated staging data is preserved", ownerFile.isFile)
+            assertEquals("owner-owned read-only data", ownerFile.readText())
+            assertFalse("Successful restore leaves no recovery journal",
+                File(context.noBackupFilesDir, "glafira-restore-journal").exists())
+        } finally {
+            ownerFile.setWritable(true)
+            ownerFile.delete()
+            archive.delete()
+            rollbackCipher.deleteKey()
+            passphrase.fill(0.toChar())
+        }
+    }
+
+    @Test
+    fun fatalCommittedCleanupErrorIsPropagatedEvenWhenRecoveryRetrySucceeds() = runBlocking {
+        val passphrase = disposablePassphrase()
+        val coordinator = isolatedCoordinator()
+        val archive = coordinator.create(passphrase)
+        fixtureRuntimeHooks.failCommittedCleanupWithAssertionOnce = true
+        try {
+            val failure = assertThrows(AssertionError::class.java) {
+                runBlocking { coordinator.restore(archive, passphrase) }
+            }
+            assertEquals("injected fatal committed cleanup failure", failure.message)
+            assertFalse("The recovery retry may finish cleanup, but fatal error is still propagated",
+                File(context.noBackupFilesDir, "glafira-restore-journal").exists())
+        } finally {
+            fixtureRuntimeHooks.failCommittedCleanupWithAssertionOnce = false
+            archive.delete()
             rollbackCipher.deleteKey()
             passphrase.fill(0.toChar())
         }
