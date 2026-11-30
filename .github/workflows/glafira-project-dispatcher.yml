@@ -494,11 +494,13 @@ jobs:
           grep -Fq "comparator is missing, unreadable or invalid" "$tmp/invalid-comparator.err"
           [[ ! -e "$tmp/invalid-comparator-latest.json" ]]
           [[ "$(wc -l < "$tmp/comparator-fetch-calls.log")" -eq 2 ]]
-          if PATH="$tmp/failing-jq:$PATH" bash "$reconcile" "$tmp/large-prs.json" "$tmp/reconcile-jq-failed.json" "$tmp/fetch-same-prs.sh" "$comparator" "$tmp/large-prs.json"; then
+          if FETCH_CALL_LOG="$tmp/comparator-fetch-calls.log" PATH="$tmp/failing-jq:$PATH" bash "$reconcile" "$tmp/large-prs.json" "$tmp/reconcile-jq-failed.json" "$tmp/fetch-same-prs.sh" "$comparator" "$tmp/large-prs.json" 2>"$tmp/reconcile-jq-failed.err"; then
             echo "injected jq failure was incorrectly accepted by production reconciliation wrapper" >&2; exit 1
           else
             [[ "$?" -eq 1 ]]
           fi
+          grep -Fq "PR inventory comparison failed (jq exit 42)" "$tmp/reconcile-jq-failed.err"
+          grep -Fq "UNKNOWN: PR inventory comparison failed (exit 2)" "$tmp/reconcile-jq-failed.err"
           if bash "$reconcile" "$tmp/large-prs.json" "$tmp" "$tmp/fetch-same-prs.sh" "$comparator" "$tmp/large-prs.json" 2>"$tmp/local-open-error.log"; then
             echo "unwritable local snapshot path was incorrectly accepted" >&2; exit 1
           else
