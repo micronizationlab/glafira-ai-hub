@@ -332,11 +332,7 @@ fun BackupSettingsSection() {
                                 }
                                 status = "Откат завершён. Можно продолжить работу."
                             } catch (error: Exception) {
-                                status = if (error is CommittedRestoreCleanupPendingException) {
-                                    committedRestoreCleanupPendingStatus(error.verification)
-                                } else {
-                                    "Ошибка отката: ${error.message}"
-                                }
+                                status = "Ошибка отката: ${error.message}"
                             } finally {
                                 recoveryPassphrase.fill('\u0000')
                                 busy = false
@@ -401,11 +397,7 @@ fun BackupSettingsSection() {
                                 }
                             }
                             status = result.getOrElse { error ->
-                                when (error) {
-                                    is CommittedRestoreCleanupPendingException ->
-                                        committedRestoreCleanupPendingStatus(error.verification)
-                                    else -> "Ошибка восстановления: ${error.message ?: "неизвестная ошибка"}"
-                                }
+                                "Ошибка восстановления: ${error.message ?: "неизвестная ошибка"}"
                             }
                             busy = false
                         }
