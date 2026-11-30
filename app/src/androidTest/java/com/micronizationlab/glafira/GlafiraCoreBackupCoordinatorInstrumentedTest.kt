@@ -2319,7 +2319,12 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             assertFalse("Markerless cleanup removed the journal before its parent fsync failed", journal.exists())
             assertTrue("Independent cleanup marker keeps recovery pending after the journal disappears",
                 GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
+            fixtureRuntimeHooks.cleanupMarkerPresenceAtNoBackupDirectorySync.clear()
             coordinator.recover(passphrase)
+            assertTrue(
+                "The independent cleanup marker must still exist at the first parent-directory fsync on retry",
+                fixtureRuntimeHooks.cleanupMarkerPresenceAtNoBackupDirectorySync.firstOrNull() == true
+            )
             assertTrue("Retry re-attempts the parent-directory fsync",
                 fixtureRuntimeHooks.noBackupDirectorySyncCalls >= 4)
             assertFalse("Recovery indicator is removed only after the retry barrier succeeds",
