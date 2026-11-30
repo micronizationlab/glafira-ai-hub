@@ -99,6 +99,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 stagingDirectorySyncCalls++
             }
             if (directory.absoluteFile == context.noBackupFilesDir.absoluteFile &&
+                completeCommittedMarkerTempSynced > 0 &&
                 !File(context.noBackupFilesDir, "glafira-restore-journal").exists() &&
                 failNoBackupParentSyncCount > 0
             ) {
