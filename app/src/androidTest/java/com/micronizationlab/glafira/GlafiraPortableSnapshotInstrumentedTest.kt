@@ -106,7 +106,7 @@ class GlafiraPortableSnapshotInstrumentedTest {
         check(rollbackAliasOwnerMarker.createNewFile()) { "Rollback fixture alias owner already exists." }
         try {
             FileOutputStream(rollbackAliasOwnerMarker, false).use { output ->
-                output.write(alias.toByteArray(Charsets.UTF_8))
+                output.write("PORTABLE\n$alias".toByteArray(Charsets.UTF_8))
                 output.fd.sync()
             }
             syncFixtureDirectory(ownerDirectory)
