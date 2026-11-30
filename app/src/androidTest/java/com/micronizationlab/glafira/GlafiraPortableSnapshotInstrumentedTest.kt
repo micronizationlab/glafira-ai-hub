@@ -297,6 +297,73 @@ class GlafiraPortableSnapshotInstrumentedTest {
         assertEquals(7, reopened.getInt("count", -1))
     }
 
+    @Test fun fixturePreferenceNamesRejectTraversalAndAliasedPaths() {
+        val isolated = context as IsolatedSnapshotContext
+        assertThrows(IllegalArgumentException::class.java) { isolated.fixturePreferenceFile("../escape") }
+        assertThrows(IllegalArgumentException::class.java) { isolated.fixturePreferenceFile("./probe") }
+        assertThrows(IllegalArgumentException::class.java) { isolated.fixturePreferenceFile("probe/../escape") }
+        assertNotEquals(
+            isolated.fixturePreferenceFile("probe").canonicalPath,
+            isolated.fixturePreferenceFile("probe.xml").canonicalPath
+        )
+    }
+
+    @Test fun deleteSharedPreferencesRemovesOnlyFixtureStorageAndEvictsItsCache() {
+        val installed = appContext.getSharedPreferences("glafira_prefs", Context.MODE_PRIVATE)
+        val before = installed.all.toMap()
+        val canary = "fixture-delete-${java.util.UUID.randomUUID()}"
+        val fixture = context.getSharedPreferences("glafira_prefs", Context.MODE_PRIVATE)
+        assertTrue(fixture.edit().putString(canary, "isolated").commit())
+        val file = (context as IsolatedSnapshotContext).fixturePreferenceFile("glafira_prefs")
+        assertTrue(file.isFile)
+
+        assertTrue(context.deleteSharedPreferences("glafira_prefs"))
+        assertFalse("Fixture preference file must be deleted", file.exists())
+        assertFalse("A new fixture context lookup must not reuse the deleted cached snapshot",
+            context.getSharedPreferences("glafira_prefs", Context.MODE_PRIVATE).contains(canary))
+        assertEquals("Installed application preferences must remain unchanged", before, installed.all)
+    }
+
+    @Test fun fixturePreferenceCommitRejectsOversizedSnapshotsWithoutReplacingLastGoodFile() {
+        val file = (context as IsolatedSnapshotContext).fixturePreferenceFile("limits")
+        val preferences = FixtureSharedPreferences(file)
+        assertTrue(preferences.edit().putString("baseline", "preserve").commit())
+
+        val tooManyKeys = preferences.edit().clear()
+        repeat(10_001) { index -> tooManyKeys.putString("key-$index", "value") }
+        assertFalse("Writer must reject more keys than the reader can reopen", tooManyKeys.commit())
+        assertEquals("Last good snapshot survives oversized key rejection",
+            "preserve", FixtureSharedPreferences(file).getString("baseline", null))
+
+        val oversizedSet = (0..10_000).map { "member-$it" }.toMutableSet()
+        assertFalse("Writer must reject string sets larger than the reader limit",
+            preferences.edit().putStringSet("oversized", oversizedSet).commit())
+        val reopened = FixtureSharedPreferences(file)
+        assertEquals("Last good snapshot survives oversized set rejection",
+            "preserve", reopened.getString("baseline", null))
+        assertFalse(reopened.contains("oversized"))
+    }
+
+    @Test fun portableFixtureCleanupRejectsRootSymlinkWithoutTouchingTarget() {
+        val runId = java.util.UUID.randomUUID().toString()
+        val parent = File(appContext.cacheDir, "portable-cleanup-symlink-$runId").apply { check(mkdir()) }
+        val root = File(parent, "owned-root")
+        val target = File(parent, "outside-target").apply { check(mkdir()) }
+        val canary = File(target, "canary.txt").apply { writeText("preserve-outside-root") }
+        try {
+            Files.createSymbolicLink(root.toPath(), target.toPath())
+            assertThrows(IllegalStateException::class.java) {
+                BackupFixtureDirectoryOwnership.deleteTreeWithoutFollowingLinks(root.toPath())
+            }
+            assertTrue("The replaced fixture root symlink is preserved", Files.isSymbolicLink(root.toPath()))
+            assertEquals("No target file may be deleted", "preserve-outside-root", canary.readText())
+        } finally {
+            if (Files.isSymbolicLink(root.toPath())) Files.delete(root.toPath())
+            check(target.deleteRecursively())
+            check(parent.deleteRecursively())
+        }
+    }
+
     @Test fun fixturePreferenceListenersRunOutsideTheStorageLock() {
         val preferences = context.getSharedPreferences("listener-lock", Context.MODE_PRIVATE)
         val readerFinished = CountDownLatch(1)
