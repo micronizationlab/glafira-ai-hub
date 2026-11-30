@@ -301,7 +301,6 @@ jobs:
                 "$fetch_status" "${graphql_detail:-No GraphQL stderr was captured.}" >&2
             fi
             exit 1
-            graphql_detail="$(redacted_detail "$graphql_error")"
           FETCH
           cat > "$RUNNER_TEMP/fetch-workflow-runs.sh" <<'RUNS'
           #!/usr/bin/env bash
