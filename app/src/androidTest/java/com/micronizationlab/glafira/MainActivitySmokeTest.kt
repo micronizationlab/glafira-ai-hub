@@ -292,12 +292,11 @@ class MainActivitySmokeTest {
         val fixtureCache = File(context.cacheDir, "ui-diagnostic-fixture-" + System.nanoTime())
         check(fixtureCache.mkdir()) { "Could not exclusively reserve isolated diagnostic cache." }
         val stale = File(fixtureCache, "glafira-rollback-recovery-ui-diagnostic.tmp")
-        val sentinel = File(stale, "preserve-this-undeletable-fixture")
         var createdStaleFixture = false
         try {
-            createdStaleFixture = stale.mkdir()
+            createdStaleFixture = stale.createNewFile()
             assertTrue("The diagnostic fixture must be exclusively created", createdStaleFixture)
-            sentinel.writeText("diagnostic fixture must remain unchanged")
+            stale.writeText("diagnostic fixture must remain unchanged")
             assertTrue("Read-only diagnostics must report the outstanding rollback temp",
                 recoveryPendingForDiagnostics(context, cacheDirectory = fixtureCache))
             val formattedDiagnostics = collectHomeScreenDiagnostics(
@@ -310,8 +309,8 @@ class MainActivitySmokeTest {
                 "Formatted startup diagnostics must report actual pending recovery, not a hard-coded false",
                 formattedDiagnostics.contains("recoveryArtifact=true")
             )
-            assertTrue("A non-empty recovery temp directory cannot be deleted by the shared guard", stale.isDirectory)
-            assertEquals("diagnostic fixture must remain unchanged", sentinel.readText())
+            assertTrue("Read-only diagnostics must preserve the regular rollback temp file", stale.isFile)
+            assertEquals("diagnostic fixture must remain unchanged", "diagnostic fixture must remain unchanged", stale.readText())
             val hierarchy = captureSafeWindowHierarchy()
             assertFalse("A real active window must be traversed, not replaced by the no-root fallback",
                 hierarchy.contains("<no active accessibility root>"))
