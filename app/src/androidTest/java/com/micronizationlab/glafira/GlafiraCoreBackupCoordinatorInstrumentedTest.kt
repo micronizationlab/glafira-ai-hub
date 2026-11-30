@@ -1934,6 +1934,48 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
+    fun recoveryRejectsJournalRootSymlinkAndDanglingCommittedMarker() = runBlocking {
+        withFixtureLocks {
+            val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
+            val target = File(context.cacheDir, "recovery-journal-symlink-target-$testRunId").apply {
+                check(mkdir())
+            }
+            val canary = File(target, "canary.txt").apply { writeText("preserve-recovery-target") }
+            val missingTarget = File(context.cacheDir, "missing-committed-marker-target-$testRunId")
+            val passphrase = "recovery-symlink-test".toCharArray()
+            try {
+                Files.createSymbolicLink(journal.toPath(), target.toPath())
+                assertTrue("A linked journal root is interrupted recovery state",
+                    GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
+                val rootFailure = runCatching { isolatedCoordinator().recover(passphrase) }.exceptionOrNull()
+                assertTrue("Recovery must reject a linked journal root before traversal: $rootFailure",
+                    rootFailure is IOException)
+                assertTrue("The journal root symlink is preserved", Files.isSymbolicLink(journal.toPath()))
+                assertEquals("The linked target remains untouched", "preserve-recovery-target", canary.readText())
+
+                Files.delete(journal.toPath())
+                check(journal.mkdir())
+                val committedMarker = File(journal, "restore.committed")
+                Files.createSymbolicLink(committedMarker.toPath(), missingTarget.toPath())
+                assertTrue("A dangling committed marker is present without following its target",
+                    GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
+                val markerFailure = runCatching { isolatedCoordinator().recover(passphrase) }.exceptionOrNull()
+                assertTrue("Recovery must reject a dangling committed marker: $markerFailure",
+                    markerFailure is IOException)
+                assertTrue("The dangling marker remains for diagnosis", Files.isSymbolicLink(committedMarker.toPath()))
+                assertFalse("Rejected recovery must not create a rollback key", rollbackKeyExists())
+            } finally {
+                passphrase.fill('\\u0000')
+                if (Files.isSymbolicLink(journal.toPath())) Files.delete(journal.toPath())
+                if (Files.exists(journal.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                    BackupFixtureDirectoryOwnership.deleteTreeWithoutFollowingLinks(journal.toPath())
+                }
+                check(target.deleteRecursively())
+            }
+        }
+    }
+
+    @Test
     fun ownedRollbackCleanupRejectsJournalSymlinkWithoutTouchingTarget() = runBlocking {
         val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
         val target = File(context.cacheDir, "rollback-journal-symlink-target-$testRunId").apply {
