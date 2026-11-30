@@ -11,6 +11,9 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.io.OutputStream
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -214,6 +217,56 @@ object BackupArchive {
         }
     }
 
+    internal fun hasRestoreReplacementTemps(context: Context): Boolean = runCatching {
+        Files.walk(context.filesDir.toPath()).use { paths ->
+            paths.anyMatch { path ->
+                path.fileName?.toString()?.endsWith(".restore-tmp") == true &&
+                    Files.exists(path, LinkOption.NOFOLLOW_LINKS)
+            }
+        }
+    }.getOrDefault(true)
+
+    /** Remove only regular files with the exact replacement-temp suffix while Core is exclusively paused. */
+    internal fun cleanupRestoreReplacementTemps(context: Context) {
+        val temps = Files.walk(context.filesDir.toPath()).use { paths ->
+            paths.filter { it.fileName?.toString()?.endsWith(".restore-tmp") == true }.toList()
+        }
+        temps.forEach { path ->
+            if (Files.isSymbolicLink(path)) throw IOException("Временный файл восстановления заменён символической ссылкой.")
+            if (Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) return@forEach
+            if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS) ||
+                !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)
+            ) throw IOException("Небезопасный временный файл восстановления; Core заблокирован.")
+            Files.delete(path)
+            syncDirectory(path.parent.toFile())
+        }
+    }
+
+    private fun cleanupOwnedReplacement(replacement: File, primaryFailure: Exception) {
+        try {
+            val path = replacement.toPath()
+            if (Files.isSymbolicLink(path)) throw IOException("Временный файл восстановления заменён символической ссылкой.")
+            if (Files.exists(path, LinkOption.NOFOLLOW_LINKS)) {
+                if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
+                    throw IOException("Временный файл восстановления не является обычным файлом.")
+                }
+                Files.delete(path)
+                syncDirectory(replacement.parentFile!!)
+            }
+        } catch (cleanupFailure: Exception) {
+            primaryFailure.addSuppressed(cleanupFailure)
+        }
+    }
+
+    private fun syncDirectory(directory: File) {
+        val fd = android.system.Os.open(directory.absolutePath, android.system.OsConstants.O_RDONLY, 0)
+        try {
+            android.system.Os.fsync(fd)
+        } finally {
+            android.system.Os.close(fd)
+        }
+    }
+
     private fun applyStaged(context: Context, files: List<StagedFile>, safePreferences: JSONObject) {
         val targetRoot = context.filesDir.canonicalFile
         val restoredPaths = files.map { it.relativePath }.toSet()
@@ -224,14 +277,40 @@ object BackupArchive {
             require(target.path.startsWith(targetRoot.path + File.separator)) { "Недопустимый путь в архиве." }
             target.parentFile?.mkdirs()
             val replacement = File(target.parentFile, target.name + ".restore-tmp")
-            staged.file.copyTo(replacement, overwrite = true)
+            val replacementPath = replacement.toPath()
+            if (Files.exists(replacementPath, LinkOption.NOFOLLOW_LINKS) ||
+                !Files.notExists(replacementPath, LinkOption.NOFOLLOW_LINKS)
+            ) throw IOException("Временный файл восстановления уже существует или имеет неопределённое состояние: ${replacement.name}")
+            try {
+                staged.file.inputStream().use { input ->
+                    FileOutputStream(replacement, false).use { output ->
+                        input.copyTo(output)
+                        output.fd.sync()
+                    }
+                }
+            } catch (copyFailure: Exception) {
+                try {
+                    if (Files.exists(replacementPath, LinkOption.NOFOLLOW_LINKS)) {
+                        if (Files.isSymbolicLink(replacementPath) ||
+                            !Files.isRegularFile(replacementPath, LinkOption.NOFOLLOW_LINKS)
+                        ) throw IOException("Нельзя безопасно удалить временный файл восстановления.")
+                        Files.delete(replacementPath)
+                        syncDirectory(replacement.parentFile!!)
+                    }
+                } catch (cleanupFailure: Exception) {
+                    copyFailure.addSuppressed(cleanupFailure)
+                }
+                throw copyFailure
+            }
             if (target.exists() && !target.delete()) {
-                replacement.delete()
-                throw IllegalStateException("Не удалось заменить файл ${staged.relativePath}")
+                val failure = IllegalStateException("Не удалось заменить файл ${staged.relativePath}")
+                cleanupOwnedReplacement(replacement, failure)
+                throw failure
             }
             if (!replacement.renameTo(target)) {
-                replacement.delete()
-                throw IllegalStateException("Не удалось восстановить файл ${staged.relativePath}")
+                val failure = IllegalStateException("Не удалось восстановить файл ${staged.relativePath}")
+                cleanupOwnedReplacement(replacement, failure)
+                throw failure
             }
         }
 
