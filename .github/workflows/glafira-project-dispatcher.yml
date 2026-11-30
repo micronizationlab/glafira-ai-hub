@@ -111,7 +111,7 @@ jobs:
             if [[ -r "$error_file" ]]; then
               detail="$(tail -n 3 "$error_file" 2>/dev/null || true)"
             fi
-            printf '%s' "$detail" | tr '\n' ' ' | sed -E 's/(gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_-]{20,}|Bearer [^ ]+)/[REDACTED]/g; s/[[:space:]]+$//' || true
+            printf '%s' "$detail" | tr '\n' ' ' | sed -E 's/(gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_-]{20,}|[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+[A-Za-z0-9._~+\/-]+=*)/[REDACTED]/g; s/[[:space:]]+$//' || true
           }
 
           if gh api graphql --paginate -f query="$query" >"$pages_file" 2>"$graphql_error"; then
@@ -456,7 +456,7 @@ jobs:
           if [[ "$1" == "api" && "$2" == "graphql" ]]; then
             token_one="$(printf '%s' 'ghp_' '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ')"
             token_two="$(printf '%s' 'github_pat_' '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-' '0123456789')"
-            printf 'punctuation-adjacent credentials: (%s), (%s)\n' "$token_one" "$token_two" >&2
+            printf 'punctuation-adjacent credentials: (%s), (%s), Bearer %s),\n' "$token_one" "$token_two" 'syntheticBearerToken123._~+/-==' >&2
             exit 23
           fi
           exit 99
@@ -468,7 +468,7 @@ jobs:
             [[ "$?" -eq 1 ]]
           fi
           [[ -z "$output" ]]
-          [[ "$(cat "$tmp/graphql-parenthesized.err")" == "UNKNOWN: GraphQL cursor-based open-PR request failed (gh exit 23); REST offset fallback is disabled. punctuation-adjacent credentials: ([REDACTED]), ([REDACTED])" ]]
+          [[ "$(cat "$tmp/graphql-parenthesized.err")" == "UNKNOWN: GraphQL cursor-based open-PR request failed (gh exit 23); REST offset fallback is disabled. punctuation-adjacent credentials: ([REDACTED]), ([REDACTED]), Bearer [REDACTED])," ]]
           for credential_fragment in ghp_ github_pat_ 01234567 89ABCDEF GHIJKLMN OPQRSTUV WXYZ; do
             if grep -Fq "$credential_fragment" "$tmp/graphql-parenthesized.err"; then
               echo "punctuation-adjacent credential fragment '$credential_fragment' was not redacted" >&2; exit 1
