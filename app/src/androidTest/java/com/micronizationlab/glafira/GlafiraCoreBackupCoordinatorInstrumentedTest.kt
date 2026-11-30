@@ -483,8 +483,11 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         false
     }
 
-    private fun rollbackOwnerMarker(): File =
-        File(context.noBackupFilesDir, "glafira-backup-instrumentation-owner")
+    private fun rollbackOwnerMarker(runId: String = testRunId): File {
+        val name = if (runId == testRunId) "glafira-backup-instrumentation-owner"
+            else "glafira-backup-instrumentation-owner-$runId"
+        return File(context.noBackupFilesDir, name)
+    }
 
     private fun hasAppOwnedRollbackArtifactsReadOnly(): Boolean {
         val journal = File(appContext.noBackupFilesDir, "glafira-restore-journal")
@@ -510,7 +513,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         afterPartialWrite: () -> Unit = {},
         beforeDirectorySync: () -> Unit = {}
     ) {
-        val marker = rollbackOwnerMarker()
+        val marker = rollbackOwnerMarker(runId)
         val parent = checkNotNull(marker.parentFile)
         check(!existsNoFollowOrFail(marker.toPath())) {
             "A previous test-owned rollback operation must be recovered first."
