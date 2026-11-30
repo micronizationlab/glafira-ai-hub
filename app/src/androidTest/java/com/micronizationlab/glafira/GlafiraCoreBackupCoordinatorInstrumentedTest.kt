@@ -504,7 +504,12 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         }
     }
 
-    private fun writeRollbackOwnerMarker(runId: String, beforePublish: () -> Unit = {}) {
+    private fun writeRollbackOwnerMarker(
+        runId: String,
+        beforePublish: () -> Unit = {},
+        afterPartialWrite: () -> Unit = {},
+        beforeDirectorySync: () -> Unit = {}
+    ) {
         val marker = rollbackOwnerMarker()
         val parent = checkNotNull(marker.parentFile)
         check(!existsNoFollowOrFail(marker.toPath())) {
@@ -520,18 +525,24 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 LinkOption.NOFOLLOW_LINKS
             ).use { channel ->
                 val buffer = ByteBuffer.wrap(runId.toByteArray(Charsets.UTF_8))
+                val originalLimit = buffer.limit()
+                buffer.limit(buffer.position() + maxOf(1, buffer.remaining() / 2))
+                while (buffer.hasRemaining()) channel.write(buffer)
+                buffer.limit(originalLimit)
+                afterPartialWrite()
                 while (buffer.hasRemaining()) channel.write(buffer)
                 channel.force(true)
             }
             // Publish only complete, synced ownership evidence. If the parent fsync fails,
             // keep the published marker so later recovery can still identify the owner.
             Files.move(temporary.toPath(), marker.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+            beforeDirectorySync()
             syncMarkerDirectory(parent)
         } catch (error: Throwable) {
             try {
                 Files.deleteIfExists(temporary.toPath())
             } catch (cleanup: Throwable) {
-                error.addSuppressed(cleanup)
+                if (cleanup !== error) error.addSuppressed(cleanup)
             }
             throw error
         }
@@ -1075,6 +1086,39 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         }
         assertFalse(marker.exists())
         assertTrue(marker.parentFile?.listFiles { file -> file.name.startsWith(".${marker.name}.") }?.isEmpty() != false)
+    }
+
+    @Test
+    fun rollbackOwnerMarkerPartialWriteFailureLeavesNoPublishedMarker() {
+        val marker = rollbackOwnerMarker()
+        assertFalse(marker.exists())
+        assertThrows(IOException::class.java) {
+            writeRollbackOwnerMarker(
+                testRunId,
+                afterPartialWrite = { throw IOException("injected after partial marker write") }
+            )
+        }
+        assertFalse("A partial temp marker must never be published", marker.exists())
+        assertTrue(
+            "A failed partial write must remove its temp file",
+            marker.parentFile?.listFiles { file -> file.name.startsWith(".${marker.name}.") }?.isEmpty() != false
+        )
+    }
+
+    @Test
+    fun rollbackOwnerMarkerDirectorySyncFailureRetainsPublishedOwnerRecord() {
+        val marker = rollbackOwnerMarker()
+        assertFalse(marker.exists())
+        assertThrows(IOException::class.java) {
+            writeRollbackOwnerMarker(
+                testRunId,
+                beforeDirectorySync = { throw IOException("injected marker parent fsync failure") }
+            )
+        }
+        assertTrue("A complete published marker must survive a parent fsync failure", marker.isFile)
+        assertEquals("The published owner record remains complete", testRunId, marker.readText(Charsets.UTF_8))
+        clearRollbackOwnerMarker(testRunId)
+        assertFalse(marker.exists())
     }
 
     @Test
