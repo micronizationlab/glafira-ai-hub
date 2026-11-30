@@ -593,8 +593,10 @@ jobs:
 
           grep -Fq 'gh api graphql --paginate -f query="$query" >"$pages_file"' "$fetch_prs"
           grep -Fq "jq -s -e 'all(.[]; .data.repository.pullRequests.nodes != null)' \"\$pages_file\"" "$fetch_prs"
-          ! grep -Fq 'pages="$(gh api graphql' "$fetch_prs"
-          ! grep -Fq 'aggregated="$(jq -s' "$fetch_prs"
+          if grep -Fq 'pages="$(gh api graphql' "$fetch_prs" || grep -Fq 'aggregated="$(jq -s' "$fetch_prs"; then
+            echo "GraphQL pagination or aggregation buffers the full response in a shell variable" >&2
+            exit 1
+          fi
 
           # The run inventory is capped at ten pages. Exercise the exact production
           # jq projection against both an associated run and a null pull_requests run.
