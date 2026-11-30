@@ -1204,7 +1204,7 @@ jobs:
           else
             status=$?; [[ "$status" -eq 2 ]]
           fi
-          printf '%s\\n' '[{"number":9,"state":"closed","head":{"sha":"h"},"base":{"ref":"main","sha":"b"},"draft":false}]' > "$tmp/rest-invalid.json"
+          printf '%s\n' '[{"number":9,"state":"closed","head":{"sha":"h"},"base":{"ref":"main","sha":"b"},"draft":false}]' > "$tmp/rest-invalid.json"
           if gql_output="$(DISPATCHER_GRAPHQL_FIXTURE="$tmp/graphql-mixed.jsonl" DISPATCHER_REST_FIXTURE="$tmp/rest-valid.json" DISPATCHER_GRAPHQL_QUERY_CAPTURE="$tmp/graphql-query.txt" DISPATCHER_GH_TRACE="$tmp/gh-trace.log" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub)"; then
             :
           else
