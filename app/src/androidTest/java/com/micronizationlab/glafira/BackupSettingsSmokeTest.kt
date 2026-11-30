@@ -9,7 +9,6 @@ import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import org.junit.After
 import org.junit.Before
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -19,17 +18,30 @@ import org.junit.runner.RunWith
 class BackupSettingsSmokeTest {
     private lateinit var preferences: android.content.SharedPreferences
     private var originalBiometric = false
+    private var originalBiometricPresent = false
     private var preferenceCaptured = false
+    private lateinit var backupPreferences: android.content.SharedPreferences
+    private var originalBackupFolder: String? = null
+    private var originalBackupFolderPresent = false
+    private var backupFolderCaptured = false
 
     @Before
     fun captureBiometricPreference() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         UiSmokeTestPreferenceLock.acquire()
         try {
+            resetRecoveryJournalForUiSmokeTest(context)
+            backupPreferences = context.getSharedPreferences(
+                GlafiraBackupWorker.BACKUP_PREFS, android.content.Context.MODE_PRIVATE
+            )
+            originalBackupFolderPresent = backupPreferences.contains(GlafiraBackupWorker.KEY_TREE_URI)
+            originalBackupFolder = backupPreferences.getString(GlafiraBackupWorker.KEY_TREE_URI, null)
+            backupFolderCaptured = true
             preferences = context.getSharedPreferences("glafira_prefs", android.content.Context.MODE_PRIVATE)
             recoverInterruptedBiometricPreference(context, preferences)
+            originalBiometricPresent = preferences.contains("biometric_enabled")
             originalBiometric = preferences.getBoolean("biometric_enabled", false)
-            persistOriginalBiometricPreference(context, originalBiometric)
+            persistOriginalBiometricPreference(context, originalBiometric, originalBiometricPresent)
             preferenceCaptured = true
         } catch (failure: Throwable) {
             UiSmokeTestPreferenceLock.release()
@@ -44,18 +56,31 @@ class BackupSettingsSmokeTest {
             restoreBiometricPreferenceAndRelock(
                 InstrumentationRegistry.getInstrumentation().targetContext,
                 preferences,
-                originalBiometric
+                originalBiometric,
+                originalBiometricPresent
             )
         } finally {
-            preferenceCaptured = false
-            UiSmokeTestPreferenceLock.release()
+            try {
+                if (backupFolderCaptured) {
+                    val editor = backupPreferences.edit()
+                    if (originalBackupFolderPresent) {
+                        editor.putString(GlafiraBackupWorker.KEY_TREE_URI, originalBackupFolder)
+                    } else {
+                        editor.remove(GlafiraBackupWorker.KEY_TREE_URI)
+                    }
+                    check(editor.commit()) { "Could not restore the original backup destination after UI smoke test." }
+                }
+            } finally {
+                backupFolderCaptured = false
+                preferenceCaptured = false
+                UiSmokeTestPreferenceLock.release()
+            }
         }
     }
     @Test
     fun manualBackupActionRemainsEnabledAndExplainsMissingFolder() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
-        resetRecoveryJournalForUiSmokeTest(context)
         assertTrue(
             "Could not disable biometric lock for the home-screen smoke test",
             context.getSharedPreferences("glafira_prefs", android.content.Context.MODE_PRIVATE)
@@ -68,13 +93,15 @@ class BackupSettingsSmokeTest {
                 android.content.Context.MODE_PRIVATE
             ).edit().remove(GlafiraBackupWorker.KEY_TREE_URI).commit()
         )
-        val scenario = ActivityScenario.launch<MainActivity>(
-            Intent(context, MainActivity::class.java).addFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+        val device = UiDevice.getInstance(instrumentation)
+        val scenario = withRecoveryLaunchGuard(context) {
+            ActivityScenario.launch<MainActivity>(
+                Intent(context, MainActivity::class.java).addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+                )
             )
-        )
+        }
         try {
-            val device = UiDevice.getInstance(instrumentation)
             awaitHomeScreen(device, context)
             assertTrue(
                 "Settings action did not become accessible after workspace readiness",
@@ -123,7 +150,7 @@ class BackupSettingsSmokeTest {
             device.click(bounds.centerX(), bounds.centerY())
             device.waitForIdle()
             val guidance = device.wait(
-                Until.findObject(By.descContains("Сначала выбери папку Google Drive или Яндекс Диска.")), 10_000
+                Until.findObject(By.desc("Сначала выбери папку Google Drive или Яндекс Диска.")), 10_000
             )
             assertNotNull(
                 "Missing-folder guidance was not shown after the manual backup action",
