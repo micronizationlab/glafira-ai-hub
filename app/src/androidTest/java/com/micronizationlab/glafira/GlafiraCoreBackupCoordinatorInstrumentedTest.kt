@@ -461,9 +461,9 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     )
 
     /**
-     * Publish shared test containers through a durable sibling reservation. A process death
-     * after mkdir but before directory.owner is written is recoverable because the reservation
-     * is synced first and names the one staging directory this invocation owns.
+     * Publish shared test containers through a durable sibling reservation. Recovery reclaims
+     * staging only when a post-mkdir owner marker proves exclusive creation; ambiguous paths
+     * without that evidence are preserved for inspection.
      */
     private fun ensureOwnedTestDirectory(
         parent: File,
@@ -850,6 +850,38 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
+    fun sharedContainerReservationPreservesPreexistingStagingWithoutOwnerEvidence() {
+        val parent = appContext.cacheDir
+        val suffix = UUID.randomUUID().toString()
+        val name = "glafira-backup-test-fixtures-unclaimed-$suffix"
+        val reservationName = ".$name.reservation"
+        val stagingName = ".$name.staging-$suffix"
+        val reservation = File(parent, reservationName)
+        val staging = File(parent, stagingName).apply { check(mkdir()) }
+        val canary = File(staging, "unowned-canary.txt").apply { writeText("preserve-me") }
+        val final = File(parent, name)
+        reservation.writeText("GLAFIRA_BACKUP_TEST_ROOT_CONTAINER_V1\n$stagingName")
+        try {
+            assertThrows(IllegalStateException::class.java) {
+                ensureOwnedTestDirectory(
+                    parent = parent,
+                    directoryName = name,
+                    ownerValue = "GLAFIRA_BACKUP_TEST_ROOT_CONTAINER_V1",
+                    reservationName = reservationName
+                )
+            }
+            assertTrue(staging.isDirectory)
+            assertEquals("preserve-me", canary.readText())
+            assertTrue("Ambiguous reservation remains available for inspection", reservation.isFile)
+            assertFalse(final.exists())
+        } finally {
+            if (staging.exists()) deleteTreeWithoutFollowingLinks(staging.toPath())
+            if (reservation.exists()) reservation.delete()
+            syncMarkerDirectory(parent)
+        }
+    }
+
+    @Test
     fun interruptedSharedContainerPublicationIsReclaimedFromDurableReservation() {
         val parent = appContext.cacheDir
         val suffix = UUID.randomUUID().toString()
@@ -868,7 +900,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         }
         syncMarkerDirectory(parent)
         assertTrue(staging.mkdir())
-        File(staging, "partial-before-owner-marker").writeText("fixture-owned")
+        File(staging, "directory.owner").writeText("GLAFIRA_BACKUP_TEST_ROOT_CONTAINER_V1")
+        File(staging, "partial-after-owner-marker").writeText("fixture-owned")
         try {
             val recovered = ensureOwnedTestDirectory(
                 parent = parent,
