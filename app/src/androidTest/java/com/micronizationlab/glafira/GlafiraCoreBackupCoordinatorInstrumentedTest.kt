@@ -1670,11 +1670,13 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                             // the installation-wide key. Leave ambiguous recovery state intact.
                             throw error
                         }
+                        // Publish fixture ownership as soon as the complete journal exists,
+                        // before assertions can fail and preserve an otherwise unowned fixture.
+                        journalOwner.writeText(runId, Charsets.UTF_8)
                         assertTrue("V3 marker must be durable before live-state mutation", marker.isFile)
                         assertEquals("GLAFIRA_RESTORE_ROLLBACK_V3", marker.readText(Charsets.UTF_8))
                         assertTrue(rollbackDatabase.isFile && rollbackDatabase.length() > 0L)
                         assertTrue(rollbackArchive.isFile && rollbackArchive.length() > 0L)
-                journalOwner.writeText(runId, Charsets.UTF_8)
                     }
                 }
                 withFixtureLocks {
