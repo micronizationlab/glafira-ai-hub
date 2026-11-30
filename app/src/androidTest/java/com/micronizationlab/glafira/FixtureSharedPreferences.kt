@@ -1,0 +1,144 @@
+package com.micronizationlab.glafira
+
+import android.content.SharedPreferences
+import java.io.DataOutputStream
+import java.io.File
+import java.io.FileOutputStream
+
+/**
+ * Fixture-local SharedPreferences for instrumentation contexts. The backing file lives under
+ * the fixture root, never in the installed application's shared_prefs directory.
+ */
+internal class FixtureSharedPreferences(private val file: File) : SharedPreferences {
+    private val lock = Any()
+    private val values = linkedMapOf<String, Any>()
+    private val listeners = linkedSetOf<SharedPreferences.OnSharedPreferenceChangeListener>()
+    private object RemovedValue
+
+    override fun getAll(): MutableMap<String, *> = synchronized(lock) {
+        values.mapValuesTo(linkedMapOf()) { (_, value) ->
+            if (value is Set<*>) value.toSet() else value
+        }
+    }
+
+    override fun getString(key: String, defValue: String?): String? =
+        synchronized(lock) { values[key] as? String ?: defValue }
+
+    @Suppress("UNCHECKED_CAST")
+    override fun getStringSet(key: String, defValues: MutableSet<String>?): MutableSet<String>? =
+        synchronized(lock) {
+            (values[key] as? Set<String>)?.toMutableSet() ?: defValues?.toMutableSet()
+        }
+
+    override fun getInt(key: String, defValue: Int): Int =
+        synchronized(lock) { values[key] as? Int ?: defValue }
+
+    override fun getLong(key: String, defValue: Long): Long =
+        synchronized(lock) { values[key] as? Long ?: defValue }
+
+    override fun getFloat(key: String, defValue: Float): Float =
+        synchronized(lock) { values[key] as? Float ?: defValue }
+
+    override fun getBoolean(key: String, defValue: Boolean): Boolean =
+        synchronized(lock) { values[key] as? Boolean ?: defValue }
+
+    override fun contains(key: String): Boolean = synchronized(lock) { values.containsKey(key) }
+
+    override fun edit(): SharedPreferences.Editor = Editor()
+
+    override fun registerOnSharedPreferenceChangeListener(
+        listener: SharedPreferences.OnSharedPreferenceChangeListener
+    ) {
+        synchronized(lock) { listeners += listener }
+    }
+
+    override fun unregisterOnSharedPreferenceChangeListener(
+        listener: SharedPreferences.OnSharedPreferenceChangeListener
+    ) {
+        synchronized(lock) { listeners -= listener }
+    }
+
+    private fun persistLocked(): Boolean = try {
+        file.parentFile?.mkdirs()
+        FileOutputStream(file, false).use { stream ->
+            val output = DataOutputStream(stream)
+            output.writeInt(0x474C4650) // GLFP
+            output.writeInt(values.size)
+            values.forEach { (key, value) ->
+                output.writeUTF(key)
+                when (value) {
+                    is String -> { output.writeByte(1); output.writeUTF(value) }
+                    is Boolean -> { output.writeByte(2); output.writeBoolean(value) }
+                    is Int -> { output.writeByte(3); output.writeInt(value) }
+                    is Long -> { output.writeByte(4); output.writeLong(value) }
+                    is Float -> { output.writeByte(5); output.writeFloat(value) }
+                    is Set<*> -> {
+                        output.writeByte(6)
+                        val strings = value.filterIsInstance<String>()
+                        output.writeInt(strings.size)
+                        strings.forEach(output::writeUTF)
+                    }
+                    else -> error("Unsupported fixture preference type: ${value.javaClass.name}")
+                }
+            }
+            output.flush()
+            stream.fd.sync()
+        }
+        true
+    } catch (_: Exception) {
+        false
+    }
+
+    private inner class Editor : SharedPreferences.Editor {
+        private val updates = linkedMapOf<String, Any?>()
+        private var clearFirst = false
+
+        override fun putString(key: String, value: String?): SharedPreferences.Editor =
+            apply { updates[key] = value ?: RemovedValue }
+
+        override fun putStringSet(key: String, values: MutableSet<String>?): SharedPreferences.Editor =
+            apply { updates[key] = values?.toSet() ?: RemovedValue }
+
+        override fun putInt(key: String, value: Int): SharedPreferences.Editor =
+            apply { updates[key] = value }
+
+        override fun putLong(key: String, value: Long): SharedPreferences.Editor =
+            apply { updates[key] = value }
+
+        override fun putFloat(key: String, value: Float): SharedPreferences.Editor =
+            apply { updates[key] = value }
+
+        override fun putBoolean(key: String, value: Boolean): SharedPreferences.Editor =
+            apply { updates[key] = value }
+
+        override fun remove(key: String): SharedPreferences.Editor =
+            apply { updates[key] = RemovedValue }
+
+        override fun clear(): SharedPreferences.Editor = apply { clearFirst = true }
+
+        override fun commit(): Boolean = synchronized(lock) {
+            val changed = linkedSetOf<String>()
+            if (clearFirst) {
+                changed += values.keys
+                values.clear()
+            }
+            updates.forEach { (key, value) ->
+                if (value === RemovedValue) {
+                    if (values.remove(key) != null) changed += key
+                } else if (values[key] != value) {
+                    values[key] = value as Any
+                    changed += key
+                }
+            }
+            if (!persistLocked()) return@synchronized false
+            listeners.toList().forEach { listener ->
+                changed.forEach { key -> listener.onSharedPreferenceChanged(this@FixtureSharedPreferences, key) }
+            }
+            true
+        }
+
+        override fun apply() {
+            commit()
+        }
+    }
+}

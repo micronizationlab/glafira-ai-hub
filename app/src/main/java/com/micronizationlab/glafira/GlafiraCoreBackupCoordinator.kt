@@ -32,7 +32,10 @@ internal interface GlafiraBackupRuntimeHooks {
     fun pauseForRestore(context: Context)
     fun beforeCommittedJournalCleanup()
     fun beforeCommittedMarkerDirectorySync() = Unit
-    fun safePreferencesFile(context: Context): File
+    fun beforePortableSnapshotExport() = Unit
+    fun afterCommittedMarkerRename() = Unit
+    fun safePreferencesFile(context: Context): File =
+        File(File(context.applicationInfo.dataDir, "shared_prefs"), "glafira_prefs.xml")
     /** Test seam invoked only after the exact preferences file has been fsynced. */
     fun afterPreferencesFileSync(file: File) = Unit
 }
@@ -167,6 +170,7 @@ class GlafiraCoreBackupCoordinator internal constructor(
         if (Files.exists(directory.toPath(), LinkOption.NOFOLLOW_LINKS)) deleteTreeWithoutFollowingLinks(directory.toPath())
         check(directory.mkdirs())
         return try {
+            runtimeHooks.beforePortableSnapshotExport()
             portable.exportTo(File(app.filesDir, GlafiraPortableCoreSnapshot.PATH))
             BackupArchive.create(app, passphrase)
         } finally {
@@ -376,6 +380,7 @@ class GlafiraCoreBackupCoordinator internal constructor(
         check(temporary.renameTo(committedMarker)) {
             "Не удалось зафиксировать завершение восстановления; журнал сохранён."
         }
+        runtimeHooks.afterCommittedMarkerRename()
         runtimeHooks.beforeCommittedMarkerDirectorySync()
         syncDirectory(journal)
         onCommitted()

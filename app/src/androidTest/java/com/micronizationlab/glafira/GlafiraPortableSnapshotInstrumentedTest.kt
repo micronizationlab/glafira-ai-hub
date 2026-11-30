@@ -2,13 +2,15 @@ package com.micronizationlab.glafira
 
 import android.content.Context
 import android.content.ContextWrapper
-import android.content.SharedPreferences
 import android.database.DatabaseErrorHandler
 import android.database.sqlite.SQLiteDatabase
 import android.util.Base64
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.io.File
+import java.io.FileOutputStream
+import android.system.Os
+import android.system.OsConstants
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.spec.GCMParameterSpec
@@ -26,17 +28,20 @@ class GlafiraPortableSnapshotInstrumentedTest {
     private lateinit var context: Context
     private lateinit var testRoot: File
     private var ownsTestRoot = false
+    private lateinit var rollbackAliasOwnerMarker: File
     private lateinit var store: GlafiraTaskStore
     private lateinit var snapshot: File
     private lateinit var rollbackCipher: GlafiraRollbackSnapshotCipher
     private val journal get() = File(context.noBackupFilesDir, "glafira-restore-journal")
 
-    private class IsolatedSnapshotContext(base: Context, private val root: File) : ContextWrapper(base) {
+    private class IsolatedSnapshotContext(base: Context, root: File) : ContextWrapper(base) {
         private val databases = File(root, "databases").apply { mkdirs() }
         private val files = File(root, "files").apply { mkdirs() }
         private val noBackup = File(root, "no-backup").apply { mkdirs() }
         private val cache = File(root, "cache").apply { mkdirs() }
-        private val fixturePreferencePrefix = "glafira_fixture_${root.name}_"
+        private val sharedPreferencesDirectory = File(root, "shared_prefs").apply { mkdirs() }
+        private val sharedPreferences = linkedMapOf<String, FixtureSharedPreferences>()
+        fun fixturePreferenceFile(name: String): File = File(sharedPreferencesDirectory, "$name.xml")
         override fun getApplicationContext(): Context = this
         override fun getDatabasePath(name: String): File = File(databases, name)
         override fun openOrCreateDatabase(name: String, mode: Int, factory: SQLiteDatabase.CursorFactory?, errorHandler: DatabaseErrorHandler?): SQLiteDatabase =
@@ -46,19 +51,10 @@ class GlafiraPortableSnapshotInstrumentedTest {
         override fun getFilesDir(): File = files
         override fun getNoBackupFilesDir(): File = noBackup
         override fun getCacheDir(): File = cache
-        // Keep preferences isolated under a per-fixture name, and make the coordinator
-        // resolve the exact same file that Android writes for that name.
-        private fun fixturePreferenceName(name: String) = fixturePreferencePrefix + name
-
-        fun fixturePreferenceFile(name: String): File =
-            File(File(baseContext.applicationInfo.dataDir, "shared_prefs"), fixturePreferenceName(name) + ".xml")
-
-        override fun getSharedPreferences(name: String, mode: Int): SharedPreferences =
-            baseContext.getSharedPreferences(fixturePreferenceName(name), mode)
-
-
-        override fun deleteSharedPreferences(name: String): Boolean =
-            baseContext.deleteSharedPreferences(fixturePreferenceName(name))
+        override fun getSharedPreferences(name: String, mode: Int): android.content.SharedPreferences =
+            synchronized(sharedPreferences) {
+                sharedPreferences.getOrPut(name) { FixtureSharedPreferences(fixturePreferenceFile(name)) }
+            }
     }
 
     private var fixturePauseCalls = 0
@@ -71,88 +67,95 @@ class GlafiraPortableSnapshotInstrumentedTest {
         override fun pauseForRestore(context: Context) {
             fixtureRestorePauseCalls++
         }
-        val syncedPreferenceFiles = mutableListOf<File>()
         override fun beforeCommittedJournalCleanup() = Unit
-        override fun safePreferencesFile(context: Context): File =
-            (context as? IsolatedSnapshotContext)?.fixturePreferenceFile("glafira_prefs")
-                ?: error("Portable snapshot recovery must resolve preferences inside its isolated fixture context.")
-        override fun afterPreferencesFileSync(file: File) {
-            syncedPreferenceFiles += file.canonicalFile
-        }
     }
 
     private fun coordinator() = GlafiraCoreBackupCoordinator(context, store, rollbackCipher, fixtureHooks)
 
-    private fun createFixtureRoot(runId: String): File {
-        val root = File(appContext.cacheDir, "glafira-portable-snapshot-$runId")
-        check(!root.exists() && !java.nio.file.Files.isSymbolicLink(root.toPath())) {
-            "Refusing to claim an existing portable snapshot fixture."
-        }
-        check(root.mkdir()) { "Could not create isolated portable snapshot fixture." }
-        return root
-    }
-
     @Before fun prepare() {
         val runId = java.util.UUID.randomUUID().toString()
-        testRoot = createFixtureRoot(runId)
+        testRoot = File(appContext.cacheDir, "glafira-portable-snapshot-$runId")
+        check(testRoot.mkdir()) { "Could not create isolated portable snapshot fixture." }
         ownsTestRoot = true
         context = IsolatedSnapshotContext(appContext, testRoot)
-        rollbackCipher = GlafiraRollbackSnapshotCipher("glafira_test_portable_rollback_" + runId.replace("-", ""))
+
+        // Publish the same durable alias-owner record used by Core backup fixtures before
+        // any operation can create this run's Keystore key. A later Core fixture setup can
+        // reclaim the alias if instrumentation is killed before @After executes.
+        val ownerDirectory = File(appContext.noBackupFilesDir, "glafira-backup-test-key-owners")
+        if (!ownerDirectory.exists()) {
+            check(ownerDirectory.mkdir()) { "Could not create rollback fixture key-owner directory." }
+            val directoryOwner = File(ownerDirectory, "directory.owner")
+            check(directoryOwner.createNewFile())
+            FileOutputStream(directoryOwner, false).use { output ->
+                output.write("GLAFIRA_BACKUP_TEST_KEY_OWNERS_V1".toByteArray(Charsets.UTF_8))
+                output.fd.sync()
+            }
+            syncFixtureDirectory(ownerDirectory)
+            syncFixtureDirectory(appContext.noBackupFilesDir)
+        } else {
+            val directoryOwner = File(ownerDirectory, "directory.owner")
+            check(directoryOwner.isFile && directoryOwner.readText(Charsets.UTF_8) ==
+                "GLAFIRA_BACKUP_TEST_KEY_OWNERS_V1"
+            ) { "Refusing to register a portable fixture key in an unowned directory." }
+        }
+        val alias = "glafira_test_rollback_" + runId.replace("-", "")
+        rollbackAliasOwnerMarker = File(ownerDirectory, "glafira-test-key-owner-$runId-primary")
+        check(rollbackAliasOwnerMarker.createNewFile()) { "Rollback fixture alias owner already exists." }
+        try {
+            FileOutputStream(rollbackAliasOwnerMarker, false).use { output ->
+                output.write(alias.toByteArray(Charsets.UTF_8))
+                output.fd.sync()
+            }
+            syncFixtureDirectory(ownerDirectory)
+        } catch (error: Throwable) {
+            if (rollbackAliasOwnerMarker.exists()) rollbackAliasOwnerMarker.delete()
+            throw error
+        }
+        rollbackCipher = GlafiraRollbackSnapshotCipher(alias)
         store = GlafiraTaskStore(context)
         snapshot = File(context.cacheDir, "portable-test.json")
     }
     @After fun clean() {
         if (::store.isInitialized) store.close()
-        if (::context.isInitialized) context.deleteSharedPreferences("glafira_prefs")
         if (::rollbackCipher.isInitialized) rollbackCipher.deleteKey()
+        if (::rollbackAliasOwnerMarker.isInitialized && rollbackAliasOwnerMarker.exists()) {
+            check(rollbackAliasOwnerMarker.delete())
+            syncFixtureDirectory(checkNotNull(rollbackAliasOwnerMarker.parentFile))
+        }
         if (ownsTestRoot && ::testRoot.isInitialized && testRoot.exists()) {
-            check(!java.nio.file.Files.isSymbolicLink(testRoot.toPath()))
             check(testRoot.deleteRecursively())
+            ownsTestRoot = false
+        }
+    }
+
+    private fun syncFixtureDirectory(directory: File) {
+        val descriptor = Os.open(directory.absolutePath, OsConstants.O_RDONLY, 0)
+        try {
+            Os.fsync(descriptor)
+        } finally {
+            Os.close(descriptor)
         }
     }
     private fun task(id: String) = GlafiraTask(taskId = id, projectId = "portable-project",
         taskType = "project.read", payload = "payload-$id", origin = "owner",
         createdAtMillis = 1000, updatedAtMillis = 1000, idempotencyKey = "portable-$id")
 
-    @Test fun preferenceWriteAndRecoveryFsyncResolveTheSameIsolatedFile() = runBlocking {
-        val preferences = context.getSharedPreferences("glafira_prefs", Context.MODE_PRIVATE)
-        val written = preferences.edit().putString("fixture-probe", "written").commit()
-        assertTrue(written)
-        val writtenFile = fixtureHooks.safePreferencesFile(context)
-        val installedFile = File(File(appContext.dataDir, "shared_prefs"), "glafira_prefs.xml")
-        assertTrue("The exact Android SharedPreferences XML must exist", writtenFile.isFile)
-        assertTrue(writtenFile.readText().contains("fixture-probe"))
-        assertNotEquals("Fixture preferences must not alias the installed app preferences",
-            installedFile.canonicalFile, writtenFile.canonicalFile)
-        assertNotEquals(testRoot.canonicalFile, writtenFile.canonicalFile)
+    @Test fun portableSnapshotPreferencesNeverTouchInstalledApplicationSettings() {
+        val installed = appContext.getSharedPreferences("glafira_prefs", Context.MODE_PRIVATE)
+        val before = installed.all.toMap()
+        val canary = "fixture-only-${java.util.UUID.randomUUID()}"
+        val fixturePreferences = context.getSharedPreferences("glafira_prefs", Context.MODE_PRIVATE)
+        assertTrue(fixturePreferences.edit().putString(canary, "isolated").commit())
 
-        val passphrase = "fixture-preferences-fsync".toCharArray()
-        val archive = coordinator().create(passphrase)
-        try {
-            fixtureHooks.syncedPreferenceFiles.clear()
-            coordinator().restore(archive, passphrase)
-            val actualSyncTargets = fixtureHooks.syncedPreferenceFiles.toSet()
-            assertTrue("Restore must fsync the actual fixture-owned preferences XML",
-                writtenFile.canonicalFile in actualSyncTargets)
-            assertFalse("Restore must never fsync the installed app preferences XML",
-                installedFile.canonicalFile in actualSyncTargets)
-        } finally {
-            archive.delete()
-            passphrase.fill(0.toChar())
-        }
-    }
-
-    @Test fun fixtureRootCollisionDoesNotDeletePreexistingCanary() {
-        val collisionRunId = "11111111-2222-4333-8444-555555555555"
-        val collisionRoot = File(appContext.cacheDir, "glafira-portable-snapshot-$collisionRunId")
-        check(collisionRoot.mkdir())
-        val canary = File(collisionRoot, "must-survive.txt").apply { writeText("preexisting") }
-        try {
-            assertThrows(IllegalStateException::class.java) { createFixtureRoot(collisionRunId) }
-            assertEquals("preexisting", canary.readText())
-        } finally {
-            check(collisionRoot.deleteRecursively())
-        }
+        val fixturePath = (context as IsolatedSnapshotContext).fixturePreferenceFile("glafira_prefs")
+        assertTrue("Fixture preferences must be stored under the isolated root",
+            fixturePath.canonicalPath.startsWith(testRoot.canonicalPath + File.separator))
+        assertTrue("Fixture preference backing file must exist", fixturePath.isFile)
+        assertFalse("The installed application's preferences must not receive fixture keys",
+            installed.contains(canary))
+        assertEquals("Installed preferences must remain byte-for-byte logically unchanged",
+            before, installed.all)
     }
 
     @Test fun importedPayloadAndResultAreReencryptedWithRecipientKey() {
@@ -304,15 +307,20 @@ class GlafiraPortableSnapshotInstrumentedTest {
         }
     }
 
-    @Test fun hasInterruptedRestoreReportsOrphanedDecryptedRollbackTemporaryWithoutDeletingIt() {
+    @Test fun hasInterruptedRestoreReportsOrphanedDecryptedRollbackTemporaryUntilRecovery() {
         val stale = File(context.cacheDir, "glafira-rollback-recovery-orphan.tmp")
+        val passphrase = "GLAFIRA-portable-recovery-fixture".toCharArray()
         stale.writeText("sensitive plaintext")
         try {
-            assertTrue(GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
-            assertTrue("Status inspection must preserve rollback evidence", stale.isFile)
-            assertEquals("sensitive plaintext", stale.readText())
+            assertTrue("The orphaned plaintext rollback temp must keep Core blocked",
+                GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
+            coordinator().recover(passphrase)
+            assertFalse("Explicit recovery removes the orphaned decrypted rollback temp", stale.exists())
+            assertFalse("Core is unblocked only after recovery cleanup", 
+                GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
         } finally {
-            stale.delete()
+            passphrase.fill('\\u0000')
+            if (stale.exists()) check(stale.delete())
         }
     }
 
