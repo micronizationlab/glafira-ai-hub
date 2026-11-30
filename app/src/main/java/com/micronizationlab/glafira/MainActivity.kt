@@ -39,6 +39,7 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -243,6 +244,37 @@ private fun WorkspaceApp() {
 }
 
 @Composable
+fun GlafiraFlowerLogo(size: Dp = 24.dp) {
+    Canvas(Modifier.size(size)) {
+        val unit = size.toPx()
+        val petalRadius = unit * 0.22f
+        val orbit = unit * 0.17f
+        repeat(5) { index ->
+            val angle = (index * 72f - 90f) * PI / 180
+            val petalCenter = Offset(
+                x = center.x + cos(angle).toFloat() * orbit,
+                y = center.y + sin(angle).toFloat() * orbit
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color(0xFFDDF5AC), Color(0xFF83BF46), Color(0xFF3E6F20)),
+                    center = Offset(petalCenter.x - petalRadius * 0.28f, petalCenter.y - petalRadius * 0.3f),
+                    radius = petalRadius * 1.7f
+                ),
+                radius = petalRadius,
+                center = petalCenter
+            )
+            drawCircle(
+                color = Color.White.copy(alpha = 0.22f),
+                radius = petalRadius * 0.2f,
+                center = Offset(petalCenter.x - petalRadius * 0.28f, petalCenter.y - petalRadius * 0.3f)
+            )
+        }
+        drawCircle(Color(0xFFFFF3C6), radius = unit * 0.07f, center = center)
+    }
+}
+
+@Composable
 fun StatusFlower(isOnline: Boolean, size: Dp = 12.dp) {
     Canvas(Modifier.size(size)) {
         val c = if (isOnline) Color(0xFF55B84A) else Color(0xFF9A9A9A)
@@ -387,16 +419,15 @@ fun ContactList(
 
     Column(Modifier.fillMaxSize().background(Bg)) {
         Row(
-            Modifier.fillMaxWidth().background(XpBlue).padding(horizontal = 10.dp, vertical = 8.dp),
+            Modifier.fillMaxWidth().background(GlafiraPalette.brandBrush).padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("✿", color = Color.White, fontSize = 17.sp)
+            GlafiraFlowerLogo(22.dp)
             Spacer(Modifier.width(8.dp))
             Column(Modifier.weight(1f)) {
                 Text("GLAFIRA AI HUB", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                Text("СЕТЬ АГЕНТОВ · 2003", color = Color.White.copy(alpha = 0.88f), fontSize = 9.sp)
+                Text("ЛИЧНОЕ ПРОСТРАНСТВО", color = Color.White.copy(alpha = 0.92f), fontSize = 9.sp)
             }
-            Text("—  □  ×", color = Color.White, fontSize = 12.sp)
         }
         Row(Modifier.fillMaxWidth().background(GrD).border(1.dp, Line).padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Проект: ", color = Tx, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
@@ -1266,7 +1297,7 @@ fun TypingIndicator(agentName: String = "Глафира") {
 @Composable
 fun ProfileScreen(agent: A, onBack: () -> Unit) {
     Column(Modifier.fillMaxSize().background(Bg)) {
-        Row(Modifier.fillMaxWidth().background(XpBlue).padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().background(GlafiraPalette.brandBrush).padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("←", color = Color.White, fontSize = 20.sp, modifier = Modifier.clickable { onBack() }.padding(end = 10.dp))
             Text("ПРОФИЛЬ АГЕНТА", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
         }
