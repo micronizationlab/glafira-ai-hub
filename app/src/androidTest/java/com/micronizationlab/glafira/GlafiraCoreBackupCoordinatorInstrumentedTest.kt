@@ -76,8 +76,11 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         override fun beforeCommittedJournalCleanup() {
             if (injectUnexpectedStagingFileOnCleanup) {
                 injectUnexpectedStagingFileOnCleanup = false
-                File(context.filesDir, ".glafira-core-snapshot/unexpected-owner-data.tmp")
-                    .writeText("preserve-owner-data")
+                val snapshotDirectory = File(context.filesDir, ".glafira-core-snapshot")
+                check(snapshotDirectory.mkdirs() || snapshotDirectory.isDirectory) {
+                    "Could not create isolated portable snapshot cleanup fixture."
+                }
+                File(snapshotDirectory, "unexpected-owner-data.tmp").writeText("preserve-owner-data")
             }
             if (failCommittedCleanupOnce || failCommittedCleanupCount > 0) {
                 failCommittedCleanupOnce = false
@@ -982,7 +985,11 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val snapshotDirectory = File(context.filesDir, ".glafira-core-snapshot")
         val ownerFile = File(snapshotDirectory, "owner.bin")
         try {
+            check(snapshotDirectory.mkdirs() || snapshotDirectory.isDirectory) {
+                "Could not create isolated portable snapshot owner-data fixture."
+            }
             ownerFile.writeText("owner-data-created-after-backup")
+            assertTrue("Owner data fixture must exist before restore", ownerFile.isFile)
             store.enqueue(task("portable-owner-post-snapshot"))
             val verification = coordinator.restore(selectedArchive, passphrase)
             assertTrue("Selected archive restore is verified", verification.fileCount > 0)
