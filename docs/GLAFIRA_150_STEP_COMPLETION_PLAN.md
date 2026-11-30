@@ -23,6 +23,9 @@ The original owner-requested Program 150 remains the first 150 numbered acceptan
 
 ## Ordered actions
 
+> **Current owner-approved dispatch priority (authoritative, 2026-11-26):** P1 Core → P2 Backup & Recovery → P3 Bridge / Windows Desktop-Hub / Android client integration → P4 iOS and specialist-agent feature work → P5 Token/GCU (non-issuing calculator/specification only; wallet, issuance, transfers, rewards and VPN token billing require separate written owner approval). This current order supersedes every legacy P0/P1/P2 label and old queue ranking in the historical numbered sections below. When a slot opens, rescan from P1 Core; do not dispatch Bridge/Android ahead of Backup. Workstream 11 is cross-cutting intake/integration, not a separate product priority or runtime queue.
+
+
 ### P1 — Core: ownership и queue kernels
 
 1. [x] Снять baseline main SHA, open PR/issues, CI runs и артефакты.
