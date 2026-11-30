@@ -247,6 +247,7 @@ private fun WorkspaceApp() {
 fun GlafiraFlowerLogo(size: Dp = 24.dp) {
     Canvas(Modifier.size(size)) {
         val unit = size.toPx()
+        if (unit <= 0f) return@Canvas
         val petalRadius = unit * 0.22f
         val orbit = unit * 0.17f
         repeat(5) { index ->
