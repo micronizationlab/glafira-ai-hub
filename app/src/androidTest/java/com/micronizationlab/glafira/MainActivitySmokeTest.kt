@@ -219,22 +219,27 @@ class MainActivitySmokeTest {
     @Test
     fun homeScreenWaitFailureStillCollectsStartupDiagnostics() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val context = instrumentation.targetContext
-        prepareUnlockedHome(context)
-        val device = UiDevice.getInstance(instrumentation)
-        val injectedFailure = IllegalStateException("injected accessibility wait failure")
-        val failure = assertThrows(IllegalStateException::class.java) {
-            awaitHomeScreen(
-                device, context,
-                waitForWorkspace = { throw injectedFailure },
-                captureHierarchy = { "wait-failure-hierarchy" }
-            )
+        val targetContext = instrumentation.targetContext
+        withBiometricPreference(targetContext, false) {
+            withIsolatedDiagnosticContext(targetContext) { diagnosticContext ->
+                val device = UiDevice.getInstance(instrumentation)
+                val injectedFailure = IllegalStateException("injected accessibility wait failure")
+                val failure = assertThrows(IllegalStateException::class.java) {
+                    awaitHomeScreen(
+                        device, diagnosticContext,
+                        waitForWorkspace = { throw injectedFailure },
+                        captureHierarchy = { "wait-failure-hierarchy" }
+                    )
+                }
+                assertSame(injectedFailure, failure.cause)
+                assertTrue(failure.message.orEmpty().contains("recoveryArtifact=false"))
+                assertTrue(failure.message.orEmpty().contains("biometricPreference=false"))
+                assertFalse("Diagnostic output must not expose injected exception text",
+                    failure.message.orEmpty().contains("injected accessibility wait failure"))
+                assertTrue("Wait failure must retain the captured hierarchy",
+                    failure.message.orEmpty().contains("wait-failure-hierarchy"))
+            }
         }
-        assertSame(injectedFailure, failure.cause)
-        assertTrue(failure.message.orEmpty().contains("recoveryArtifact=false"))
-        assertTrue(failure.message.orEmpty().contains("biometricPreference=false"))
-        assertFalse("Diagnostic output must not expose injected exception text", failure.message.orEmpty().contains("injected accessibility wait failure"))
-        assertTrue("Wait failure must retain the captured hierarchy", failure.message.orEmpty().contains("wait-failure-hierarchy"))
     }
 
     @Test
@@ -306,51 +311,63 @@ class MainActivitySmokeTest {
     @Test
     fun idleWaitFailureIsReportedAndAccessibilityFailureRemainsCause() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val context = instrumentation.targetContext
-        prepareUnlockedHome(context)
-        val device = UiDevice.getInstance(instrumentation)
-        val idleFailure = IllegalStateException("injected idle timeout")
-        val accessibilityFailure = IllegalArgumentException("injected accessibility failure")
+        val targetContext = instrumentation.targetContext
+        withBiometricPreference(targetContext, false) {
+            withIsolatedDiagnosticContext(targetContext) { diagnosticContext ->
+                val device = UiDevice.getInstance(instrumentation)
+                val idleFailure = IllegalStateException("injected idle timeout")
+                val accessibilityFailure = IllegalArgumentException("injected accessibility failure")
 
-        val failure = assertThrows(IllegalStateException::class.java) {
-            awaitHomeScreen(
-                device = device,
-                context = context,
-                waitForIdle = { throw idleFailure },
-                waitForWorkspace = { throw accessibilityFailure },
-                captureHierarchy = { "dual-wait-hierarchy" }
-            )
+                val failure = assertThrows(IllegalStateException::class.java) {
+                    awaitHomeScreen(
+                        device = device,
+                        context = diagnosticContext,
+                        waitForIdle = { throw idleFailure },
+                        waitForWorkspace = { throw accessibilityFailure },
+                        captureHierarchy = { "dual-wait-hierarchy" }
+                    )
+                }
+
+                assertSame(accessibilityFailure, failure.cause)
+                assertTrue("The idle failure must remain attached when both waits fail",
+                    failure.suppressed.any { it === idleFailure })
+                assertTrue("Wait failure must retain the captured hierarchy",
+                    failure.message.orEmpty().contains("dual-wait-hierarchy"))
+                assertTrue(failure.message.orEmpty().contains("idle=error: IllegalStateException"))
+                assertFalse("Diagnostic output must not expose the idle exception message",
+                    failure.message.orEmpty().contains("injected idle timeout"))
+                assertTrue(failure.message.orEmpty().contains("accessibility=error: IllegalArgumentException"))
+                assertFalse("Diagnostic output must not expose the accessibility exception message",
+                    failure.message.orEmpty().contains("injected accessibility failure"))
+            }
         }
-
-        assertSame(accessibilityFailure, failure.cause)
-        assertTrue("The idle failure must remain attached when both waits fail",
-            failure.suppressed.any { it === idleFailure })
-        assertTrue("Wait failure must retain the captured hierarchy", failure.message.orEmpty().contains("dual-wait-hierarchy"))
-        assertTrue(failure.message.orEmpty().contains("idle=error: IllegalStateException"))
-        assertFalse("Diagnostic output must not expose the idle exception message", failure.message.orEmpty().contains("injected idle timeout"))
-        assertTrue(failure.message.orEmpty().contains("accessibility=error: IllegalArgumentException"))
-        assertFalse("Diagnostic output must not expose the accessibility exception message", failure.message.orEmpty().contains("injected accessibility failure"))
     }
 
     @Test
     fun idleTimeoutRemainsTheCauseWhenWorkspaceSelectorTimesOut() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        prepareUnlockedHome(context)
-        val idleFailure = java.util.concurrent.TimeoutException("injected idle wait timeout")
-        val failure = assertThrows(IllegalStateException::class.java) {
-            awaitHomeScreen(
-                UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()),
-                context,
-                waitForIdle = { throw idleFailure },
-                waitForWorkspace = { false },
-                captureHierarchy = { "idle-timeout-hierarchy" }
-            )
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val targetContext = instrumentation.targetContext
+        withBiometricPreference(targetContext, false) {
+            withIsolatedDiagnosticContext(targetContext) { diagnosticContext ->
+                val idleFailure = java.util.concurrent.TimeoutException("injected idle wait timeout")
+                val failure = assertThrows(IllegalStateException::class.java) {
+                    awaitHomeScreen(
+                        UiDevice.getInstance(instrumentation),
+                        diagnosticContext,
+                        waitForIdle = { throw idleFailure },
+                        waitForWorkspace = { false },
+                        captureHierarchy = { "idle-timeout-hierarchy" }
+                    )
+                }
+                assertSame(idleFailure, failure.cause)
+                assertTrue(failure.message.orEmpty().contains("idle=error: TimeoutException"))
+                assertFalse("Diagnostic output must not expose the idle exception message",
+                    failure.message.orEmpty().contains("injected idle wait timeout"))
+                assertTrue(failure.message.orEmpty().contains("accessibility=timed out"))
+                assertTrue("Wait failure must retain the captured hierarchy",
+                    failure.message.orEmpty().contains("idle-timeout-hierarchy"))
+            }
         }
-        assertSame(idleFailure, failure.cause)
-        assertTrue(failure.message.orEmpty().contains("idle=error: TimeoutException"))
-        assertFalse("Diagnostic output must not expose the idle exception message", failure.message.orEmpty().contains("injected idle wait timeout"))
-        assertTrue(failure.message.orEmpty().contains("accessibility=timed out"))
-        assertTrue("Wait failure must retain the captured hierarchy", failure.message.orEmpty().contains("idle-timeout-hierarchy"))
     }
 
     @Test
