@@ -796,6 +796,33 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
+    fun prepareRollbackPreservesAnExistingCommittedJournal() = runBlocking {
+        val passphrase = disposablePassphrase()
+        val coordinator = isolatedCoordinator()
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
+        try {
+            coordinator.prepareRollback(passphrase)
+            val pending = File(journal, "restore.pending")
+            val committed = File(journal, "restore.committed")
+            val database = File(journal, "database.db")
+            val archive = File(journal, "files.glb")
+            committed.writeText("GLAFIRA_RESTORE_COMMITTED_V1", Charsets.UTF_8)
+            val databaseBytes = database.readBytes()
+            val archiveBytes = archive.readBytes()
+            val failure = runCatching { coordinator.prepareRollback(passphrase) }.exceptionOrNull()
+            assertNotNull("A second preparation must refuse the existing journal", failure)
+            assertTrue(pending.isFile)
+            assertTrue(committed.isFile)
+            assertArrayEquals("Rollback database evidence is preserved", databaseBytes, database.readBytes())
+            assertArrayEquals("Rollback archive evidence is preserved", archiveBytes, archive.readBytes())
+        } finally {
+            if (journal.exists()) check(journal.deleteRecursively())
+            rollbackCipher.deleteKey()
+            passphrase.fill(0.toChar())
+        }
+    }
+
+    @Test
     fun pendingRollbackMarkerWithCrLfIsAcceptedAndRecovered() = runBlocking {
         val passphrase = disposablePassphrase()
         val coordinator = isolatedCoordinator()
