@@ -46,7 +46,7 @@ class GlafiraPortableSnapshotInstrumentedTest {
         private val files = File(root, "files").apply { mkdirs() }
         private val noBackup = File(root, "no-backup").apply { mkdirs() }
         private val cache = File(root, "cache").apply { mkdirs() }
-        private val sharedPreferencesDirectory = File(root, "shared_prefs").apply { mkdirs() }
+        private val sharedPreferencesDirectory = File(root, "shared_prefs")
         private val sharedPreferences = linkedMapOf<String, FixtureSharedPreferences>()
         fun fixturePreferenceFile(name: String): File = File(sharedPreferencesDirectory, "$name.xml")
         override fun getApplicationContext(): Context = this
@@ -316,6 +316,19 @@ class GlafiraPortableSnapshotInstrumentedTest {
         assertEquals("one", preferences.getString("first", null))
         assertEquals("two", preferences.getString("second", null))
         assertEquals("keep", preferences.getString("intervening", null))
+    }
+
+    @Test fun fixturePreferencesReloadExistingSnapshotWithoutDroppingUntouchedValues() {
+        val file = context.fixturePreferenceFile("reopen")
+        val first = FixtureSharedPreferences(file)
+        assertTrue(first.edit().putString("kept", "value").putInt("count", 7).commit())
+
+        val reopened = FixtureSharedPreferences(file)
+        assertEquals("value", reopened.getString("kept", null))
+        assertEquals(7, reopened.getInt("count", -1))
+        assertTrue(reopened.edit().putBoolean("new", true).commit())
+        assertEquals("value", reopened.getString("kept", null))
+        assertEquals(7, reopened.getInt("count", -1))
     }
 
     @Test fun fixturePreferenceListenersRunOutsideTheStorageLock() {
