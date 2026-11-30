@@ -3,13 +3,18 @@ package com.micronizationlab.glafira
 import android.content.SharedPreferences
 import android.os.Handler
 import android.os.Looper
+import java.io.DataInputStream
 import java.io.DataOutputStream
+import java.io.FileInputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.RandomAccessFile
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.StandardCopyOption
 import java.util.concurrent.locks.ReentrantLock
+import android.system.Os
+import android.system.OsConstants
 import java.util.UUID
 
 /**
@@ -21,6 +26,60 @@ internal class FixtureSharedPreferences(private val file: File) : SharedPreferen
     private val values = linkedMapOf<String, Any>()
     private val listeners = linkedSetOf<SharedPreferences.OnSharedPreferenceChangeListener>()
     private object RemovedValue
+
+    init {
+        val parent = checkNotNull(file.parentFile) { "Fixture preferences file has no parent directory." }
+        if (!parent.exists()) {
+            check(parent.mkdirs()) { "Could not create fixture preferences directory." }
+            parent.parentFile?.let(::syncDirectory)
+            syncDirectory(parent)
+        } else {
+            check(parent.isDirectory && !Files.isSymbolicLink(parent.toPath())) {
+                "Fixture preferences parent is not a safe directory."
+            }
+        }
+        loadSnapshot()
+    }
+
+    private fun syncDirectory(directory: File) {
+        val descriptor = Os.open(directory.absolutePath, OsConstants.O_RDONLY or OsConstants.O_DIRECTORY, 0)
+        try {
+            Os.fsync(descriptor)
+        } finally {
+            Os.close(descriptor)
+        }
+    }
+
+    private fun loadSnapshot() {
+        if (!Files.exists(file.toPath(), LinkOption.NOFOLLOW_LINKS)) return
+        check(Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+            !Files.isSymbolicLink(file.toPath())
+        ) { "Fixture preferences snapshot is not a regular file." }
+        DataInputStream(FileInputStream(file)).use { input ->
+            check(input.readInt() == 0x474C4650) { "Fixture preferences snapshot has an invalid header." }
+            val count = input.readInt()
+            check(count in 0..10_000) { "Fixture preferences snapshot has an invalid entry count." }
+            repeat(count) {
+                val key = input.readUTF()
+                check(!values.containsKey(key)) { "Fixture preferences snapshot contains a duplicate key." }
+                val value: Any = when (input.readUnsignedByte()) {
+                    1 -> input.readUTF()
+                    2 -> input.readBoolean()
+                    3 -> input.readInt()
+                    4 -> input.readLong()
+                    5 -> input.readFloat()
+                    6 -> {
+                        val size = input.readInt()
+                        check(size in 0..10_000) { "Fixture preferences string set has an invalid size." }
+                        buildSet { repeat(size) { add(input.readUTF()) } }
+                    }
+                    else -> error("Fixture preferences snapshot contains an unknown value type.")
+                }
+                values[key] = value
+            }
+            check(input.read() == -1) { "Fixture preferences snapshot has trailing bytes." }
+        }
+    }
 
     override fun getAll(): MutableMap<String, *> = synchronized(lock) {
         values.mapValuesTo(linkedMapOf()) { (_, value) ->
@@ -69,7 +128,9 @@ internal class FixtureSharedPreferences(private val file: File) : SharedPreferen
         val parent = file.parentFile ?: return false
         val temporary = File(parent, ".${file.name}.${UUID.randomUUID()}.tmp")
         return try {
-            check(parent.isDirectory || parent.mkdirs()) { "Could not create fixture preferences directory." }
+            check(parent.isDirectory && !Files.isSymbolicLink(parent.toPath())) {
+                "Fixture preferences directory is not a safe directory."
+            }
             FileOutputStream(temporary, false).use { stream ->
                 val output = DataOutputStream(stream)
                 output.writeInt(0x474C4650) // GLFP
@@ -100,10 +161,12 @@ internal class FixtureSharedPreferences(private val file: File) : SharedPreferen
                 StandardCopyOption.ATOMIC_MOVE,
                 StandardCopyOption.REPLACE_EXISTING
             )
+            syncDirectory(parent)
             true
         } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
             try {
                 Files.move(temporary.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                syncDirectory(parent)
                 true
             } catch (_: Exception) {
                 false
@@ -119,28 +182,33 @@ internal class FixtureSharedPreferences(private val file: File) : SharedPreferen
         private val updates = linkedMapOf<String, Any?>()
         private var clearFirst = false
 
+        private fun mutate(block: () -> Unit): SharedPreferences.Editor {
+            synchronized(lock) { block() }
+            return this
+        }
+
         override fun putString(key: String, value: String?): SharedPreferences.Editor =
-            apply { updates[key] = value ?: RemovedValue }
+            mutate { updates[key] = value ?: RemovedValue }
 
         override fun putStringSet(key: String, values: MutableSet<String>?): SharedPreferences.Editor =
-            apply { updates[key] = values?.toSet() ?: RemovedValue }
+            mutate { updates[key] = values?.toSet() ?: RemovedValue }
 
         override fun putInt(key: String, value: Int): SharedPreferences.Editor =
-            apply { updates[key] = value }
+            mutate { updates[key] = value }
 
         override fun putLong(key: String, value: Long): SharedPreferences.Editor =
-            apply { updates[key] = value }
+            mutate { updates[key] = value }
 
         override fun putFloat(key: String, value: Float): SharedPreferences.Editor =
-            apply { updates[key] = value }
+            mutate { updates[key] = value }
 
         override fun putBoolean(key: String, value: Boolean): SharedPreferences.Editor =
-            apply { updates[key] = value }
+            mutate { updates[key] = value }
 
         override fun remove(key: String): SharedPreferences.Editor =
-            apply { updates[key] = RemovedValue }
+            mutate { updates[key] = RemovedValue }
 
-        override fun clear(): SharedPreferences.Editor = apply { clearFirst = true }
+        override fun clear(): SharedPreferences.Editor = mutate { clearFirst = true }
 
         override fun commit(): Boolean {
             val notification = synchronized(lock) {
