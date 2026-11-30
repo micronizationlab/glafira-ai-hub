@@ -75,6 +75,7 @@ class GlafiraCoreBackupCoordinator internal constructor(
                 // Commit state is local to this restore attempt; a prior cleanup failure must
                 // never make a later rollback look like a successful restore.
                 var committedThisAttempt = false
+                var primaryRestoreFailure: Exception? = null
                 val selected = File(app.cacheDir, "glafira-selected-${UUID.randomUUID()}.glb")
                 try {
                     require(archive.isFile && archive.length() in 1..MAX_ARCHIVE_BYTES)
