@@ -1768,6 +1768,22 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
+    fun pendingDeliveryRemainsBlockedBySnapshotStagingUntilMaintenanceRecovery() {
+        val snapshotDirectory = File(context.filesDir, ".glafira-core-snapshot").apply { check(mkdir()) }
+        val staging = File(snapshotDirectory, "unknown.restore-tmp").apply {
+            writeText("staging evidence")
+        }
+        try {
+            assertTrue("Queued delivery must use the shared recovery probe",
+                isPendingDispatchBlocked(context))
+            assertTrue("A read-only dispatch guard must not delete recovery evidence", staging.isFile)
+        } finally {
+            staging.delete()
+            snapshotDirectory.delete()
+        }
+    }
+
+    @Test
     fun committedCleanupFsyncsFilesDirectoryOnlyOnceAcrossRecoveryRetry() = runBlocking {
         val plaintextSnapshotDirectory = File(context.filesDir, ".glafira-core-snapshot").apply {
             check(mkdir())
