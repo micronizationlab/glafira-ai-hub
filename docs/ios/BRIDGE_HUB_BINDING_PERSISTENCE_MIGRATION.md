@@ -22,16 +22,17 @@ let binding = try BridgeHubBindingPersistence.decode(storedData)
 let storedData = try BridgeHubBindingPersistence.encode(binding) // flat v1; direct Codable readers remain compatible
 ```
 
-For a **new storage slot** whose readers are already coordinated on the versioned envelope:
-
+For a **new storage slot**, the current public persistence API also writes the flat version-1 format:
 ```swift
 let binding = try BridgeHubBindingPersistence.decode(storedData)
-let newSlotData = try BridgeHubBindingPersistence.encodeVersionedEnvelope(binding)
+let newSlotData = try BridgeHubBindingPersistence.encode(binding)
 ```
 
-`BridgeHubBindingPersistence.decode(_:)` validates the original byte payload before JSON materialization: the byte ceiling, maximum nesting and duplicate decoded member names are preflight checks. Schema/version, envelope shape, exact binding fields and model constraints are checked after JSON parsing. The new-slot encoder `encodeVersionedEnvelope(_:)` writes `{"schemaVersion":1,"binding":{...}}`. The public `encode(_:)` remains the rollback-compatible flat version-1 writer (six canonical fields plus `schemaVersion: 1`) for existing Codable readers. The bounded decoder accepts both shapes.
+There is currently no public envelope encoder in `BridgeHubBindingPersistence`. Do not call a method that is not part of the public API or manually assemble an envelope. If a future schema requires the `{schemaVersion, binding}` envelope, add and test a dedicated public encoder before documenting or adopting that format.
 
-The deprecated generic Codable encoder retains the legacy six-field root-object shape. `BridgeHubBindingPersistence.encode(_:)` separately retains the flat version-1 persistence writer contract; use `encodeVersionedEnvelope(_:)` for new versioned persistence slots.
+`BridgeHubBindingPersistence.decode(_:)` validates the original byte payload before JSON materialization: the byte ceiling, maximum nesting and duplicate decoded member names are preflight checks. Schema/version, envelope shape, exact binding fields and model constraints are checked after JSON parsing. The public `encode(_:)` is the supported flat version-1 writer (six canonical fields plus `schemaVersion: 1`) for existing Codable readers. The bounded decoder accepts both shapes.
+
+The deprecated generic Codable encoder retains the legacy six-field root-object shape. `BridgeHubBindingPersistence.encode(_:)` separately retains the flat version-1 persistence writer contract; use a future envelope encoder for new versioned persistence slots.
 
 ## Enclosing records
 
@@ -54,7 +55,7 @@ If an application needs a separate Codable transport type, keep that DTO distinc
 
 ## Downgrade and rollback compatibility
 
-`BridgeHubBindingPersistence.encode(_:)` emits the established **flat version-1 root-object format**: the six canonical binding fields plus `schemaVersion: 1`. This preserves compatibility with existing direct-Codable consumers. New storage slots should use `encodeVersionedEnvelope(_:)`, which emits `{"schemaVersion":1,"binding":{...}}`. The bounded decoder accepts both shapes.
+`BridgeHubBindingPersistence.encode(_:)` emits the established **flat version-1 root-object format**: the six canonical binding fields plus `schemaVersion: 1`. This preserves compatibility with existing direct-Codable consumers. New storage slots must use the supported flat version-1 format until a dedicated, tested envelope encoder is added. Do not assume that an envelope writer exists; the bounded decoder's acceptance of envelope input does not imply a public envelope encoder.
 
 If an installation temporarily stores both a flat version-1 copy and an envelope copy for different reader generations, derive both from the same validated `BridgeHubBinding` value and update them in one storage transaction (or one atomic generation/manifest switch). Never update one copy from stale data while the other advances. Record one generation identifier for the pair, verify both read-backs, and retain the prior generation until the new pair is committed. The flat copy must remain available while any direct-Codable or flat-v1 rollback reader may be used.
 
