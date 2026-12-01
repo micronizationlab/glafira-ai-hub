@@ -558,6 +558,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             runCatching { Os.close(journalDirectoryFd) }
             throw error
         }
+        try {
         beforeFixtureHandleValidation()
         val ownerMarker = rollbackOwnerMarker()
         check(Files.isRegularFile(ownerMarker.toPath(), LinkOption.NOFOLLOW_LINKS)) {
