@@ -1073,3 +1073,11 @@ This is a W08-only registration. PR #801 registers Bridge pairing UX only; it do
 - **No-go boundaries:** no runtime code, transport, protocol, database, permission, cryptography, security policy, Core authority or owner approval behavior changes. Design is not runtime acceptance.
 - **Acceptance:** complete screen and state inventory; success/loading/empty/error/cancel/accessibility states; keyboard/focus and responsive behavior; grounded references to existing contracts; unresolved owner decisions clearly marked; ICQ flower; independent review and owner acceptance.
 - **Status:** IN_PROGRESS on the above branch. No PR, tests, Docs CI, build or merge was created/performed in this cycle.
+### W03 lifecycle events — one-time owner authorization — 2026-12-01
+
+| Sequence | Unique event ID | Transition | Actor | Reason / evidence |
+|---|---|---|---|---|
+| 0001 | `WBS-2026-12-01-GLAFIRA-S000-W03-PROPOSED-READY-001` | PROPOSED → READY | Owner / GLAFIRA | Owner explicitly approved one-time W03 activation; scope, dependency boundary and acceptance recorded in the WBS. |
+| 0002 | `WBS-2026-12-01-GLAFIRA-S000-W03-READY-RESERVED-002` | READY → RESERVED | GLAFIRA | Exact current Main `70879b2e5063e44930152b2c1ebb4d91553b4c7`, owner authorization, branch and exclusive file `docs/design/WINDOWS_DESKTOP_HUB_UX.md` recorded. |
+| 0003 | `WBS-2026-12-01-GLAFIRA-S000-W03-RESERVED-IN_PROGRESS-003` | RESERVED → IN_PROGRESS | GLAFIRA | First authorized W03 commit `046db4bfcfdaa4c2c686767f5da0144dfea2c4d9` to reserved WBS path; design artifact follows at `7f5d5a6305ca14f5835cce0c7e1acc145e0a26ba`. |
+
