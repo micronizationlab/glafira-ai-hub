@@ -235,7 +235,6 @@ class GlafiraCoreBackupCoordinator internal constructor(
         check(!Files.isSymbolicLink(journal.toPath())) {
             "Обнаружена символическая ссылка вместо журнала восстановления; чтение и очистка остановлены."
         }
-        cleanupStaleDecryptedRollbackSnapshots()
         val committedMarkerExists = Files.exists(committedMarker.toPath(), LinkOption.NOFOLLOW_LINKS)
         if (committedMarkerExists) {
             require(
@@ -245,6 +244,8 @@ class GlafiraCoreBackupCoordinator internal constructor(
             ) {
                 "Некорректная отметка завершения восстановления; журнал сохранён."
             }
+            // Validate marker identity before touching any unrelated recovery temp.
+            cleanupStaleDecryptedRollbackSnapshots()
             // Confirm the exact marker is durable before notifying the active restore
             // attempt; cleanup may still fail after the selected data is committed.
             syncDirectory(journal)
@@ -271,6 +272,8 @@ class GlafiraCoreBackupCoordinator internal constructor(
                 Files.delete(journal.toPath())
                 syncDirectory(app.noBackupFilesDir)
             }
+            // An empty/absent journal is confirmed before orphan-temp cleanup.
+            cleanupStaleDecryptedRollbackSnapshots()
             return false
         }
         require(
@@ -290,6 +293,8 @@ class GlafiraCoreBackupCoordinator internal constructor(
         require(encryptedRollback || markerVersion == "GLAFIRA_RESTORE_ROLLBACK_V2") {
             "Неподдерживаемая версия журнала восстановления; Core заблокирован."
         }
+        // Only a fully validated journal may authorize cleanup of stale decrypted snapshots.
+        cleanupStaleDecryptedRollbackSnapshots()
         val decryptedDatabase = if (encryptedRollback) {
             File(app.cacheDir, "glafira-rollback-recovery-${UUID.randomUUID()}.tmp")
         } else null
