@@ -1,0 +1,136 @@
+package com.micronizationlab.glafira
+
+import android.content.Context
+import android.content.ContextWrapper
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import java.io.File
+import java.nio.file.Files
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class PendingDeliveryInstrumentedTest {
+    private lateinit var root: File
+    private lateinit var files: File
+    private lateinit var noBackup: File
+    private lateinit var context: Context
+
+    @Before
+    fun setUp() {
+        val app = ApplicationProvider.getApplicationContext<Context>()
+        root = File(app.cacheDir, "pending-delivery-${java.util.UUID.randomUUID()}")
+        check(root.mkdir())
+        files = File(root, "files").apply { check(mkdir()) }
+        noBackup = File(root, "no-backup").apply { check(mkdir()) }
+        context = object : ContextWrapper(app) {
+            override fun getApplicationContext(): Context = this
+            override fun getFilesDir(): File = files
+            override fun getNoBackupFilesDir(): File = noBackup
+        }
+    }
+
+    @After
+    fun tearDown() {
+        val journal = File(noBackup, "glafira-restore-journal")
+        if (Files.exists(journal.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+            Files.delete(journal.toPath())
+        }
+        root.deleteRecursively()
+    }
+
+    @Test
+    fun symlinkedJournalWithoutPendingMarkerBlocksRealDispatchBeforeClaim() = runBlocking {
+        val target = File(root, "journal-target").apply { check(mkdir()) }
+        val sentinel = File(target, "owner-data.bin")
+        val original = byteArrayOf(0, 1, 2, 3, 0x7f, -1)
+        sentinel.writeBytes(original)
+        val journal = File(noBackup, "glafira-restore-journal")
+        Files.createSymbolicLink(journal.toPath(), target.toPath())
+
+        val pending = PendingMessage(
+            projectId = "project-one",
+            agentName = "ГЛАФИРА",
+            text = "Проверка блокировки",
+            time = "12:00"
+        )
+        val store = PendingMessageStore(files).apply { add(pending) }
+        var claimCalls = 0
+
+        executePendingMessage(
+            context = context,
+            pending = pending,
+            prompt = "test",
+            networkCheckPassed = true,
+            claimPending = { queue, id ->
+                claimCalls++
+                queue.claim(id)
+            }
+        )
+
+        assertEquals("recovery guard must stop before queue claim/provider dispatch", 0, claimCalls)
+        assertEquals(PendingDeliveryState.QUEUED, store.all().single().state)
+        assertTrue(Files.isSymbolicLink(journal.toPath()))
+        assertArrayEquals(original, sentinel.readBytes())
+    }
+
+    @Test
+    fun absentJournalAllowsNormalDispatchToReachClaimBoundary() = runBlocking {
+        val pending = PendingMessage(
+            projectId = "project-two",
+            agentName = "ГЛАФИРА",
+            text = "Обычная доставка",
+            time = "12:01"
+        )
+        val store = PendingMessageStore(files).apply { add(pending) }
+        var claimCalls = 0
+
+        executePendingMessage(
+            context = context,
+            pending = pending,
+            prompt = "test",
+            networkCheckPassed = true,
+            claimPending = { _, _ ->
+                claimCalls++
+                null
+            }
+        )
+
+        assertEquals(1, claimCalls)
+        assertEquals(PendingDeliveryState.QUEUED, store.all().single().state)
+    }
+
+    @Test
+    fun ordinaryPendingMarkerBlocksBeforeQueueClaim() = runBlocking {
+        val journal = File(noBackup, "glafira-restore-journal").apply { check(mkdir()) }
+        File(journal, "restore.pending").writeText("GLAFIRA_RESTORE_PENDING_V1")
+        val pending = PendingMessage(
+            projectId = "project-three",
+            agentName = "ГЛАФИРА",
+            text = "Маркер восстановления",
+            time = "12:02"
+        )
+        val store = PendingMessageStore(files).apply { add(pending) }
+        var claimCalls = 0
+
+        executePendingMessage(
+            context = context,
+            pending = pending,
+            prompt = "test",
+            networkCheckPassed = true,
+            claimPending = { queue, id ->
+                claimCalls++
+                queue.claim(id)
+            }
+        )
+
+        assertEquals(0, claimCalls)
+        assertEquals(PendingDeliveryState.QUEUED, store.all().single().state)
+    }
+}
