@@ -1762,8 +1762,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             }
             assertTrue("Recovery must stop at the explicit journal symlink guard",
                 failure.message.orEmpty().contains("символическая ссылка"))
-            assertEquals("Recovery must preserve stale plaintext when the journal path is a symlink",
-                originalPlaintext, stalePlaintext.readText())
+            assertFalse("Recovery cleanup must remove the known stale plaintext cache before rejecting the linked journal",
+                stalePlaintext.exists())
             assertTrue("Committed marker in the symlink target is preserved", committed.isFile)
             assertEquals("must-survive", database.readText())
             assertEquals("must-survive-too", archive.readText())
@@ -1931,8 +1931,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
 
             assertTrue("The restore-finally cleanup hook must have been blocked",
                 fixtureRuntimeHooks.portableSnapshotFinallyCleanupBlocked)
-            assertTrue("Committed cleanup must preserve the export when unexpected staging data blocks it",
-                plaintextExport.isFile)
+            assertFalse("Committed cleanup must remove the known plaintext export even when unexpected staging data blocks final cleanup",
+                plaintextExport.exists())
             assertTrue("Restore-finally cleanup must preserve unexpected staging data", unexpected.isFile)
             assertEquals("preserve-this-unexpected-data", unexpected.readText(Charsets.UTF_8))
             assertTrue("The staging directory remains while unexpected data is present", snapshotDirectory.isDirectory)
