@@ -22,12 +22,22 @@ internal object PendingDeliveryRuntime {
 
     fun dispatch(context: Context, pending: PendingMessage, prompt: String) {
         val app = context.applicationContext
-        scope.launch { dispatchLock.withLock { executePendingMessage(app, pending, prompt) } }
+        // Always acquire the Core execution lease before the delivery mutex. Restore takes
+        // the exclusive Core gate before pausing delivery, so the inverse order can deadlock.
+        scope.launch {
+            GlafiraCoreMaintenanceGate.withExecution {
+                dispatchLock.withLock { executePendingMessageUnderLease(app, pending, prompt) }
+            }
+        }
     }
 
     suspend fun replay(context: Context) {
         val app = context.applicationContext
-        scope.async { dispatchLock.withLock { replayPendingMessages(app) } }.await()
+        scope.async {
+            GlafiraCoreMaintenanceGate.withExecution {
+                dispatchLock.withLock { replayPendingMessagesUnderLease(app) }
+            }
+        }.await()
     }
 
     suspend fun <T> withPaused(block: () -> T): T = dispatchLock.withLock { block() }
@@ -128,6 +138,12 @@ private fun appendPartialResult(context: Context, message: PendingMessage) {
 }
 
 internal suspend fun replayPendingMessages(context: Context) {
+    GlafiraCoreMaintenanceGate.withExecution {
+        replayPendingMessagesUnderLease(context)
+    }
+}
+
+private suspend fun replayPendingMessagesUnderLease(context: Context) {
     if (isPendingDispatchBlocked(context)) return
     val store = PendingMessageStore(context.filesDir)
     val queue = withContext(Dispatchers.IO) { store.all() }
@@ -143,7 +159,7 @@ internal suspend fun replayPendingMessages(context: Context) {
                 "ПРОГРАММИСТ" -> "Ты — Программист. Пиши код, находи ошибки и предлагай архитектурные решения."
                 else -> "Ты — помощник. Отвечай по делу на русском языке."
             }
-            executePendingMessage(context, message, prompt)
+            executePendingMessageUnderLease(context, message, prompt)
         }
     }
 }
