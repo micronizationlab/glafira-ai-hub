@@ -509,6 +509,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         afterJournalDeletion: () -> Unit = {},
         beforeFixtureHandleValidation: () -> Unit = {},
         beforeJournalPathValidation: () -> Unit = {},
+        beforeJournalDelete: () -> Unit = {},
         syncParentDirectory: (File) -> Unit = ::syncMarkerDirectory,
         fixtureOwnerRunId: String = runId,
         additionalAllowedNames: Set<String> = emptySet()
@@ -618,6 +619,13 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                             check(afterSync.isDirectory && !afterSync.isSymbolicLink && afterSync.fileKey() == journalKey) {
                                 "Rollback journal path was replaced during sync."
                             }
+                            beforeJournalDelete()
+                            val immediatelyBeforeDelete = noBackup.getFileAttributeView(
+                                journalName, BasicFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS
+                            )?.readAttributes() ?: throw IOException("Rollback journal disappeared before unlink.")
+                            check(immediatelyBeforeDelete.isDirectory && !immediatelyBeforeDelete.isSymbolicLink &&
+                                immediatelyBeforeDelete.fileKey() == journalKey
+                            ) { "Rollback journal path was replaced immediately before unlink." }
                             noBackup.deleteDirectory(journalName)
                             check(Files.notExists(expectedJournal, LinkOption.NOFOLLOW_LINKS)) {
                                 "Rollback journal path remained occupied after secure deletion."
@@ -1076,6 +1084,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         deleteKey: () -> Unit = ::deleteFixtureRollbackKey,
         beforeFixtureHandleValidation: () -> Unit = {},
         beforeJournalPathValidation: () -> Unit = {},
+        beforeJournalDelete: () -> Unit = {},
         syncParentDirectory: (File) -> Unit = ::syncMarkerDirectory,
         block: suspend () -> T
     ): T {
@@ -1129,6 +1138,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                         },
                                         beforeFixtureHandleValidation = beforeFixtureHandleValidation,
                                         beforeJournalPathValidation = beforeJournalPathValidation,
+                                        beforeJournalDelete = beforeJournalDelete,
                                         syncParentDirectory = syncParentDirectory
                                     )
                                 } else if (rollbackKeyExists()) {
