@@ -36,14 +36,14 @@ jobs:
         run: |
           set -euo pipefail
           cat > "$RUNNER_TEMP/dispatcher-run-evidence.jq" <<'JQ'
-          def safe_gsub($pattern; $replacement): try gsub($pattern; $replacement) catch "";
+          def safe_safe_gsub($pattern; $replacement): try safe_gsub($pattern; $replacement) catch "";
           def workflow_key:
-            ((.workflowPath // "") | tostring | split("@")[0] | gsub("^\\s+|\\s+$"; "")) as $path
+            ((.workflowPath // "") | tostring | split("@")[0] | safe_gsub("^\\s+|\\s+$"; "")) as $path
             | if $path != "" then "path:" + $path
               elif ((.workflowId // "") | tostring) != "" then "id:" + ((.workflowId) | tostring)
               else "name:" + (.workflowName // .name // "unknown") end;
           def dispatcher_run_is_eligible($run):
-            (((($run.workflowPath // "") | tostring | split("@")[0] | gsub("^\\s+|\\s+$"; "")) // "") as $path
+            (((($run.workflowPath // "") | tostring | split("@")[0] | safe_gsub("^\\s+|\\s+$"; "")) // "") as $path
              | ($run.workflowName // $run.name // "") as $name
              | ($path != ".github/workflows/glafira-project-dispatcher.yml"
                 and ($path != "" or $name != "GLAFIRA Project Dispatcher")
@@ -90,21 +90,21 @@ jobs:
             include "dispatcher-run-evidence";
             def clean_title:
               (.title // "") | tostring
-              | gsub("https?://[^ )]+"; "")
-              | gsub("[|]"; "/")
-              | gsub("[^[:alnum:] _.,:;!?-]"; " ");
+              | safe_gsub("https?://[^ )]+"; "")
+              | safe_gsub("[|]"; "/")
+              | safe_gsub("[^[:alnum:] _.,:;!?-]"; " ");
             def clean_branch:
-              (.headRefName // "") | tostring | gsub("[^[:alnum:] _.,:/-]"; " ");
+              (.headRefName // "") | tostring | safe_gsub("[^[:alnum:] _.,:/-]"; " ");
             def clean_base:
-              (.baseRefName // "main") | tostring | gsub("[^[:alnum:] _.,:/-]"; " ");
+              (.baseRefName // "main") | tostring | safe_gsub("[^[:alnum:] _.,:/-]"; " ");
             def clean_workflow_name:
               tostring
-              | gsub("https?://[^ )]+"; "")
-              | gsub("[|]"; "/")
-              | gsub("[^[:alnum:] _,:;!?/-]"; " ");
-            def safe_gsub($pattern; $replacement): try gsub($pattern; $replacement) catch "";
+              | safe_gsub("https?://[^ )]+"; "")
+              | safe_gsub("[|]"; "/")
+              | safe_gsub("[^[:alnum:] _,:;!?/-]"; " ");
+            def safe_safe_gsub($pattern; $replacement): try safe_gsub($pattern; $replacement) catch "";
           def workflow_key:
-              ((.workflowPath // "") | tostring | split("@")[0] | gsub("^\\s+|\\s+$"; "")) as $path
+              ((.workflowPath // "") | tostring | split("@")[0] | safe_gsub("^\\s+|\\s+$"; "")) as $path
               | if $path != "" then "path:" + $path
                 elif ((.workflowId // "") | tostring) != "" then "id:" + ((.workflowId) | tostring)
                 else "name:" + (.workflowName // .name // "unknown") end;
