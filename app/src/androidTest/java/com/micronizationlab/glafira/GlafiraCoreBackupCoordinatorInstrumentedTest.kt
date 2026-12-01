@@ -12,6 +12,7 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.io.RandomAccessFile
 import java.nio.file.Files
+import java.nio.file.NoSuchFileException
 import java.nio.file.LinkOption
 import java.nio.file.StandardCopyOption
 import java.nio.channels.Channels
@@ -1590,6 +1591,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                             Channels.newOutputStream(sentinelChannel).use {
                                 it.write("pre-rollback-sentinel".toByteArray(Charsets.UTF_8))
                             }
+                            var primaryFailure: Throwable? = null
                             try {
                                 val failure = assertThrows(IllegalArgumentException::class.java) {
                                     runBlocking { isolatedCoordinator().restore(archive, passphrase) }
@@ -1612,19 +1614,43 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                 val sentinelValue = Channels.newInputStream(readChannel)
                                     .bufferedReader(Charsets.UTF_8).use { it.readText() }
                                 assertEquals("pre-rollback-sentinel", sentinelValue)
+                            } catch (error: Throwable) {
+                                primaryFailure = error
+                                throw error
                             } finally {
-                                val currentAttributes = journalDirectory
-                                    .getFileAttributeView(sentinelName, BasicFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS)
-                                    ?.readAttributes()
-                                if (currentAttributes?.isRegularFile == true && !currentAttributes.isSymbolicLink) {
-                                    journalDirectory.deleteFile(sentinelName)
-                                }
-                                check(!journalDirectory.iterator().hasNext()) {
-                                    "Sentinel journal unexpectedly contains other entries."
+                                try {
+                                    val currentAttributes = try {
+                                        journalDirectory
+                                            .getFileAttributeView(sentinelName, BasicFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS)
+                                            ?.readAttributes()
+                                    } catch (_: NoSuchFileException) {
+                                        null
+                                    }
+                                    if (currentAttributes?.isRegularFile == true && !currentAttributes.isSymbolicLink) {
+                                        journalDirectory.deleteFile(sentinelName)
+                                    }
+                                    check(!journalDirectory.iterator().hasNext()) {
+                                        "Preserving unexpected entries in the sentinel journal."
+                                    }
+                                } catch (cleanup: Throwable) {
+                                    if (primaryFailure != null) primaryFailure!!.addSuppressed(cleanup) else throw cleanup
                                 }
                             }
                         }
-                        noBackupDirectory.deleteDirectory(journalName)
+                        // Remove only the empty directory created by this test. If the test
+                        // leaves unexpected evidence, preserve it rather than masking failure.
+                        val journalAttributes = try {
+                            noBackupDirectory.getFileAttributeView(
+                                journalName, BasicFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS
+                            )?.readAttributes()
+                        } catch (_: NoSuchFileException) {
+                            null
+                        }
+                        if (journalAttributes?.isDirectory == true && !journalAttributes.isSymbolicLink) {
+                            noBackupDirectory.newDirectoryStream(journalName, LinkOption.NOFOLLOW_LINKS).use { remaining ->
+                                if (!remaining.iterator().hasNext()) noBackupDirectory.deleteDirectory(journalName)
+                            }
+                        }
                     }
                 }
             }
