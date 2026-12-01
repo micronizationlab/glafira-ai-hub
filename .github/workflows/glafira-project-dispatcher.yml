@@ -46,7 +46,11 @@ jobs:
             echo "pull request input must be a JSON array" >&2
             exit 2
           fi
-          prs_rows_file="$RUNNER_TEMP/dispatcher-pr-rows.jsonl"
+          prs_rows_file="$(mktemp "$RUNNER_TEMP/dispatcher-pr-rows.XXXXXX")" || {
+            echo "cannot allocate temporary pull request rows file" >&2
+            exit 2
+          }
+          trap 'rm -f -- "$prs_rows_file"' EXIT
           if ! jq -c '.[]' <<< "$prs" > "$prs_rows_file"; then
             echo "pull request inventory iterator failed; refusing partial rendering" >&2
             exit 2
