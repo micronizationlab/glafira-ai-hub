@@ -886,8 +886,15 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 assertTrue("Original Core task remains present after failed restore",
                     store.getTask("restore-failure-existing-task") != null)
                 fixtureRuntimeHooks.failPauseForRestoreCount = 0
+                assertThrows(IOException::class.java) {
+                    runBlocking { isolatedCoordinator().recover(passphrase) }
+                }
+                assertTrue("Recovery preserves unknown owner data instead of deleting it", unknown.isFile)
+                assertTrue("Recovery keeps the journal until unknown staging data is handled", journal.exists())
+                check(unknown.delete())
+                check(snapshotDirectory.delete())
                 isolatedCoordinator().recover(passphrase)
-                assertFalse("Owner recovery clears the retained rollback journal", journal.exists())
+                assertFalse("Owner recovery clears the retained rollback journal after the unknown sibling is handled", journal.exists())
                 assertTrue("Original Core task remains present after owner recovery",
                     store.getTask("restore-failure-existing-task") != null)
             }
