@@ -1837,7 +1837,11 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 // durable commit is already published, so restore must report success
                 // while preserving the journal for a later cleanup pass.
                 fixtureRuntimeHooks.failCommittedCleanupCount = 2
-                coordinator.restore(archive, passphrase)
+                val verification = coordinator.restore(archive, passphrase)
+                assertTrue(
+                    "A committed restore with both cleanup attempts failing must report recoveryRequired",
+                    verification.recoveryRequired
+                )
                 assertTrue("Committed journal remains available for later cleanup", File(journal, "restore.committed").isFile)
                 assertTrue("Pending marker remains until rollback artifacts are removed", File(journal, "restore.pending").isFile)
                 assertTrue("Rollback database remains while cleanup is pending", File(journal, "database.db").isFile)
