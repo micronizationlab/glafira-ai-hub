@@ -10,10 +10,12 @@ import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.io.IOException
 
 @RunWith(AndroidJUnit4::class)
 class ProjectSelectorSmokeTest {
@@ -44,6 +46,69 @@ class ProjectSelectorSmokeTest {
         }
     }
 
+    @Test
+    fun unlistedProjectRestoreRecordFailsBeforeChangingManagedFiles() = withUiSmokePreferenceLock {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val fixture = File(context.cacheDir, "project-restore-unlisted-" + System.nanoTime()).apply { check(mkdirs()) }
+        try {
+            val originalName = "projects.json"
+            val manifest = File(fixture, ".android-ui-smoke-restore-manifest").apply {
+                writeText(android.util.Base64.encodeToString(originalName.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP))
+            }
+            val original = File(fixture, originalName).apply { writeText("original") }
+            val created = File(fixture, "deleted_projects.json").apply { writeText("must-survive") }
+            val unlisted = File(fixture, ".android-ui-smoke-restore-storage_diagnostics.log.tmp").apply {
+                writeText("unlisted-record")
+            }
+            assertThrows(IOException::class.java) { recoverInterruptedProjectFileRestores(fixture) }
+            assertEquals("original", original.readText())
+            assertEquals("must-survive", created.readText())
+            assertTrue(manifest.isFile)
+            assertTrue(unlisted.isFile)
+        } finally {
+            check(!fixture.exists() || fixture.deleteRecursively())
+        }
+    }
+
+    @Test
+    fun partialProjectRestoreStagingIsDiscardedWithoutLosingOriginalTarget() = withUiSmokePreferenceLock {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val fixture = File(context.cacheDir, "project-restore-staging-" + System.nanoTime()).apply { check(mkdirs()) }
+        try {
+            val originalName = "projects.json"
+            File(fixture, ".android-ui-smoke-restore-manifest").writeText(
+                android.util.Base64.encodeToString(originalName.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP)
+            )
+            val original = File(fixture, originalName).apply { writeText("original") }
+            val staging = File(fixture, ".android-ui-smoke-restore-projects.json.staging").apply { writeText("partial") }
+            val created = File(fixture, "deleted_projects.json").apply { writeText("created-by-interrupted-test") }
+            recoverInterruptedProjectFileRestores(fixture)
+            assertEquals("original", original.readText())
+            assertFalse(staging.exists())
+            assertFalse(created.exists())
+            assertFalse(File(fixture, ".android-ui-smoke-restore-manifest").exists())
+        } finally {
+            check(!fixture.exists() || fixture.deleteRecursively())
+        }
+    }
+
+    @Test
+    fun missingOriginalProjectTargetFailsBeforeDeletingNewFiles() = withUiSmokePreferenceLock {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val fixture = File(context.cacheDir, "project-restore-missing-" + System.nanoTime()).apply { check(mkdirs()) }
+        try {
+            val originalName = "projects.json"
+            val manifest = File(fixture, ".android-ui-smoke-restore-manifest").apply {
+                writeText(android.util.Base64.encodeToString(originalName.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP))
+            }
+            val created = File(fixture, "deleted_projects.json").apply { writeText("must-survive") }
+            assertThrows(IOException::class.java) { recoverInterruptedProjectFileRestores(fixture) }
+            assertTrue(created.isFile)
+            assertTrue(manifest.isFile)
+        } finally {
+            check(!fixture.exists() || fixture.deleteRecursively())
+        }
+    }
     @Test
     fun homeProjectPickerShowsReadableNamesAndSwitchesBuiltInWorkspaces() = withUiSmokePreferenceLock {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
