@@ -2166,7 +2166,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     fun recoveryAcceptsCommittedMarkerWithHistoricalCrLfTerminator() = runBlocking {
         val journal = File(context.noBackupFilesDir, "glafira-restore-journal").apply { check(mkdirs()) }
         val committed = File(journal, "restore.committed").apply {
-            writeText("GLAFIRA_RESTORE_COMMITTED_V1\\r\\n", Charsets.UTF_8)
+            writeText("GLAFIRA_RESTORE_COMMITTED_V1\r\n", Charsets.UTF_8)
         }
         val passphrase = "GLAFIRA-committed-marker-crlf".toCharArray()
         try {
