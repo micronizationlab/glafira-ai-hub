@@ -2233,7 +2233,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             assertTrue("A nonempty markerless journal must expose owner recovery",
                 GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
             assertThrows(java.io.IOException::class.java) {
-                isolatedCoordinator().recover(passphrase)
+                runBlocking { isolatedCoordinator().recover(passphrase) }
             }
             assertTrue("Markerless staging journal remains", journal.isDirectory)
             assertEquals("partial-database-stage", rollbackDatabase.readText())
@@ -2278,7 +2278,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val canary = File(staging, "unrecognized.bin").apply { writeText("must-survive") }
         try {
             assertThrows(IllegalStateException::class.java) {
-                isolatedCoordinator().recover(CharArray(0))
+                runBlocking { isolatedCoordinator().recover(CharArray(0)) }
             }
             assertTrue("Unknown staging evidence is preserved", canary.isFile)
             assertEquals("must-survive", canary.readText())
@@ -2308,6 +2308,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val journal = File(context.noBackupFilesDir, "glafira-restore-journal").apply { check(mkdirs()) }
         val pending = File(journal, "restore.pending")
         val missingTarget = File(context.cacheDir, "missing-pending-marker-target-$testRunId")
+        val validTarget = File(context.cacheDir, "valid-pending-marker-target-$testRunId")
+            .apply { writeText("GLAFIRA_RESTORE_ROLLBACK_V3") }
         val rollbackTemp = File(context.cacheDir, "glafira-rollback-recovery-pending-link-$testRunId.tmp")
             .apply { writeText("temp-must-survive") }
         val passphrase = "supported-pending-symlink".toCharArray()
@@ -2317,15 +2319,23 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             Files.createSymbolicLink(pending.toPath(), missingTarget.toPath())
             assertTrue(GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
             assertThrows(IllegalArgumentException::class.java) {
-                isolatedCoordinator().recover(passphrase)
+                runBlocking { isolatedCoordinator().recover(passphrase) }
             }
-            assertTrue("Supported pending marker symlink remains evidence", Files.isSymbolicLink(pending.toPath()))
+            assertTrue("Dangling pending marker symlink remains evidence", Files.isSymbolicLink(pending.toPath()))
+            Files.delete(pending.toPath())
+            Files.createSymbolicLink(pending.toPath(), validTarget.toPath())
+            assertThrows(IllegalArgumentException::class.java) {
+                runBlocking { isolatedCoordinator().recover(passphrase) }
+            }
+            assertTrue("Live pending marker symlink remains evidence", Files.isSymbolicLink(pending.toPath()))
+            assertEquals("Valid target marker remains untouched", "GLAFIRA_RESTORE_ROLLBACK_V3", validTarget.readText())
             assertEquals("temp-must-survive", rollbackTemp.readText())
         } finally {
             passphrase.fill(0.toChar())
             Files.deleteIfExists(rollbackTemp.toPath())
             if (Files.isSymbolicLink(pending.toPath())) Files.delete(pending.toPath())
             if (journal.exists()) check(journal.deleteRecursively())
+            validTarget.delete()
         }
     }
 
