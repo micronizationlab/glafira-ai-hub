@@ -597,15 +597,15 @@ class MainActivitySmokeTest {
         val target = InstrumentationRegistry.getInstrumentation().targetContext
         withIsolatedSmokeContext(target) { isolated ->
             val preferences = target.getSharedPreferences("glafira_prefs", Context.MODE_PRIVATE)
-            persistBiometricPreferenceSnapshot(isolated, originalPresent = true, originalValue = true)
+            persistBiometricPreferenceSnapshot(isolated, present = true, value = true)
             val snapshot = File(isolated.noBackupFilesDir, "android-ui-smoke-biometric.snapshot")
             var shutdownAttempted = false
             val failure = assertThrows(IllegalStateException::class.java) {
                 restoreBiometricPreferenceAndRelock(
                     isolated,
                     preferences,
-                    originalPresent = true,
-                    originalValue = true,
+                    present = true,
+                    value = true,
                     commitPreference = { false },
                     shutdownActivities = { shutdownAttempted = true }
                 )
