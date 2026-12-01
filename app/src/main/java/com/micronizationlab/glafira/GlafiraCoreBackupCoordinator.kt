@@ -169,7 +169,10 @@ class GlafiraCoreBackupCoordinator internal constructor(
                         // re-confirmed by recovery before success can be reported.
                         if (committedThisAttempt || (commitMarkerNeedsReconfirmation && cleanupSucceeded)) {
                             val verified = completedVerification ?: throw error
-                            if (marker.isFile || committedMarker.isFile) verified.copy(recoveryRequired = true) else verified
+                            val journalExists = Files.exists(journal.toPath(), LinkOption.NOFOLLOW_LINKS)
+                            val journalAbsent = Files.notExists(journal.toPath(), LinkOption.NOFOLLOW_LINKS)
+                            val recoveryPending = journalExists || !journalAbsent
+                            if (recoveryPending) verified.copy(recoveryRequired = true) else verified
                         } else throw error
                     }
                 } catch (error: Exception) {
