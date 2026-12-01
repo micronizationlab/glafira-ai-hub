@@ -347,7 +347,7 @@ fun BackupSettingsSection() {
                                 } catch (error: Exception) {
                                     status = "Ошибка отката: ${error.message}"
                                 } finally {
-                                    recoveryPassphrase.fill('\\u0000')
+                                    recoveryPassphrase.fill('\u0000')
                                     busy = false
                                 }
                             }
