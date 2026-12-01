@@ -420,22 +420,26 @@ internal fun restoreBiometricPreferenceAndRelock(
     preferences: android.content.SharedPreferences,
     originalPresent: Boolean,
     originalValue: Boolean,
-    clearSnapshot: Boolean = true
+    clearSnapshot: Boolean = true,
+    commitPreference: (android.content.SharedPreferences.Editor) -> Boolean = { it.commit() },
+    shutdownActivities: (Context) -> Unit = { app ->
+        val activities = activeUiSmokeActivities()
+        val manager = app.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+        manager.appTasks.forEach { it.finishAndRemoveTask() }
+        awaitUiSmokeActivitiesDestroyed(activities)
+    }
 ): Boolean {
     var failure: Throwable? = null
     try {
         val editor = preferences.edit()
         if (originalPresent) editor.putBoolean("biometric_enabled", originalValue)
         else editor.remove("biometric_enabled")
-        check(editor.commit()) { "Could not restore biometric preference after UI smoke test." }
+        check(commitPreference(editor)) { "Could not restore biometric preference after UI smoke test." }
     } catch (error: Throwable) {
         failure = error
     } finally {
         try {
-            val activities = activeUiSmokeActivities()
-            val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
-            manager.appTasks.forEach { it.finishAndRemoveTask() }
-            awaitUiSmokeActivitiesDestroyed(activities)
+            shutdownActivities(context)
         } catch (shutdownFailure: Throwable) {
             if (failure == null) failure = shutdownFailure
             else if (failure !== shutdownFailure) failure!!.addSuppressed(shutdownFailure)
