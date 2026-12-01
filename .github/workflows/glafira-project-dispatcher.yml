@@ -68,7 +68,7 @@ jobs:
             echo "pull request input must be a JSON array" >&2
             exit 2
           fi
-          if ! jq -s -e 'length == 1 and (.[0] | type == "array" and all(.[]; type == "object" and (.number | type == "number" and . > 0 and . == floor) and (.headRefOid | type == "string" and length > 0) and (.baseRefOid | type == "string" and length > 0) and (.baseRefName | type == "string" and test("[^[:space:]]"))))' "$prs_file" >/dev/null 2>&1; then
+          if ! jq -s -e 'length == 1 and (.[0] | type == "array" and all(.[]; type == "object" and (.number | type == "number" and . > 0 and . == floor) and (.headRefOid | type == "string" and length > 0) and (.baseRefOid | type == "string" and length > 0) and (.baseRefName | if type == "string" then test("[^[:space:]]") else false end)))' "$prs_file" >/dev/null 2>&1; then
             echo "pull request inventory contains invalid PR identity fields" >&2
             exit 2
           fi
@@ -192,7 +192,7 @@ jobs:
                   and (.isDraft | type) == "boolean"
                   and (.number | type) == "number" and .number > 0 and .number == (.number | floor)
                   and (.headRefOid | type) == "string" and .headRefOid != ""
-                  and (.baseRefName | type) == "string" and (.baseRefName | test("[^[:space:]]"))
+                  and (.baseRefName | type) == "string" and (.baseRefName | if type == "string" then test("[^[:space:]]") else false end)
                   and (.baseRefOid | type) == "string" and .baseRefOid != ""
                 )
                 and ((.data.repository.pullRequests.pageInfo.hasNextPage == false)
@@ -687,7 +687,7 @@ jobs:
             echo "stable PR inventory is not a JSON array" >&2
             exit 2
           fi
-          if ! jq -s -e 'length == 1 and (.[0] | type == "array" and all(.[]; type == "object" and (.number | type == "number" and . > 0 and . == floor) and (.headRefOid | type == "string" and length > 0) and (.baseRefOid | type == "string" and length > 0) and (.baseRefName | type == "string" and test("[^[:space:]]"))))' "$prs_file" >/dev/null 2>&1; then
+          if ! jq -s -e 'length == 1 and (.[0] | type == "array" and all(.[]; type == "object" and (.number | type == "number" and . > 0 and . == floor) and (.headRefOid | type == "string" and length > 0) and (.baseRefOid | type == "string" and length > 0) and (.baseRefName | if type == "string" then test("[^[:space:]]") else false end)))' "$prs_file" >/dev/null 2>&1; then
             echo "stable PR inventory contains invalid PR identity fields" >> "$summary_file"
             echo "ERROR: stable PR inventory contains invalid PR identity fields." >&2
             exit 2
@@ -742,7 +742,7 @@ jobs:
             include "dispatcher-run-evidence";
             ($runs | length) == 1
             and ($runs[0] | type) == "array"
-            and all(.[]; type == "object" and (.number | type == "number" and . > 0 and . == floor) and (.headRefOid | type == "string" and length > 0) and (.baseRefOid | type == "string" and length > 0) and (.baseRefName | type == "string" and test("[^[:space:]]")) and (.isDraft | type) == "boolean")
+            and all(.[]; type == "object" and (.number | type == "number" and . > 0 and . == floor) and (.headRefOid | type == "string" and length > 0) and (.baseRefOid | type == "string" and length > 0) and (.baseRefName | if type == "string" then test("[^[:space:]]") else false end) and (.isDraft | type) == "boolean")
             and (
               ($runs[0] | [
                 .[] as $run
