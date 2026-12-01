@@ -1060,7 +1060,7 @@ This is a W08-only registration. PR #801 registers Bridge pairing UX only; it do
 
 ## Proposed WBS registration — Windows Agent UX — 2026-11-28 (separate W09-only PR #837)
 
-W08 is separately reserved: PR #801 merged at `995c143c252fc93454c45c646af18a0657c9235e`, and lifecycle follow-up PR #863 recorded READY → RESERVED at `2f217db134a6fa953389674277b6f8689fda43ad`. This W09-only record is submitted by PR #837 on branch `wbs/GLAFIRA-S000-W09-windows-agent-design-reservation-v2`, rebuilt from protected Main `2f217db134a6fa953389674277b6f8689fda43ad`. Changed-file scope is WBS §16 plus only the W09 registry row and detailed W09 record in this shared ledger; no W08/W06 row or prior history is changed.
+W08 is separately reserved: PR #801 merged at `995c143c252fc93454c45c646af18a0657c9235e`, and lifecycle follow-up PR #863 recorded READY → RESERVED at `2f217db134a6fa953389674277b6f8689fda43ad`. This W09-only record is submitted by PR #837 on branch `wbs/GLAFIRA-S000-W09-windows-agent-design-reservation-v2`, rebuilt from protected Main `2f217db134a6fa953389674277b6f8689fda43ad`. Changed-file scope is WBS §16, the W09 registry row and detailed W09 record in this shared ledger, plus the append-only W09 PROPOSED → READY lifecycle event; no W08/W06 row or prior history is changed.
 
 ### W09 registry extension (legacy registry rows and W06/W08/W10 history remain unchanged)
 
