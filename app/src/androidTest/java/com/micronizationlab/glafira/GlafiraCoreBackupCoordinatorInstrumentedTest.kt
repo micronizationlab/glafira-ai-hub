@@ -49,6 +49,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     private inner class FixtureBackupRuntimeHooks : GlafiraBackupRuntimeHooks {
         var failCommittedCleanupOnce = false
         var failCommittedCleanupCount = 0
+        var publishInvalidCommittedMarkerOnce = false
         var pauseCount = 0
         var failPauseForRestoreCount = 0
         var failPlaintextSnapshotDirectorySyncOnce = false
@@ -69,6 +70,12 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             if (failPauseForRestoreCount > 0) {
                 failPauseForRestoreCount--
                 throw IOException("injected pause failure after restore")
+            }
+        }
+        override fun beforeCommittedMarkerPublication(journal: File) {
+            if (publishInvalidCommittedMarkerOnce) {
+                publishInvalidCommittedMarkerOnce = false
+                File(journal, "restore.committed").writeText("INVALID_COMMIT_MARKER")
             }
         }
         override fun beforeCommittedJournalCleanup() {
@@ -899,6 +906,49 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         updatedAtMillis = 1_000L,
         idempotencyKey = "backup-project:$id"
     )
+    @Test
+    fun markerlessInterruptedAliasPublicationIsReportedAndPreserved() = runBlocking {
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal").apply { check(mkdirs()) }
+        val aliasTemporary = File(journal, "rollback-key-alias.tmp").apply { writeText("incomplete-alias") }
+        val passphrase = "interrupted-alias-publication".toCharArray()
+        try {
+            val failure = assertThrows(IOException::class.java) {
+                runBlocking { isolatedCoordinator().recover(passphrase) }
+            }
+            assertTrue(failure.message.orEmpty().contains("идентификатора ключа"))
+            assertTrue("Interrupted alias publication remains for recovery", aliasTemporary.isFile)
+            assertEquals("incomplete-alias", aliasTemporary.readText())
+        } finally {
+            passphrase.fill(0.toChar())
+            if (journal.exists()) check(journal.deleteRecursively())
+        }
+    }
+
+    @Test
+    fun restoreDoesNotReportCommitWhenInvalidMarkerAppearsAfterPreflight() = runBlocking {
+        val passphrase = "invalid-commit-marker-race".toCharArray()
+        withOwnedRollbackKey {
+            val coordinator = isolatedCoordinator()
+            val archive = coordinator.create(passphrase)
+            val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
+            val invalidMarker = File(journal, "restore.committed")
+            try {
+                fixtureRuntimeHooks.publishInvalidCommittedMarkerOnce = true
+                assertThrows(IllegalArgumentException::class.java) {
+                    runBlocking { coordinator.restore(archive, passphrase) }
+                }
+                assertTrue("Invalid marker is preserved for owner recovery", invalidMarker.isFile)
+                assertEquals("INVALID_COMMIT_MARKER", invalidMarker.readText())
+                assertTrue("Invalid marker keeps Core recovery-blocked",
+                    GlafiraBackupRecoveryStatus.hasInterruptedRestore(context))
+                File(journal, "test-owner").writeText(testRunId, Charsets.UTF_8)
+            } finally {
+                archive.delete()
+            }
+        }
+        passphrase.fill(0.toChar())
+    }
+
     @Test
     fun markerPublishFailureLeavesNoActiveMarkerOrTemporaryFile() {
         val marker = rollbackOwnerMarker()
