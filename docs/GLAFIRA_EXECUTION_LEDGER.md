@@ -1050,3 +1050,25 @@ This is a W08-only registration. PR #801 registers Bridge pairing UX only; it do
 - **Acceptance:** complete state/screen/control inventory; no trust based on device name or arbitrary LAN endpoint; SAS and ephemeral QR/manual-code proof are visible only in the controlled owner-approved enrollment flow; no reusable credentials or secrets logged/persisted; distinct paired/connected/offline/pending/revoked states; independent review and owner approval. No live LAN/two-PC acceptance is implied.
 - **Out of scope:** TLS, cryptography, protocol, permissions, runtime, database/schema, Android HTTPS server, Hub authority and security-policy changes.
 - **Lifecycle:** PR #801 merged successfully at `995c143c252fc93454c45c646af18a0657c9235e`; W08 READY → RESERVED is recorded against that exact merge SHA. The future design file remains blocked until a separate exact post-merge Main/path pin is recorded.
+
+
+## Append-only W09 activation — Windows Agent subordinate-worker UX — 2026-12-01
+
+### W09 registry extension
+
+| Work Item ID | Registered parent | Step / executable leaf | Owner | Scope | Status | Evidence / next action |
+|---|---|---|---|---|---|---|
+| GLAFIRA-S000-W09 | `1.8.1.1.1.1` | `1.8.1.1.1.1.1` | GLAFIRA (one-time owner authorization 2026-12-01) | Windows Agent UX within existing Hub; issue #676 | IN_PROGRESS | Exact Main pin `70879b2e5063e44930152b2c1ebb4d91553b4c7`; branch `docs/windows-agent-ux-one-time-pin-20261201`; exclusive file `docs/design/WINDOWS_AGENT_UX.md`; WBS pin commit `c8c56d2c23c9c25bde7b393b4e3393510655bc24`; existing PR #837 remains open and is not merged |
+
+### GLAFIRA-S000-W09 — detailed reservation and one-time activation
+
+- **Hierarchy:** `1.8.1.1.1` task → `1.8.1.1.1.1` subtask → executable leaf `1.8.1.1.1.1.1`.
+- **Tracker:** issue #676.
+- **Owner authorization:** explicit one-time owner permission on 2026-12-01 to refresh W09 registration/path ownership against current Main and proceed with the scoped UX artifact.
+- **Executor / reviewer:** GLAFIRA coordinator / Proofline independent review; owner design acceptance remains separate.
+- **Exact base / branch:** Main `70879b2e5063e44930152b2c1ebb4d91553b4c7`; `docs/windows-agent-ux-one-time-pin-20261201`.
+- **Exclusive path:** `docs/design/WINDOWS_AGENT_UX.md` only.
+- **Scope:** subordinate worker consent/enrollment, tray status, task progress, pause/resume/revoke, resource ceilings, diagnostics, reconnect and recovery states within the existing Windows Hub UI.
+- **Boundaries:** no separate Agent app/window; no Agent source, protocol, database, permission, cryptography, scheduler or runtime changes; no silent compute, shell or unrestricted filesystem access. #123 and #76 remain the source runtime contracts and their implementation status is not changed.
+- **Visual/accessibility acceptance:** ICQ 2003 + restrained Apple/macOS polish, mandatory ICQ flower, keyboard and screen-reader behavior, visible focus, high contrast and compact tray behavior. Green only for authenticated connected/healthy; gray for paused/stopped/disconnected/not checked; red only explicit error/revocation/authentication failure.
+- **Status:** IN_PROGRESS under one-time owner authorization. No tests, Docs CI, build, PR creation or merge performed.
