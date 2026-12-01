@@ -325,6 +325,7 @@ jobs:
           exit 2
           GH
           chmod +x "$tmp/fake-bin/gh"
+          grep -Fq 'pageInfo { hasNextPage endCursor }' "$fetch_prs"
           gql_prs="$(PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub)"
           jq -e 'length == 2 and .[0].baseRefOid == "b1" and .[0].statusCheckRollup[0].name == "Android CI" and .[1].number == 2' <<< "$gql_prs" >/dev/null
 
@@ -332,19 +333,26 @@ jobs:
           cat > "$tmp/fake-bin/gh" <<'GH_EMPTY'
           #!/usr/bin/env bash
           set -euo pipefail
-          if [[ "$1" == "api" && "$2" == "graphql" ]]; then exit 0; fi
-          echo unexpected-rest >&2
+          if [[ "$1" == "api" && "$2" == "graphql" ]]; then
+            echo graphql >> "$CALL_LOG"
+            exit 0
+          fi
+          echo unexpected-rest >> "$CALL_LOG"
           exit 99
           GH_EMPTY
           chmod +x "$tmp/fake-bin/gh"
-          if empty_graphql="$(PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub 2>"$tmp/empty-graphql.err")"; then
+          : > "$tmp/empty-graphql.calls"
+          if CALL_LOG="$tmp/empty-graphql.calls" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/empty-graphql.stdout" 2>"$tmp/empty-graphql.err"; then
             echo "empty successful GraphQL response was incorrectly accepted" >&2; exit 1
           else
             [[ "$?" -eq 1 ]]
           fi
-          [[ -z "$empty_graphql" ]]
+          [[ ! -s "$tmp/empty-graphql.stdout" ]]
+          [[ "$(cat "$tmp/empty-graphql.calls")" == "graphql" ]]
           grep -Fq "GraphQL response validation failed (jq exit 1)" "$tmp/empty-graphql.err"
-          ! grep -Fq "unexpected-rest" "$tmp/empty-graphql.err"
+          if grep -Fq "unexpected-rest" "$tmp/empty-graphql.calls"; then
+            echo "empty-response fixture unexpectedly called REST" >&2; exit 1
+          fi
 
           # A later-page GraphQL failure must discard partial stdout and never call REST.
           cat > "$tmp/fake-bin/gh" <<'GH'
@@ -366,12 +374,13 @@ jobs:
           exit 99
           GH
           chmod +x "$tmp/fake-bin/gh"
-          if output="$(CALL_LOG="$tmp/gh-calls.log" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub 2>"$tmp/graphql-outage.err")"; then
+          : > "$tmp/gh-calls.log"
+          if CALL_LOG="$tmp/gh-calls.log" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/graphql-outage.stdout" 2>"$tmp/graphql-outage.err"; then
             echo "GraphQL outage was incorrectly accepted" >&2; exit 1
           else
             [[ "$?" -eq 1 ]]
           fi
-          [[ -z "$output" ]]
+          [[ ! -s "$tmp/graphql-outage.stdout" ]]
           [[ "$(cat "$tmp/gh-calls.log")" == "graphql" ]]
           grep -Fq "injected GraphQL page two failure" "$tmp/graphql-outage.err"
           grep -Eq '^UNKNOWN: GraphQL cursor-based open-PR inventory unavailable \(gh exit 23\);' "$tmp/graphql-outage.err"
@@ -386,8 +395,11 @@ jobs:
             [[ "$?" -eq 1 ]]
           fi
           grep -Fq "## ERROR: Dispatcher reconciliation incomplete" "$tmp/outage-summary.md"
+          grep -Fq "GraphQL cursor-based open-PR inventory is unavailable." "$tmp/outage-summary.md"
           grep -Fq "Current identity is UNKNOWN" "$tmp/outage-summary.md"
-          ! grep -Fq "| PR |" "$tmp/outage-summary.md"
+          if grep -Fq "| PR |" "$tmp/outage-summary.md"; then
+            echo "outage summary unexpectedly contains a PR table" >&2; exit 1
+          fi
           echo "validated sanitized GraphQL outage diagnostic: $(cat "$tmp/graphql-outage.err")"
           # The run inventory is capped at ten pages. Exercise the exact production
           # jq projection against both an associated run and a null pull_requests run.
