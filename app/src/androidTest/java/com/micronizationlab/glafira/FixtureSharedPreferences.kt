@@ -440,6 +440,11 @@ internal class FixtureSharedPreferences(
             check(parent.isDirectory && !Files.isSymbolicLink(parent.toPath())) {
                 "Fixture preferences directory is not a safe directory."
             }
+            // A prior commit may have crossed its durable PUBLISHED commit point but
+            // left cleanup pending. Finish that recovery before starting another write.
+            if (Files.exists(journal.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                recoverInterruptedPublication(parent)
+            }
             check(!Files.exists(journal.toPath(), LinkOption.NOFOLLOW_LINKS) &&
                 !Files.exists(backup.toPath(), LinkOption.NOFOLLOW_LINKS)) {
                 "An earlier fixture preferences transaction requires recovery."
@@ -485,10 +490,16 @@ internal class FixtureSharedPreferences(
             Files.move(temporary.toPath(), file.toPath(),
                 StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
             syncDirectory(parent)
+            // PUBLISHED is the durable commit point: the replacement and journal
+            // directory entries have both been synced. Cleanup is post-commit work.
+            // A cleanup/fsync error must not report commit=false after readers can
+            // already reopen the new snapshot; the next writer/reopen resumes cleanup.
             publishTransactionRecord(parent, "PUBLISHED", previousExists)
-            Files.deleteIfExists(backup.toPath())
-            Files.deleteIfExists(journal.toPath())
-            syncDirectoryOnDisk(parent)
+            runCatching {
+                Files.deleteIfExists(backup.toPath())
+                Files.deleteIfExists(journal.toPath())
+                syncDirectoryOnDisk(parent)
+            }
             true
         } catch (_: Exception) {
             if (transactionPrepared || Files.exists(journal.toPath(), LinkOption.NOFOLLOW_LINKS)) {
