@@ -841,7 +841,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                     }
                 }
             }
-            assertTrue("Opened replacement root has no owner marker", failure.message.orEmpty().contains("Fixture owner marker attributes are unavailable"))
+            assertTrue("Opened replacement root has no owner marker", failure.message.orEmpty().contains("Fixture root was replaced before its secure handle opened"))
             assertEquals("must-survive", File(testRoot, "replacement-canary").readText())
             assertTrue("Rollback key is preserved after fixture-root replacement", rollbackKeyExists())
             assertTrue("Original fixture owner proof remains in the moved root", File(movedRoot, "no-backup").isDirectory)
@@ -924,7 +924,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                     }
                 }
             }
-            assertTrue("Replacement journal identity is rejected", failure.message.orEmpty().contains("replaced before sync"))
+            assertTrue("Replacement journal identity is rejected", failure.message.orEmpty().contains("replaced immediately before unlink"))
             assertEquals("replacement-canary", File(journal, "restore.pending").readText())
             assertTrue("Rollback key remains available after replacement detection", rollbackKeyExists())
             assertTrue("Owner proof remains available after replacement detection", rollbackOwnerMarker().isFile)
