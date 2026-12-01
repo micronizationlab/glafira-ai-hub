@@ -1733,8 +1733,12 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                 check(journalOwner.isFile && journalOwner.readText(Charsets.UTF_8) == runId) {
                                     "Refusing to delete a journal not proven to belong to this canary generation."
                                 }
-                                if (rollbackKeyExists()) deleteFixtureRollbackKey()
-                                check(journal.deleteRecursively())
+                                deleteOwnedRollbackJournalWithoutFollowingLinks(
+                                    journal,
+                                    runId,
+                                    afterJournalDeletion = { if (rollbackKeyExists()) deleteFixtureRollbackKey() },
+                                    additionalAllowedNames = setOf("test-owner")
+                                )
                             } else check(!rollbackKeyExists()) {
                                 "Refusing to delete an installation rollback key without its owned journal."
                             }
@@ -1923,8 +1927,13 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                             val previous = owner.readText(Charsets.UTF_8)
                             if (journal.exists()) {
                                 check(journalOwner.isFile && journalOwner.readText(Charsets.UTF_8) == previous)
-                                check(journal.deleteRecursively())
-                                if (rollbackKeyExists()) deleteFixtureRollbackKey()
+                                deleteOwnedRollbackJournalWithoutFollowingLinks(
+                                    journal,
+                                    previous,
+                                    afterJournalDeletion = { if (rollbackKeyExists()) deleteFixtureRollbackKey() },
+                                    fixtureOwnerRunId = testRunId,
+                                    additionalAllowedNames = setOf("test-owner")
+                                )
                             } else check(!rollbackKeyExists()) {
                                 "Refusing to delete a rollback key without its owned journal."
                             }
@@ -2003,8 +2012,12 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                 }
                                 if (journal.exists()) {
                                     check(journalOwner.isFile && journalOwner.readText(Charsets.UTF_8) == runId)
-                                    if (rollbackKeyExists()) deleteFixtureRollbackKey()
-                                    check(journal.deleteRecursively())
+                                    deleteOwnedRollbackJournalWithoutFollowingLinks(
+                                        journal,
+                                        runId,
+                                        afterJournalDeletion = { if (rollbackKeyExists()) deleteFixtureRollbackKey() },
+                                        additionalAllowedNames = setOf("test-owner")
+                                    )
                                 } else check(!rollbackKeyExists()) {
                                     "Refusing to delete an installation rollback key without its owned journal."
                                 }
