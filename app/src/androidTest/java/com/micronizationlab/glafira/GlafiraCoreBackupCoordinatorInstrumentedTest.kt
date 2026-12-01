@@ -576,6 +576,27 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             "Orphan fixture reclamation requires the lifetime lock held from setup through teardown."
         }
         val ownerDirectory = appContext.noBackupFilesDir
+        val rollbackMarkerTemporaryPattern = Regex(
+            """\\.glafira-backup-instrumentation-owner\\.([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\\.tmp"""
+        )
+        val publishedRollbackMarker = rollbackOwnerMarker()
+        if (!publishedRollbackMarker.exists()) {
+            val abandonedRollbackMarkerTemps = ownerDirectory.listFiles { file ->
+                rollbackMarkerTemporaryPattern.matches(file.name) &&
+                    Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+                    !Files.isSymbolicLink(file.toPath())
+            }.orEmpty().filter { temporary ->
+                val runId = rollbackMarkerTemporaryPattern.matchEntire(temporary.name)?.groupValues?.get(1)
+                runId != null && (!::testRunId.isInitialized || runId != testRunId) &&
+                    runCatching { temporary.readText(Charsets.UTF_8) == runId }.getOrDefault(false)
+            }
+            abandonedRollbackMarkerTemps.forEach { temporary ->
+                check(!temporary.exists() || temporary.delete()) {
+                    "Could not reclaim interrupted rollback owner marker temporary."
+                }
+            }
+            if (abandonedRollbackMarkerTemps.isNotEmpty()) syncMarkerDirectory(ownerDirectory)
+        }
         val temporaryMarkerPattern = Regex(
             """\.glafira-test-key-owner-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})-(primary|second|third)\.([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.tmp"""
         )
@@ -739,6 +760,27 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             if (Files.isSymbolicLink(root.toPath())) Os.remove(root.absolutePath)
             target.deleteRecursively()
             marker.delete()
+        }
+    }
+
+    @Test
+    fun orphanedRollbackOwnerMarkerTemporaryIsReclaimedOnlyForCanonicalOwnedRecords() {
+        val abandonedRunId = UUID.randomUUID().toString()
+        val validTemporary = File(
+            appContext.noBackupFilesDir,
+            ".glafira-backup-instrumentation-owner.$abandonedRunId.tmp"
+        ).apply { writeText(abandonedRunId) }
+        val malformedTemporary = File(
+            appContext.noBackupFilesDir,
+            ".glafira-backup-instrumentation-owner.not-a-run-id.tmp"
+        ).apply { writeText("not-owned") }
+        try {
+            cleanupOwnedLeftoverRollbackFixture()
+            assertFalse("Canonical abandoned rollback marker temporary is reclaimed", validTemporary.exists())
+            assertTrue("Malformed marker temporary is preserved", malformedTemporary.exists())
+        } finally {
+            validTemporary.delete()
+            malformedTemporary.delete()
         }
     }
 
