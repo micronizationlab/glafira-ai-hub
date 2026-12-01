@@ -10,6 +10,7 @@ import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 
 /** Runtime boundary used by backup maintenance. The production implementation pauses pending delivery and the Core runtime. Only tests that explicitly inject fixture-local hooks bypass those production side effects; tests using the public two-argument constructor still exercise the real pause behavior. */
 internal interface GlafiraBackupRuntimeHooks {
@@ -113,18 +114,22 @@ class GlafiraCoreBackupCoordinator internal constructor(
                         // recovery below re-syncs this journal before treating it as committed.
                         val commitMarkerNeedsReconfirmation = committedMarker.isFile
                         var fatalRecoveryFailure: Error? = null
+                        var cancellationRecoveryFailure: CancellationException? = null
                         val cleanupSucceeded = try {
                             recoverInterruptedRestore(passphrase) { committedThisAttempt = true }
                             !marker.exists() && !committedMarker.exists()
                         } catch (rollback: Throwable) {
                             error.addSuppressed(rollback)
                             if (rollback is Error) fatalRecoveryFailure = rollback
+                            if (rollback is CancellationException) cancellationRecoveryFailure = rollback
                             false
                         }
-                        // A committed data result does not make a JVM-fatal cleanup/recovery
-                        // failure safe to suppress. Propagate fatal errors to the caller.
+                        // Fatal errors and cancellation are never converted into a successful
+                        // restore result, even when the committed data itself is already durable.
                         if (error is Error) throw error
                         fatalRecoveryFailure?.let { throw it }
+                        if (error is CancellationException) throw error
+                        cancellationRecoveryFailure?.let { throw it }
                         // A marker seen here belongs to this attempt: any previous journal was
                         // recovered before the selected archive was read. Successful re-sync and
                         // cleanup therefore confirm this attempt's durable commit.
@@ -143,6 +148,10 @@ class GlafiraCoreBackupCoordinator internal constructor(
                                 try {
                                     deleteCommittedPortableSnapshot()
                                 } catch (cleanup: Throwable) {
+                                    if (cleanup is Error || cleanup is CancellationException) {
+                                        cleanup.addSuppressed(error)
+                                        throw cleanup
+                                    }
                                     error.addSuppressed(cleanup)
                                 }
                                 verified.copy(recoveryRequired = true)
@@ -156,6 +165,10 @@ class GlafiraCoreBackupCoordinator internal constructor(
                     try {
                         deleteCommittedPortableSnapshot()
                     } catch (cleanup: Throwable) {
+                        if (cleanup is Error || cleanup is CancellationException) {
+                            cleanup.addSuppressed(error)
+                            throw cleanup
+                        }
                         error.addSuppressed(cleanup)
                     }
                     throw error
