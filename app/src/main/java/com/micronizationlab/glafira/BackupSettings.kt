@@ -54,17 +54,17 @@ import java.util.Locale
 fun BackupSettingsSection() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val interruptedRestore by produceState(initialValue = true, context, busy) {
-        value = withContext(Dispatchers.IO) {
-            GlafiraCoreBackupCoordinator.hasInterruptedRestore(context)
-        }
-    }
     val prefs = remember { context.getSharedPreferences(GlafiraBackupWorker.BACKUP_PREFS, android.content.Context.MODE_PRIVATE) }
     var passphrase by remember { mutableStateOf("") }
     var status by remember {
         mutableStateOf(prefs.getString(GlafiraBackupWorker.KEY_LAST_STATUS, "Резервная копия ещё не создавалась.") ?: "")
     }
     var busy by remember { mutableStateOf(false) }
+    val interruptedRestore by produceState(initialValue = true, context, busy) {
+        value = withContext(Dispatchers.IO) {
+            GlafiraCoreBackupCoordinator.hasInterruptedRestore(context)
+        }
+    }
     var pendingRestoreUri by remember { mutableStateOf<Uri?>(null) }
     var folderUri by remember { mutableStateOf(prefs.getString(GlafiraBackupWorker.KEY_TREE_URI, null)) }
     var autoEnabled by remember { mutableStateOf(prefs.getBoolean("backup_auto_enabled", false)) }
