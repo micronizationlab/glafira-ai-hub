@@ -7,8 +7,6 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
-import org.junit.After
-import org.junit.Before
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -16,92 +14,41 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class BackupSettingsSmokeTest {
-    private lateinit var preferences: android.content.SharedPreferences
-    private var originalBiometric = false
-    private var originalBiometricPresent = false
-    private var preferenceCaptured = false
-    private lateinit var backupPreferences: android.content.SharedPreferences
-    private var originalBackupFolder: String? = null
-    private var originalBackupFolderPresent = false
-    private var backupFolderCaptured = false
-
-    @Before
-    fun captureBiometricPreference() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        UiSmokeTestPreferenceLock.acquire()
-        try {
-            resetRecoveryJournalForUiSmokeTest(context)
-            backupPreferences = context.getSharedPreferences(
-                GlafiraBackupWorker.BACKUP_PREFS, android.content.Context.MODE_PRIVATE
-            )
-            originalBackupFolderPresent = backupPreferences.contains(GlafiraBackupWorker.KEY_TREE_URI)
-            originalBackupFolder = backupPreferences.getString(GlafiraBackupWorker.KEY_TREE_URI, null)
-            backupFolderCaptured = true
-            preferences = context.getSharedPreferences("glafira_prefs", android.content.Context.MODE_PRIVATE)
-            recoverInterruptedBiometricPreference(context, preferences)
-            originalBiometricPresent = preferences.contains("biometric_enabled")
-            originalBiometric = preferences.getBoolean("biometric_enabled", false)
-            persistOriginalBiometricPreference(context, originalBiometric, originalBiometricPresent)
-            preferenceCaptured = true
-        } catch (failure: Throwable) {
-            UiSmokeTestPreferenceLock.release()
-            throw failure
-        }
-    }
-
-    @After
-    fun restoreBiometricPreference() {
-        if (!preferenceCaptured) return
-        try {
-            restoreBiometricPreferenceAndRelock(
-                InstrumentationRegistry.getInstrumentation().targetContext,
-                preferences,
-                originalBiometric,
-                originalBiometricPresent
-            )
-        } finally {
-            try {
-                if (backupFolderCaptured) {
-                    val editor = backupPreferences.edit()
-                    if (originalBackupFolderPresent) {
-                        editor.putString(GlafiraBackupWorker.KEY_TREE_URI, originalBackupFolder)
-                    } else {
-                        editor.remove(GlafiraBackupWorker.KEY_TREE_URI)
-                    }
-                    check(editor.commit()) { "Could not restore the original backup destination after UI smoke test." }
-                }
-            } finally {
-                backupFolderCaptured = false
-                preferenceCaptured = false
-                UiSmokeTestPreferenceLock.release()
-            }
-        }
-    }
     @Test
-    fun manualBackupActionRemainsEnabledAndExplainsMissingFolder() {
+    fun manualBackupActionRemainsEnabledAndExplainsMissingFolder() = withUiSmokePreferenceLock {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
-        assertTrue(
-            "Could not disable biometric lock for the home-screen smoke test",
-            context.getSharedPreferences("glafira_prefs", android.content.Context.MODE_PRIVATE)
-                .edit().putBoolean("biometric_enabled", false).commit()
+        requireNoPendingRecoveryForUiSmokeTest(context)
+        recoverUiSmokeTestPreferences(context)
+
+        val biometricPreferences = context.getSharedPreferences("glafira_prefs", android.content.Context.MODE_PRIVATE)
+        val originalBiometricPresent = biometricPreferences.contains("biometric_enabled")
+        val originalBiometric = biometricPreferences.getBoolean("biometric_enabled", false)
+        val backupPreferences = context.getSharedPreferences(
+            GlafiraBackupWorker.BACKUP_PREFS,
+            android.content.Context.MODE_PRIVATE
         )
-        assertTrue(
-            "Could not isolate backup-folder preference for the smoke test",
-            context.getSharedPreferences(
-                GlafiraBackupWorker.BACKUP_PREFS,
-                android.content.Context.MODE_PRIVATE
-            ).edit().remove(GlafiraBackupWorker.KEY_TREE_URI).commit()
-        )
-        val device = UiDevice.getInstance(instrumentation)
-        val scenario = withRecoveryLaunchGuard(context) {
-            ActivityScenario.launch<MainActivity>(
-                Intent(context, MainActivity::class.java).addFlags(
-                    Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
-                )
-            )
-        }
+        val originalTreePresent = backupPreferences.contains(GlafiraBackupWorker.KEY_TREE_URI)
+        val originalTreeUri = backupPreferences.getString(GlafiraBackupWorker.KEY_TREE_URI, null)
+        persistBiometricPreferenceSnapshot(context, originalBiometricPresent, originalBiometric)
+        persistBackupTreePreferenceSnapshot(context, originalTreePresent, originalTreeUri)
+        var scenario: ActivityScenario<MainActivity>? = null
+        var primaryFailure: Throwable? = null
         try {
+            check(biometricPreferences.edit().putBoolean("biometric_enabled", false).commit()) {
+                "Could not disable biometric lock for the home-screen smoke test"
+            }
+            check(backupPreferences.edit().remove(GlafiraBackupWorker.KEY_TREE_URI).commit()) {
+                "Could not isolate backup-folder preference for the smoke test"
+            }
+            scenario = withRecoveryLaunchGuard(context) {
+                ActivityScenario.launch<MainActivity>(
+                    Intent(context, MainActivity::class.java).addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+                    )
+                )
+            }
+            val device = UiDevice.getInstance(instrumentation)
             awaitHomeScreen(device, context)
             assertTrue(
                 "Settings action did not become accessible after workspace readiness",
@@ -125,8 +72,6 @@ class BackupSettingsSmokeTest {
             val buttonSelector = By.descContains("Создать резервную копию сейчас")
             var saveAction = device.wait(Until.findObject(buttonSelector), 500)
             repeat(16) {
-                // A non-empty visibleBounds can still be only a clipped sliver of a
-                // Compose button. Keep scrolling until the hit target is substantially visible.
                 if (saveAction == null || saveAction.visibleBounds.height() < 80) {
                     device.swipe(
                         device.displayWidth / 2,
@@ -160,8 +105,43 @@ class BackupSettingsSmokeTest {
                 "Missing-folder guidance is not visible to the owner",
                 requireNotNull(guidance).visibleBounds.let { it.width() >= 80 && it.height() >= 24 }
             )
+        } catch (failure: Throwable) {
+            primaryFailure = failure
+            throw failure
         } finally {
-            scenario.close()
+            cleanupAndRestorePreservingFailure(
+                primaryFailure,
+                cleanup = { scenario?.close() },
+                restore = {
+                    val backupEditor = backupPreferences.edit()
+                    if (originalTreePresent) backupEditor.putString(GlafiraBackupWorker.KEY_TREE_URI, originalTreeUri)
+                    else backupEditor.remove(GlafiraBackupWorker.KEY_TREE_URI)
+                    // Attempt both durable restores even if the first one fails.
+                    val biometricResult = runCatching {
+                        restoreBiometricPreferenceAndRelock(
+                            context,
+                            biometricPreferences,
+                            originalBiometricPresent,
+                            originalBiometric
+                        )
+                    }
+                    // Do not let a failed biometric restore short-circuit the independent
+                    // backup-destination commit.
+                    val backupResult = runCatching {
+                        val committed = backupEditor.commit()
+                        if (committed) clearBackupTreePreferenceSnapshot(context)
+                        check(committed) { "Could not restore the original backup destination." }
+                    }
+                    val biometricFailure = biometricResult.exceptionOrNull()
+                    val backupFailure = backupResult.exceptionOrNull()
+                    if (biometricFailure != null && backupFailure != null) {
+                        biometricFailure.addSuppressed(backupFailure)
+                    }
+                    biometricFailure?.let { throw it }
+                    backupFailure?.let { throw it }
+                    biometricResult.getOrDefault(false) && backupResult.isSuccess
+                }
+            )
         }
     }
 }
