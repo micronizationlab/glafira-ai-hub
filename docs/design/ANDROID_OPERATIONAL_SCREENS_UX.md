@@ -187,11 +187,15 @@ Display connection state, connected account and requested repository access only
 - [ ] Owner approves navigation and section grouping.
 - [ ] Queue filters by project before pagination and never leaks another project's tasks.
 - [ ] WAITING_FOR_OWNER is reason-resolved; only a matching, unexpired approval opens confirmation.
-- [ ] Approval detail exposes task ID, action hash, project, scopes and expiry.
+- [ ] Approval detail exposes task ID, action hash, project, scopes and expiry; confirmation re-reads the authoritative approval record immediately before submission.
+- [ ] Negative test: `CORE_EXECUTION_OUTCOME_UNKNOWN` persisted as WAITING_FOR_OWNER with no pending approval opens reconciliation, never approval details, and exposes no generic retry.
+- [ ] Negative test: a missing, expired, owner-generation-mismatched or action-hash-mismatched approval cannot be confirmed, including after the detail screen has remained open past expiry.
+- [ ] Negative test: project B tasks outside the global first page remain visible when project B is selected; project A tasks never appear in project B's queue or copied history.
+- [ ] WAITING_FOR_NETWORK permits retry only when the durable dispatch record proves the operation was not sent; UNKNOWN must reconcile instead.
 - [ ] QUEUED, WAITING_FOR_NETWORK, RETRY_SCHEDULED, CANCELLED and unknown-outcome states have distinct wording/actions.
 - [ ] Password Vault and Backup & Recovery retain explicit Settings routes.
-- [ ] Copy history is selected-project-only; export uses a user-accessible SAF destination.
-- [ ] Provider configuration and provider health are separate; quota/auth/network states are actionable.
+- [ ] Copy history is selected-project-only; export uses a user-accessible SAF destination and handles cancelled/revoked URI grants.
+- [ ] Provider configuration and provider health are separate; quota/auth/network states are actionable without automatic fallback.
 - [ ] Voice preference and Android microphone permission are separate.
 - [ ] Verify 360dp, keyboard, large text, TalkBack and landscape; this proposal is not functional proof.
 
