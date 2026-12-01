@@ -4,6 +4,8 @@ At the start of every session, follow `docs/engineering/ELEVENTH_WORKSTREAM_PR_I
 
 # GitHub Copilot collaboration rules for GLAFIRA
 
+**Mandatory repair rule:** all Copilot agents and other helpers with write authority must follow [`docs/GLAFIRA_CODEX.md`](docs/GLAFIRA_CODEX.md). When a defect is found, batch related defects, fix them immediately in the same cycle, run only the necessary regression/acceptance checks, and leave one repair report. Do not submit finding-only reviews or repeat cosmetic fixes. Read-only reviewers hand one deduplicated repair register to the named implementer.
+
 ## Mandatory first-session startup — read before accepting any assignment
 
 Every newly joining AI helper, coding agent or collaborator must begin with the following sequence on its first visit to this repository, before implementing its assigned subproject:
@@ -105,3 +107,16 @@ When reviewing or reporting work, use:
 6. **Next action:** the smallest safe follow-up.
 
 Use Russian when communicating with Валерий unless he asks for another language. Keep technical identifiers and code in their original form.
+
+
+## Mandatory single-source execution control (owner decision, 2026-11-24)
+
+Before accepting or starting any task, every coordinator and helper MUST read `docs/GLAFIRA_EXECUTION_CONTROL.md`, `docs/GLAFIRA_EXECUTION_LEDGER.md`, and `docs/GLAFIRA_150_STEP_COMPLETION_PLAN.md`, then refresh live GitHub state. Reserve a unique Work Item ID, Program Step ID, one accountable executor, and exclusive file/behavior scope in the ledger before editing. Search main, open PRs, branches and helper work for equivalent behavior and overlapping files; reuse existing implementation or PR instead of duplicating it. Do not create a second branch/PR/build for the same logical change.
+
+Builds are serialized: identify a build by repository + commit SHA + workflow + lane + configuration. Reuse queued/running/completed evidence for the same identity. Do not launch parallel builds or rerun without a documented log-based reason. A new source SHA requires fresh exact-head validation. Read actual job logs; skipped/cancelled/queued/in-progress checks are not passes.
+
+A numbered Program 150 step becomes DONE only after its full acceptance criterion is implemented, required tests and exact-head checks pass, review/dependencies are resolved, it is merged by an authorized maintainer, post-merge checks pass for the resulting main SHA, and evidence is recorded. A PR, green partial CI or APK alone is not completion. No direct pushes to main, no blind merges, and no reopening frozen PR #410. Workstream 11 owns helper intake/deduplication before integration. These rules are mandatory and supersede any informal or older workflow wording.
+
+## Mandatory autonomous defect-repair cycle (owner-approved operating rule, 2026-11-24)
+
+Every helper MUST follow [AUTONOMOUS_REPAIR_CYCLE.md](../docs/engineering/AUTONOMOUS_REPAIR_CYCLE.md): capture reproducible evidence; check ledger/PR/branch ownership; fix actionable defects within the reserved scope; add regression coverage; run and inspect relevant tests; repeat after source/test failures; and report exact evidence. If the defect belongs to another component, create/link a specific work item for its named owner and continue independent work. A journal entry alone does not close an actionable defect. This rule grants no additional write, approval, merge, secret or side-effect permissions and does not override execution control, PR limits, serialized CI, owner approval or frozen PR #410.

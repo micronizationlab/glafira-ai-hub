@@ -57,6 +57,7 @@ class GlafiraTaskStore(context: Context, private val ownerCoreId: String? = null
                 arrayOf(GlafiraCoreTraceStore.TABLE)
             ).use { it.moveToFirst() }
             if (traceExists) GlafiraCoreTraceStore.purgeProjectForOwnerDeletion(db, projectId)
+            db.delete(GlafiraCoreOutboxSchema.TABLE, "project_id = ?", arrayOf(projectId))
             db.delete(TABLE_TASKS, "project_id = ?", arrayOf(projectId))
             db.delete("core_task_plans", "project_id = ?", arrayOf(projectId))
             val approvalsExist = db.rawQuery("SELECT 1 FROM sqlite_master WHERE type='table' AND name='core_action_approvals'", null)
@@ -111,6 +112,7 @@ class GlafiraTaskStore(context: Context, private val ownerCoreId: String? = null
         createCoreTaskOwnershipSchema(db)
         GlafiraCoreLiveRunStore.createSchema(db)
         GlafiraCoreTraceStore.createSchema(db)
+        GlafiraCoreOutboxSchema.create(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -124,7 +126,8 @@ class GlafiraTaskStore(context: Context, private val ownerCoreId: String? = null
         if (oldVersion < 9) GlafiraCoreLiveRunStore.createSchema(db)
         if (oldVersion < 10) GlafiraCoreTraceStore.createSchema(db)
         if (oldVersion < 11) migrateCoreTaskOwnership(db)
-        if (newVersion > 11) throw IllegalStateException("A reviewed GLAFIRA task-queue migration is required.")
+        if (oldVersion < 12) GlafiraCoreOutboxSchema.create(db)
+        if (newVersion > 12) throw IllegalStateException("A reviewed GLAFIRA task-queue migration is required.")
     }
 
     private fun createTaskDependenciesSchema(db: SQLiteDatabase) {
@@ -1768,11 +1771,11 @@ class GlafiraTaskStore(context: Context, private val ownerCoreId: String? = null
 
 
     /**
-     * Checkpoints SQLite and exports the closed, consistent database file.
-     * The caller must hold GlafiraCoreMaintenanceGate for the whole snapshot operation.
+     * Checkpoints, closes and validates the live database before returning it for immediate encryption.
+     * The caller must hold the Core maintenance gate and keep this store monitor until the source is consumed.
      */
     @Synchronized
-    internal fun exportConsistentSnapshot(destination: File) {
+    internal fun prepareConsistentSnapshotSource(): File {
         val db = writableDatabase
         db.rawQuery("PRAGMA wal_checkpoint(FULL)", null).use { cursor ->
             if (cursor.moveToFirst()) {
@@ -1792,9 +1795,23 @@ class GlafiraTaskStore(context: Context, private val ownerCoreId: String? = null
         check(!walFile.exists() || walFile.length() == 0L) {
             "SQLite WAL still contains data after closing the queue; Core snapshot aborted."
         }
+        validateDatabaseSnapshot(source)
+        return source
+    }
+
+    @Synchronized
+    internal fun exportConsistentSnapshot(destination: File) {
+        val source = prepareConsistentSnapshotSource()
         destination.parentFile?.mkdirs()
         source.copyTo(destination, overwrite = true)
         validateDatabaseSnapshot(destination)
+    }
+
+    /** Validates a decrypted local rollback database before any live files are replaced. */
+    @Synchronized
+    internal fun verifyConsistentSnapshot(snapshot: File) {
+        require(snapshot.isFile && snapshot.length() > 0L) { "Core database snapshot is missing." }
+        validateDatabaseSnapshot(snapshot)
     }
 
     /**
@@ -1874,7 +1891,7 @@ class GlafiraTaskStore(context: Context, private val ownerCoreId: String? = null
 
     companion object {
         private const val DATABASE_NAME = "glafira_core_tasks.db"
-        private const val DATABASE_VERSION = 11
+        private const val DATABASE_VERSION = 12
         private const val DESKTOP_LEASE_MS = 10 * 60_000L
         const val DESKTOP_TASK_TYPE = "desktop.execute"
         private const val TABLE_TASKS = "core_tasks"

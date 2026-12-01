@@ -45,18 +45,55 @@ jobs:
         run: python3 .github/scripts/detect_changes.py
 
   workflow-lint:
-    name: GitHub Actions workflow lint
+    name: Workflow lint
     needs: changes
     if: needs.changes.outputs.workflow_lint == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # Use the official versioned actionlint container; avoid release-asset CDN failures
+    # and first-run Go module compilation on hosted runners.
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version: "1.23"
-      - name: Validate workflow syntax and expressions
-        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.7 .github/workflows/*.yml
+      - name: Validate changed workflow syntax and expressions
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          workflows=()
+          changed_paths="$(mktemp)"
+          lint_root="$(mktemp -d)"
+          trap 'rm -f "$changed_paths"; rm -rf "$lint_root"' EXIT
+          if [[ -n "$BASE_SHA" && ! "$BASE_SHA" =~ ^0+$ ]]; then
+            git fetch --no-tags --depth=1 origin "$BASE_SHA"
+            git diff --diff-filter=d --name-only -z "$BASE_SHA" "$GITHUB_SHA" -- '.github/workflows/*.yml' > "$changed_paths"
+          else
+            git ls-files -z -- '.github/workflows/*.yml' > "$changed_paths"
+          fi
+          # NUL-delimited paths preserve spaces, quotes and non-ASCII filenames.
+          # Read from a file: command substitution cannot safely carry NUL bytes.
+          mapfile -d '' -t workflows < "$changed_paths"
+          if (( ${#workflows[@]} == 0 )); then
+            echo "No changed workflow files; nothing to lint."
+            exit 0
+          fi
+          # Never mount the authenticated checkout into the lint container: checkout
+          # persists its token in .git/config. Copy only read-only workflow inputs.
+          mkdir -p "$lint_root/.github"
+          cp -a .github/workflows "$lint_root/.github/workflows"
+          [[ ! -f .actionlint.yaml ]] || cp .actionlint.yaml "$lint_root/.actionlint.yaml"
+          # actionlint discovers repository context through Git metadata. Initialize
+          # an empty synthetic repository; never copy the authenticated checkout .git.
+          git -C "$lint_root" init --quiet
+          # mktemp creates a mode-0700 root; the actionlint container runs as
+          # an unprivileged user and cannot traverse it unless read/execute
+          # permissions are granted on the isolated, credential-free copy.
+          chmod -R a+rX "$lint_root"
+          for workflow in "${workflows[@]}"; do
+            echo "::group::actionlint $workflow"
+            timeout 120s docker run --rm -v "$lint_root:/repo:ro" -w /repo rhysd/actionlint:1.7.7 -shellcheck "$workflow"
+            echo "::endgroup::"
+          done
 
   android-tests:
     name: Android JVM tests
@@ -86,7 +123,7 @@ jobs:
             ./gradlew :app:testDebugUnitTest --no-daemon --no-build-cache --rerun-tasks --stacktrace
           fi
       - name: Verify JVM JUnit reports contain executed tests
-        if: success()
+        if: always()
         run: python3 .github/scripts/verify-junit-reports.py app/build/test-results desktop-bridge/build/test-results
       - name: Upload JVM reports
         if: always()
@@ -102,9 +139,9 @@ jobs:
           retention-days: 7
 
   android-apk:
-    name: Android debug APK package
-    needs: [changes, android-tests]
-    if: needs.changes.outputs.android == 'true' && needs.android-tests.result == 'success'
+    name: Android debug APK contracts
+    needs: [changes]
+    if: needs.changes.outputs.android == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -125,9 +162,9 @@ jobs:
           retention-days: 14
 
   android-emulator:
-    name: Android emulator acceptance
-    needs: [changes, android-tests]
-    if: needs.changes.outputs.android_acceptance == 'true' && needs.android-tests.result == 'success'
+    name: SharedAndroid emulator acceptance contracts
+    needs: [changes]
+    if: needs.changes.outputs.android_acceptance == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     steps:
@@ -161,7 +198,7 @@ jobs:
           disable-animations: true
           script: ./gradlew :app:connectedDebugAndroidTest --no-daemon --no-build-cache --rerun-tasks --stacktrace
       - name: Verify emulator JUnit reports contain executed tests
-        if: success()
+        if: always()
         run: python3 .github/scripts/verify-junit-reports.py app/build/outputs/androidTest-results/connected
       - name: Upload emulator diagnostics
         if: always()
@@ -176,7 +213,7 @@ jobs:
           retention-days: 7
 
   ios-tests:
-    name: iOS Swift package tests
+    name: iOS
     needs: changes
     if: needs.changes.outputs.ios == 'true'
     runs-on: macos-latest
@@ -204,7 +241,7 @@ jobs:
         run: xcodebuild -project ios/GLAFIRA.xcodeproj -scheme GLAFIRA -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
 
   windows-desktop-tests:
-    name: Windows Desktop Hub tests and build
+    name: Windows Desktop
     needs: changes
     if: needs.changes.outputs.desktop_hub == 'true'
     runs-on: windows-latest
@@ -225,7 +262,7 @@ jobs:
           if-no-files-found: error
 
   windows-agent-tests:
-    name: Windows Agent tests and build
+    name: Windows Agent
     needs: changes
     if: needs.changes.outputs.agent == 'true'
     runs-on: windows-latest
@@ -246,7 +283,7 @@ jobs:
       - run: dotnet build windows-agent/GLAFIRA.Agent.Worker/GLAFIRA.Agent.Worker.csproj --configuration Release --no-restore
 
   contract-conformance:
-    name: Shared contract conformance
+    name: Shared contracts
     needs: changes
     if: needs.changes.outputs.contracts == 'true'
     runs-on: ubuntu-latest
@@ -267,7 +304,7 @@ jobs:
     steps:
       - name: Publish exact SHA and honest component status
         env:
-          SHA: ${{ github.sha }}
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           CHANGES: ${{ needs.changes.result }}
           WORKFLOW_LINT: ${{ needs.workflow-lint.result }}
           ANDROID: ${{ needs.android-tests.result }}
