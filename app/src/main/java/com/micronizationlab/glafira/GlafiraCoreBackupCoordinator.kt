@@ -349,7 +349,8 @@ class GlafiraCoreBackupCoordinator internal constructor(
                 Files.delete(journal.toPath())
                 syncDirectory(app.noBackupFilesDir)
             }
-            // An empty/absent journal is confirmed before orphan-temp cleanup.
+            // An empty/absent active journal is confirmed before both staging and plaintext-temp cleanup.
+            cleanupAbandonedRollbackStagingDirectories()
             cleanupStaleDecryptedRollbackSnapshots()
             return false
         }
