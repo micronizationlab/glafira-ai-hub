@@ -487,7 +487,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     private fun deleteOwnedRollbackJournalWithoutFollowingLinks(
         journal: File,
         runId: String,
-        afterJournalDeletion: () -> Unit = {}
+        afterJournalDeletion: () -> Unit = {},
+        syncParentDirectory: (File) -> Unit = ::syncMarkerDirectory
     ) {
         check(fixtureLifetimeFileLock?.isValid == true) {
             "Rollback-journal cleanup requires the fixture lifetime lock."
@@ -574,7 +575,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 }
             }
         }
-        syncMarkerDirectory(expectedNoBackupRoot.toFile())
+        syncParentDirectory(expectedNoBackupRoot.toFile())
         afterJournalDeletion()
     }
 
@@ -875,24 +876,40 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
-    fun ownedJournalCleanupKeepsExternalOwnerProofWhenKeyDeletionFails() {
+    fun ownedJournalCleanupKeepsExternalOwnerProofWhenKeyDeletionFails() = runBlocking {
         val runId = testRunId
-        val journal = File(context.noBackupFilesDir, "glafira-restore-journal").apply { check(mkdir()) }
-        File(journal, "restore.pending").writeText("GLAFIRA_RESTORE_ROLLBACK_V3")
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
         val source = File(context.cacheDir, "rollback-key-cleanup-source-$runId").apply { writeText("key-canary") }
         val encrypted = File(context.cacheDir, "rollback-key-cleanup-encrypted-$runId")
-        writeRollbackOwnerMarker(runId)
+        val injected = IllegalStateException("injected rollback key deletion failure")
+        var parentSyncCompleted = false
         try {
-            rollbackCipher.encrypt(source, encrypted)
-            val injected = IllegalStateException("injected rollback key deletion failure")
             val caught = assertThrows(IllegalStateException::class.java) {
-                deleteOwnedRollbackJournalWithoutFollowingLinks(journal, runId) { throw injected }
+                runBlocking {
+                    withOwnedRollbackKey(
+                        deleteKey = {
+                            assertTrue("The no-backup parent must be synced before key deletion", parentSyncCompleted)
+                            throw injected
+                        },
+                        syncParentDirectory = { directory ->
+                            syncMarkerDirectory(directory)
+                            parentSyncCompleted = true
+                        }
+                    ) {
+                        check(journal.mkdir())
+                        File(journal, "restore.pending").writeText("GLAFIRA_RESTORE_ROLLBACK_V3")
+                        rollbackCipher.encrypt(source, encrypted)
+                    }
+                }
             }
-            org.junit.Assert.assertSame("The injected key-deletion failure must be the caught exception", injected, caught)
-            assertFalse("Journal is removed and parent synced before key deletion", rollbackJournalPathPresent(journal))
+            assertTrue("The injected key-deletion failure must be the caught exception", caught === injected)
+            assertTrue("Parent-directory sync completed before the key-deletion callback", parentSyncCompleted)
+            assertFalse("Journal is removed before key deletion", rollbackJournalPathPresent(journal))
             assertTrue("External owner proof remains so key cleanup can be retried", rollbackOwnerMarker().isFile)
             assertTrue("Rollback key remains after injected deletion failure", rollbackCipher.keyExists())
         } finally {
+            if (Files.isSymbolicLink(journal.toPath())) Files.deleteIfExists(journal.toPath())
+            else if (rollbackJournalPathPresent(journal)) deleteTreeWithoutFollowingLinks(journal.toPath())
             rollbackCipher.deleteKey()
             source.delete()
             encrypted.delete()
@@ -1006,7 +1023,11 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         }
     }
 
-    private suspend fun <T> withOwnedRollbackKey(block: suspend () -> T): T {
+    private suspend fun <T> withOwnedRollbackKey(
+        deleteKey: () -> Unit = ::deleteFixtureRollbackKey,
+        syncParentDirectory: (File) -> Unit = ::syncMarkerDirectory,
+        block: suspend () -> T
+    ): T {
         assertNoActiveCoreWork()
         val runId = testRunId
         var markerPublished = false
@@ -1038,9 +1059,14 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                     )
                                 }
                                 if (rollbackJournalPathPresent(journal)) {
-                                    deleteOwnedRollbackJournalWithoutFollowingLinks(journal, runId) {
-                                        if (rollbackKeyExists()) deleteFixtureRollbackKey()
-                                    }
+                                    deleteOwnedRollbackJournalWithoutFollowingLinks(
+                                        journal,
+                                        runId,
+                                        afterJournalDeletion = {
+                                            if (rollbackKeyExists()) deleteKey()
+                                        },
+                                        syncParentDirectory = syncParentDirectory
+                                    )
                                 } else {
                                     check(!rollbackKeyExists()) {
                                         "A fixture owner marker without its journal cannot authorize deletion of its fixture key."
