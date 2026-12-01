@@ -881,7 +881,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val runId = UUID.randomUUID().toString()
         val alias = "glafira_test_rollback_" + runId.replace("-", "")
         val staging = File(appContext.cacheDir, ".glafira-backup-test-staging-$runId").apply { check(mkdir()) }
-        val ownerTemp = File(staging, ".fixture.owner.$runId.tmp").apply { writeText("$runId\\n$alias") }
+        val ownerTemp = File(staging, ".fixture.owner.$runId.tmp").apply { writeText("$runId\n$alias") }
         val canary = File(staging, "unrelated-leftover.bin").apply { writeText("must-survive") }
         try {
             cleanupOwnedLeftoverRollbackFixture()
@@ -904,10 +904,10 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val linkedAlias = "glafira_test_rollback_" + linkedRun.replace("-", "")
         val mismatched = File(appContext.cacheDir, ".glafira-backup-test-staging-$mismatchedRun").apply { check(mkdir()) }
         val linked = File(appContext.cacheDir, ".glafira-backup-test-staging-$linkedRun").apply { check(mkdir()) }
-        val mismatchedOwner = fixtureRootOwnerMarker(mismatched).apply { writeText("another-run\\n$mismatchedAlias") }
+        val mismatchedOwner = fixtureRootOwnerMarker(mismatched).apply { writeText("another-run\n$mismatchedAlias") }
         val linkedOwner = fixtureRootOwnerMarker(linked)
-        val mismatchedTemp = File(mismatched, ".fixture.owner.$mismatchedRun.tmp").apply { writeText("$mismatchedRun\\n$mismatchedAlias") }
-        val linkedTemp = File(linked, ".fixture.owner.$linkedRun.tmp").apply { writeText("$linkedRun\\n$linkedAlias") }
+        val mismatchedTemp = File(mismatched, ".fixture.owner.$mismatchedRun.tmp").apply { writeText("$mismatchedRun\n$mismatchedAlias") }
+        val linkedTemp = File(linked, ".fixture.owner.$linkedRun.tmp").apply { writeText("$linkedRun\n$linkedAlias") }
         val missingTarget = File(appContext.cacheDir, "missing-staging-owner-$linkedRun")
         try {
             Files.createSymbolicLink(linkedOwner.toPath(), missingTarget.toPath())
