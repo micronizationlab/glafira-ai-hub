@@ -950,7 +950,9 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             }
             val journal = File(root, "no-backup/glafira-restore-journal")
             if (rollbackJournalDirectoryPresent(journal)) return@forEach
-            GlafiraRollbackSnapshotCipher(alias).deleteKey()
+            // An external owner marker alone is not proof that rollback cleanup was
+            // validated. Preserve a surviving key when its journal retry record is absent.
+            if (GlafiraRollbackSnapshotCipher(alias).keyExists()) return@forEach
             if (root.exists()) {
                 deleteTreeWithoutFollowingLinks(root.toPath())
                 syncMarkerDirectory(appContext.cacheDir)
@@ -980,7 +982,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 owner.readText(Charsets.UTF_8) != "$runId\n$alias"
             ) return@forEach
             if (rollbackJournalDirectoryPresent(File(root, "no-backup/glafira-restore-journal"))) return@forEach
-            GlafiraRollbackSnapshotCipher(alias).deleteKey()
+            // Do not infer permission to delete a Keystore key from a missing journal.
+            if (GlafiraRollbackSnapshotCipher(alias).keyExists()) return@forEach
             deleteTreeWithoutFollowingLinks(root.toPath())
             syncMarkerDirectory(appContext.cacheDir)
         }
@@ -2282,8 +2285,9 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                     additionalAllowedNames = setOf("test-owner")
                                 )
                             } else if (rollbackKeyExists()) {
-                                syncDirectoryWithoutFollowingLinks(context.noBackupFilesDir)
-                                deleteFixtureRollbackKey()
+                                throw IllegalStateException(
+                                    "Preserving V3 fixture key because no validated journal retry record exists."
+                                )
                             }
                             check(!knownGood.exists() || knownGood.delete())
                             check(!createdAfterMarker.exists() || createdAfterMarker.delete())
