@@ -456,7 +456,7 @@ jobs:
           #!/usr/bin/env bash
           set -euo pipefail
           if [[ "$1" == "api" && "$2" == "graphql" ]]; then
-            [[ "$*" == *"state"* && "$*" == *"contexts(first: 100) { pageInfo { hasNextPage endCursor }"* ]]
+            [[ "$*" == *"nodes {"* && "$*" == *"number state title headRefName"* && "$*" == *"contexts(first: 100) { pageInfo { hasNextPage endCursor }"* ]]
             printf '%s\\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}}'
             exit 0
           fi
