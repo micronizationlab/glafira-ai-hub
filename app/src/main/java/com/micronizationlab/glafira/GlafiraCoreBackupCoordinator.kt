@@ -556,12 +556,34 @@ class GlafiraCoreBackupCoordinator internal constructor(
         val aliasPath = File(journal, ROLLBACK_KEY_ALIAS_FILE).toPath()
         val aliasPresence = pathPresenceNoFollow(aliasPath)
         val pendingPresence = pathPresenceNoFollow(marker.toPath())
-        val hasV3PendingMarker = pendingPresence == PathPresence.PRESENT &&
-            Files.isRegularFile(marker.toPath(), LinkOption.NOFOLLOW_LINKS) &&
-            markerMatches(marker, "GLAFIRA_RESTORE_ROLLBACK_V3")
+        val pendingMarkerVersion = when (pendingPresence) {
+            PathPresence.ABSENT -> null // A prior cleanup pass may already have removed this marker.
+            PathPresence.UNKNOWN -> throw IOException("Не удалось определить состояние pending-маркера; журнал сохранён.")
+            PathPresence.PRESENT -> {
+                if (Files.isSymbolicLink(marker.toPath()) ||
+                    !Files.isRegularFile(marker.toPath(), LinkOption.NOFOLLOW_LINKS)
+                ) throw IOException("Pending-маркер небезопасен; rollback-данные сохранены.")
+                val maximumMarkerBytes = maxOf(
+                    "GLAFIRA_RESTORE_ROLLBACK_V2".toByteArray(Charsets.UTF_8).size,
+                    "GLAFIRA_RESTORE_ROLLBACK_V3".toByteArray(Charsets.UTF_8).size
+                )
+                val version = readBoundedMarker(marker, maximumMarkerBytes)?.trim()
+                    ?: throw IOException("Pending-маркер повреждён; rollback-данные сохранены.")
+                if (version != "GLAFIRA_RESTORE_ROLLBACK_V2" &&
+                    version != "GLAFIRA_RESTORE_ROLLBACK_V3"
+                ) throw IOException("Неподдерживаемая версия pending-маркера; rollback-данные сохранены.")
+                version
+            }
+        }
+        if (aliasPresence == PathPresence.UNKNOWN) {
+            throw IOException("Не удалось определить alias ключа отката; журнал сохранён.")
+        }
+        val hasV3PendingMarker = pendingMarkerVersion == "GLAFIRA_RESTORE_ROLLBACK_V3"
+        if (pendingMarkerVersion == "GLAFIRA_RESTORE_ROLLBACK_V2" &&
+            aliasPresence == PathPresence.PRESENT
+        ) throw IOException("V2 pending-маркер не может владеть записью V3 alias; журнал сохранён.")
         val journalCipher = when {
             aliasPresence == PathPresence.PRESENT -> rollbackCipherForJournal()
-            aliasPresence == PathPresence.UNKNOWN -> throw IOException("Не удалось определить alias ключа отката; журнал сохранён.")
             hasV3PendingMarker -> rollbackCipher
             else -> null
         }
