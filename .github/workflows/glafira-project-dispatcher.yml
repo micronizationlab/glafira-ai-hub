@@ -138,7 +138,7 @@ jobs:
                 | ([$pr.statusCheckRollup[]? | select(((.name // .context // "") | contains("PR metadata edit")) | not)]) as $checks
                 | ( $run_index[([$pr.number, ($pr.headRefOid // ""), ($pr.baseRefOid // "")] | tojson)] // [] ) as $matching
                 | if (($pr.headRefName // "") | startswith("wbs/")) then
-                    "| [#\($pr.number)](\($pr.url // "")) \($pr | clean_title) | <code>\($pr | clean_branch)</code> | <code>\(($pr.headRefOid // "")[0:12])</code> | RESERVATION / OWNER REVIEW REQUIRED — \(matching_status($matching; ($valid_runs != null))) | \($pr.isDraft // false) |"
+                    "| [#\($pr.number)](\($pr.url // "")) \($pr | clean_title) | <code>\($pr | clean_branch)</code> | <code>\(($pr.headRefOid // "")[0:12])</code> | WBS PREFIX ONLY — reservation evidence not verified — \(matching_status($matching; ($valid_runs != null))) | \($pr.isDraft // false) |"
                   elif ($pr.baseRefName != "main") then
                     "| [#\($pr.number)](\($pr.url // "")) \($pr | clean_title) | <code>\($pr | clean_branch)</code> | <code>\(($pr.headRefOid // "")[0:12])</code> | STACKED / WAITING FOR BASE MERGE: `\($pr | clean_base)` — \(matching_status($matching; ($valid_runs != null))) | \($pr.isDraft // false) |"
                   elif ($checks | length) > 0 then
@@ -324,14 +324,16 @@ jobs:
           set -euo pipefail
           repo="$1"
           prs_file="$2"
-          tmp="$(mktemp)"
-          fetch_error="$tmp.fetch-error"
-          trap 'rm -f "$tmp" "$fetch_error" "$tmp.missing-prs" "$tmp.missing-groups"' EXIT
+          tmp_dir="$(mktemp -d)" || { echo "ERROR: cannot allocate Actions history workspace." >&2; exit 2; }
+          tmp="$tmp_dir/runs.jsonl"
+          fetch_error="$tmp_dir/fetch-error"
+          trap 'rm -rf "$tmp_dir"' EXIT
           : > "$tmp"
           project_runs() {
             jq -c '.workflow_runs[]?
               | (if type == "string" then (try fromjson catch null) else . end)
               | {
+              runId: .id,
               headSha: .head_sha,
               workflowName: .name,
               workflowPath: .path,
@@ -356,6 +358,7 @@ jobs:
               | $run
               | (if type == "string" then (try fromjson catch null) else . end)
               | {
+                  runId: .id,
                   headSha: .head_sha,
                   workflowName: .name,
                   workflowPath: .path,
@@ -507,6 +510,15 @@ jobs:
             done < <(jq -c '.prs[]' <<< "$head_group")
           done < "$missing_groups"
           rm -f "$missing_prs"
+          # GitHub's offset pages can shift while runs are being created. A short
+          # page is not proof of a complete history if it repeats an earlier run.
+          if ! jq -s -e '
+            all(.[]; (.runId | type == "number" and . > 0 and . == floor))
+            and (map(.runId) | length == (unique | length))
+          ' "$tmp" >/dev/null; then
+            echo "ERROR: Actions history contains duplicate or invalid run IDs; pagination is inconsistent." >&2
+            exit 2
+          fi
           jq -s '.' "$tmp"
           RUNS
           cat > "$RUNNER_TEMP/compare-pr-inventory.sh" <<'COMPARE'
@@ -573,7 +585,6 @@ jobs:
           runs_fetch_script="${6:-}"
           runs_file="${7:-}"
           runs_fetched_identity=""
-          fetch_error="$(mktemp)"
           inventory_identity() {
             jq -c '[.[] | {number, headRefOid, baseRefOid}] | sort_by(.number)' "$1"
           }
@@ -610,8 +621,15 @@ jobs:
             echo "UNKNOWN: comparator is missing, unreadable or invalid." >&2
             exit 1
           fi
-          comparison_file="$(mktemp)"
-          trap 'rm -f "$comparison_file" "$fetch_error"' EXIT
+          reconcile_tmp_dir="$(mktemp -d)" || {
+            echo "UNKNOWN: cannot allocate reconciliation temporary workspace." >&2
+            exit 1
+          }
+          fetch_error="$reconcile_tmp_dir/fetch-error"
+          comparison_file="$reconcile_tmp_dir/comparison.json"
+          : > "$fetch_error"
+          : > "$comparison_file"
+          trap 'rm -rf "$reconcile_tmp_dir"' EXIT
           # Diagnose the caller's snapshot before copying it into private working state.
           if [[ ! -f "$previous_file" || ! -r "$previous_file" ]]; then
             echo "UNKNOWN: previous PR inventory snapshot is missing or unreadable: $previous_file" >&2
@@ -712,11 +730,13 @@ jobs:
           runs_file="${8:-}"
           reconciliation_error="$RUNNER_TEMP/reconciliation-error.log"
           if result="$(bash "$RUNNER_TEMP/reconcile-pr-inventory.sh" "$previous_file" "$latest_file" "$fetch_script" "$comparator" "$repo" "$runs_fetch_script" "$runs_file" 2>"$reconciliation_error")"; then
-            if [[ -s "$reconciliation_error" ]]; then
-              while IFS= read -r warning; do
-                [[ -z "$warning" ]] || printf 'WARN: %s\n' "$warning" >&2
-              done < "$reconciliation_error"
+            if ! warning_text="$(cat "$reconciliation_error" 2>/dev/null)"; then
+              warning_text=""
+              echo "WARN: reconciliation warning log could not be read." >&2
             fi
+            while IFS= read -r warning; do
+              [[ -z "$warning" ]] || printf 'WARN: %s\n' "$warning" >&2
+            done <<< "$warning_text"
             case "$result" in
               UNCHANGED|CHANGED) printf '%s\n' "$result" ;;
               *)
@@ -752,6 +772,15 @@ jobs:
           prs_file="$1"
           runs_file="$2"
           summary_file="$3"
+          prefix_file="$(mktemp "$RUNNER_TEMP/dispatcher-summary-prefix.XXXXXX")" || {
+            echo "ERROR: cannot preserve Dispatcher reconciliation note." >&2
+            exit 1
+          }
+          trap 'rm -f "$prefix_file"' EXIT
+          if [[ -s "$summary_file" ]] && ! cat "$summary_file" > "$prefix_file"; then
+            echo "ERROR: cannot preserve existing Dispatcher summary content." >&2
+            exit 1
+          fi
           if ! jq -s -e 'length == 1 and (.[0] | type == "array")' "$prs_file" >/dev/null 2>&1; then
             echo "stable PR inventory is not a JSON array" >&2
             exit 2
@@ -795,8 +824,12 @@ jobs:
           fi
           # Build the complete report privately; publish it only after validation succeeds.
           report_staging="$(mktemp "$RUNNER_TEMP/dispatcher-report.XXXXXX")"
-          trap 'rm -f "$report_staging"' EXIT
+          trap 'rm -f "$report_staging" "$prefix_file"' EXIT
           {
+            if [[ -s "$prefix_file" ]]; then
+              cat "$prefix_file"
+              echo ""
+            fi
             echo "# GLAFIRA Project Dispatcher"
             echo ""
             echo "Generated: $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
