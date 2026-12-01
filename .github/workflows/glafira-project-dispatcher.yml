@@ -106,10 +106,12 @@ jobs:
           }'
           graphql_error="$RUNNER_TEMP/glafira-open-prs-graphql-error.log"
           graphql_validation_error="$RUNNER_TEMP/glafira-open-prs-graphql-validation-error.log"
+          graphql_check_error="$RUNNER_TEMP/glafira-check-page-graphql-error.log"
+          graphql_check_validation_error="$RUNNER_TEMP/glafira-check-page-validation-error.log"
           normalized_prs_file=""
           contexts_file=""
           pr_rows_file=""
-          trap 'rm -f "$graphql_error" "$graphql_validation_error" "$normalized_prs_file" "$contexts_file" "$pr_rows_file"' EXIT
+          trap 'rm -f "$graphql_error" "$graphql_validation_error" "$graphql_check_error" "$graphql_check_validation_error" "$normalized_prs_file" "$contexts_file" "$pr_rows_file"' EXIT
           redact_detail() {
             local limit="${2:-2000}"
             printf '%s' "$1" | tr '\n' ' ' | sed -E 's/(gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_-]{20,}|[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+[^[:space:]]+)/[REDACTED]/g; s/[[:space:]]+$//' | cut -c1-"$limit" || true
@@ -190,18 +192,18 @@ jobs:
                   jq -c '.statusCheckRollup.contexts.nodes[]?' <<< "$pr" > "$contexts_file"
                   has_next="$(jq -r '.statusCheckRollup.contexts.pageInfo.hasNextPage' <<< "$pr")"
                   cursor="$(jq -r '.statusCheckRollup.contexts.pageInfo.endCursor // empty' <<< "$pr")"
-                  seen_cursors="[]"
+                  seen_cursors="{}"
                   while [[ "$has_next" == "true" ]]; do
-                    if [[ -z "$cursor" ]] || jq -e --arg cursor "$cursor" 'index($cursor) != null' <<< "$seen_cursors" >/dev/null; then
+                    if [[ -z "$cursor" ]] || jq -e --arg cursor "$cursor" 'has($cursor)' <<< "$seen_cursors" >/dev/null; then
                       echo "UNKNOWN: nested status-check pagination has a missing or repeated cursor for PR #$number." >&2
                       exit 1
                     fi
-                    seen_cursors="$(jq -cn --argjson seen "$seen_cursors" --arg cursor "$cursor" '$seen + [$cursor]')"
-                    if check_page="$(gh api graphql -f query="$check_query" -F number="$number" -f cursor="$cursor" 2>"$graphql_validation_error")"; then
+                    seen_cursors="$(jq -cn --argjson seen "$seen_cursors" --arg cursor "$cursor" '$seen + {($cursor): true}')"
+                    if check_page="$(gh api graphql -f query="$check_query" -F number="$number" -f cursor="$cursor" 2>"$graphql_check_error")"; then
                       :
                     else
                       gh_status=$?
-                      transport_detail="$(tail -n 3 "$graphql_validation_error" 2>/dev/null || true)"
+                      transport_detail="$(tail -n 3 "$graphql_check_error" 2>/dev/null || true)"
                       transport_safe="$(redact_detail "$transport_detail" 700)"
                       [[ -n "$transport_safe" ]] || transport_safe="No transport diagnostic was captured."
                       echo "UNKNOWN: nested status-check page fetch failed for PR #$number; gh exit $gh_status. $transport_safe" >&2
@@ -232,12 +234,12 @@ jobs:
                         and ((.data.repository.pullRequest.statusCheckRollup.contexts.pageInfo.endCursor | type) == "string"
                           and .data.repository.pullRequest.statusCheckRollup.contexts.pageInfo.endCursor != "")
                         else true end)
-                    ' >/dev/null 2>"$graphql_validation_error" <<< "$check_page"; then
+                    ' >/dev/null 2>"$graphql_check_validation_error" <<< "$check_page"; then
                       :
                     else
                       jq_status=$?
                       response_detail="$(jq -r '[.errors[]?.message?] | map(select(type == "string")) | join("; ") | .[0:1000]' <<< "$check_page" 2>/dev/null || true)"
-                      validation_detail="$(tail -n 3 "$graphql_validation_error" 2>/dev/null || true)"
+                      validation_detail="$(tail -n 3 "$graphql_check_validation_error" 2>/dev/null || true)"
                       response_safe="$(redact_detail "$response_detail" 500)"
                       validation_safe="$(redact_detail "$validation_detail" 500)"
                       if [[ -z "$response_safe$validation_safe" ]]; then
@@ -595,6 +597,7 @@ jobs:
               [[ "$*" == *'after: $cursor'* ]] || { echo "nested fixture omitted cursor variable binding" >&2; exit 24; }
               [[ "$*" == *"number=11"* ]] || { echo "nested fixture omitted requested PR number" >&2; exit 24; }
               [[ "$*" == *"headRefOid"* ]] || { echo "nested fixture omitted head SHA selection for local binding validation" >&2; exit 24; }
+              [[ "$*" != *'$expectedHead'* && "$*" != *'expectedHead='* ]] || { echo "nested fixture passed an unused expected-head variable" >&2; exit 24; }
               [[ "$*" == *"cursor=checks-cursor-one"* ]] || { echo "nested fixture omitted cursor value" >&2; exit 24; }
               printf '%s\n' '{"data":{"repository":{"pullRequest":{"number":11,"headRefOid":"hm","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false,"endCursor":"checks-end"},"nodes":[{"__typename":"CheckRun","name":"Second check","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check-two"}]}}}}}}'
               exit 0
@@ -872,7 +875,7 @@ jobs:
               failure_status=$?
             fi
             if [[ "$failure_status" -ne 37 ]]; then
-              printf 'Dispatcher fixture %s returned %s instead of 37. Diagnostics:\\n' "$failure_flag" "$failure_status" >&2
+              printf 'Dispatcher fixture %s returned %s instead of 37. Diagnostics:\n' "$failure_flag" "$failure_status" >&2
               tail -n 20 "$failure_log" >&2 || true
               exit 1
             fi
