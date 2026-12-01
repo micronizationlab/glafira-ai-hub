@@ -192,12 +192,17 @@ internal fun recoverInterruptedProjectFileRestores(filesDir: File) {
                 !Files.isRegularFile(staging.toPath(), LinkOption.NOFOLLOW_LINKS))) {
             throw IOException("Unsafe partial project restore staging record: $name")
         }
-        if (!temporaryExists && !stagingExists) {
-            val target = File(filesDir, name)
-            if (Files.isSymbolicLink(target.toPath()) ||
-                !Files.isRegularFile(target.toPath(), LinkOption.NOFOLLOW_LINKS)) {
-                throw IOException("Missing original project restore data: $name")
-            }
+        val target = File(filesDir, name)
+        val targetExists = pathExistsNoFollowOrThrow(target.toPath())
+        if (targetExists && (Files.isSymbolicLink(target.toPath()) ||
+                !Files.isRegularFile(target.toPath(), LinkOption.NOFOLLOW_LINKS))) {
+            throw IOException("Unsafe original project target blocks recovery: $name")
+        }
+        if (stagingExists && !targetExists) {
+            throw IOException("Original project target is missing while its staging record is incomplete: $name")
+        }
+        if (!temporaryExists && !stagingExists && !targetExists) {
+            throw IOException("Missing original project restore data: $name")
         }
     }
     val current = filesDir.listFiles { file -> isManagedProjectSmokeFile(file.name) }
