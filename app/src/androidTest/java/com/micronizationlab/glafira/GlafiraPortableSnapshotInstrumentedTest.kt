@@ -36,6 +36,7 @@ class GlafiraPortableSnapshotInstrumentedTest {
     private var ownsTestRoot = false
     private var fixtureLifetimeLease: AutoCloseable? = null
     private lateinit var rollbackAliasOwnerMarker: File
+    private var ownsRollbackAliasOwnerMarker = false
     private lateinit var store: GlafiraTaskStore
     private lateinit var snapshot: File
     private lateinit var rollbackCipher: GlafiraRollbackSnapshotCipher
@@ -129,6 +130,7 @@ class GlafiraPortableSnapshotInstrumentedTest {
         val ownerDirectory = ensurePortableKeyOwnerDirectory(runId)
         rollbackAliasOwnerMarker = File(ownerDirectory, "glafira-test-key-owner-$runId-primary")
         check(rollbackAliasOwnerMarker.createNewFile()) { "Rollback fixture alias owner already exists." }
+        ownsRollbackAliasOwnerMarker = true
         try {
             FileOutputStream(rollbackAliasOwnerMarker, false).use { output ->
                 output.write("PORTABLE\n$alias".toByteArray(Charsets.UTF_8))
@@ -136,7 +138,9 @@ class GlafiraPortableSnapshotInstrumentedTest {
             }
             syncFixtureDirectory(ownerDirectory)
         } catch (error: Throwable) {
-            if (rollbackAliasOwnerMarker.exists()) rollbackAliasOwnerMarker.delete()
+            if (rollbackAliasOwnerMarker.exists() && rollbackAliasOwnerMarker.delete()) {
+                ownsRollbackAliasOwnerMarker = false
+            }
             throw error
         }
         rollbackCipher = GlafiraRollbackSnapshotCipher(alias)
@@ -155,8 +159,9 @@ class GlafiraPortableSnapshotInstrumentedTest {
                 BackupFixtureDirectoryOwnership.deleteTreeWithoutFollowingLinks(testRoot.toPath())
                 ownsTestRoot = false
             }
-            if (::rollbackAliasOwnerMarker.isInitialized && rollbackAliasOwnerMarker.exists()) {
+            if (ownsRollbackAliasOwnerMarker && ::rollbackAliasOwnerMarker.isInitialized && rollbackAliasOwnerMarker.exists()) {
                 check(rollbackAliasOwnerMarker.delete())
+                ownsRollbackAliasOwnerMarker = false
                 syncFixtureDirectory(checkNotNull(rollbackAliasOwnerMarker.parentFile))
             }
         } finally {
