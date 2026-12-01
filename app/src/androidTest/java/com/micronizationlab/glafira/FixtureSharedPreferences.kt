@@ -380,7 +380,24 @@ internal class FixtureSharedPreferences(
     /** Recover a publication interrupted between the durable PREPARED and PUBLISHED records. */
     private fun recoverInterruptedPublication(parent: File) {
         val journal = transactionFile(parent)
-        if (!Files.exists(journal.toPath(), LinkOption.NOFOLLOW_LINKS)) return
+        val backup = backupFile(parent)
+        if (!Files.exists(journal.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+            // A crash may occur after the rollback copy is synced but before PREPARED is
+            // published. The live snapshot is still authoritative in that state.
+            if (Files.exists(backup.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                check(Files.isRegularFile(backup.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+                    !Files.isSymbolicLink(backup.toPath())) {
+                    "Unjournaled fixture preferences backup is not a regular file."
+                }
+                check(Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+                    !Files.isSymbolicLink(file.toPath())) {
+                    "Cannot discard an unjournaled backup without an intact live snapshot."
+                }
+                check(Files.deleteIfExists(backup.toPath()))
+                syncDirectoryOnDisk(parent)
+            }
+            return
+        }
         check(Files.isRegularFile(journal.toPath(), LinkOption.NOFOLLOW_LINKS) &&
             !Files.isSymbolicLink(journal.toPath())) {
             "Fixture preferences transaction record is not a regular file."
@@ -390,26 +407,45 @@ internal class FixtureSharedPreferences(
             fields[1] in setOf("PRESENT", "ABSENT")) {
             "Fixture preferences transaction record is malformed."
         }
-        val backup = backupFile(parent)
         if (fields[0] == "PREPARED") {
             if (fields[1] == "PRESENT") {
                 check(Files.isRegularFile(backup.toPath(), LinkOption.NOFOLLOW_LINKS) &&
                     !Files.isSymbolicLink(backup.toPath())) {
                     "Previous fixture preferences snapshot is missing during transaction recovery."
                 }
-                Files.move(backup.toPath(), file.toPath(),
-                    StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+                val recoveryCopy = File(parent, ".${file.name}.recovery-${UUID.randomUUID()}.tmp")
+                try {
+                    FileInputStream(backup).use { input ->
+                        FileOutputStream(recoveryCopy, false).use { output ->
+                            input.copyTo(output)
+                            output.fd.sync()
+                        }
+                    }
+                    Files.move(recoveryCopy.toPath(), file.toPath(),
+                        StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+                    syncDirectoryOnDisk(parent)
+                } finally {
+                    Files.deleteIfExists(recoveryCopy.toPath())
+                }
             } else {
+                check(!Files.exists(backup.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                    "Unexpected rollback copy exists for a transaction with no previous snapshot."
+                }
                 Files.deleteIfExists(file.toPath())
+                syncDirectoryOnDisk(parent)
             }
-            syncDirectoryOnDisk(parent)
-        } else {
-            Files.deleteIfExists(backup.toPath())
         }
+        // Remove the journal only after rollback has been durably restored (or a PUBLISHED
+        // snapshot is known committed). If cleanup stops here, an unjournaled backup is
+        // safely recognized and removed on the next open without undoing the live snapshot.
         check(Files.deleteIfExists(journal.toPath()) || !Files.exists(journal.toPath())) {
             "Could not clear recovered fixture preferences transaction."
         }
         syncDirectoryOnDisk(parent)
+        if (fields[0] == "PUBLISHED" || fields[1] == "PRESENT") {
+            Files.deleteIfExists(backup.toPath())
+            syncDirectoryOnDisk(parent)
+        }
     }
 
     private fun persistSnapshot(snapshot: Map<String, Any>): Boolean {
