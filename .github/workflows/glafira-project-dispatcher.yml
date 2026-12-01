@@ -384,7 +384,7 @@ jobs:
           [[ "$(cat "$tmp/gh-calls.log")" == "graphql" ]]
           grep -Fq "injected GraphQL page two failure" "$tmp/graphql-outage.err"
           grep -Eq '^UNKNOWN: GraphQL cursor-based open-PR inventory unavailable \(gh exit 23\);' "$tmp/graphql-outage.err"
-          grep -Fq "injected GraphQL page two failure ([REDACTED] [REDACTED])" "$tmp/graphql-outage.err"
+          grep -Fxq 'UNKNOWN: GraphQL cursor-based open-PR inventory unavailable (gh exit 23); REST offset fallback is disabled. injected GraphQL page two failure ([REDACTED] [REDACTED])' "$tmp/graphql-outage.err"
           if grep -Eq 'ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_-]{20,}' "$tmp/graphql-outage.err"; then
             echo "raw synthetic credential reached the sanitized diagnostic" >&2; exit 1
           fi
