@@ -52,6 +52,10 @@ jobs:
             echo "cannot materialize validated PR rows" >&2
             exit 2
           fi
+          workflow_paths="{}"
+          if jq -e 'type == "array"' >/dev/null 2>&1 <<< "$runs"; then
+            workflow_paths="$(jq -c '[.[] | select((.workflowId // "") != "" and ((.workflowPath // "") | type) == "string" and (.workflowPath // "") != "")] | map({key: (.workflowId | tostring), value: (.workflowPath | split("@")[0])}) | from_entries' <<< "$runs")"
+          fi
           while IFS= read -r pr; do
             number="$(jq -r '.number' <<< "$pr")"
             # PR titles and branch names are contributor-controlled: strip Markdown syntax.
@@ -67,13 +71,8 @@ jobs:
             elif ! jq -e 'type == "array"' >/dev/null 2>&1 <<< "$runs"; then
               ci="UNKNOWN / ACTIONS API UNAVAILABLE"
             else
-              matching="$(jq -c --arg sha "$sha" --arg base "$base_sha" --argjson number "$number" '
+              matching="$(jq -c --arg sha "$sha" --arg base "$base_sha" --argjson number "$number" --argjson paths "$workflow_paths" '
                 . as $all
-                | ([$all[] |
-                    select((.workflowId // "") != ""
-                      and ((.workflowPath // "") | type) == "string"
-                      and (.workflowPath // "") != "")
-                  ] | map({key: (.workflowId | tostring), value: (.workflowPath | split("@")[0])}) | from_entries) as $paths
                 | [$all[] |
                     select(($sha | type) == "string" and $sha != "" and (.headSha | type) == "string" and .headSha != "" and .headSha == $sha) |
                     select(($number | type) == "number" and $number > 0 and $number == ($number | floor)) |
@@ -734,7 +733,7 @@ jobs:
           #!/usr/bin/env bash
           set -euo pipefail
           if [[ "$1" == "api" && "$2" == "graphql" && "$3" == "--paginate" ]]; then
-            printf '%s\\n' '{"data":{"repository":{"pullRequests":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":9,"title":"boundary","headRefName":"a","headRefOid":"h9","baseRefOid":"b9","isDraft":false,"url":"https://example.test/9","statusCheckRollup":{"contexts":{"nodes":[]}}}]}}}}'
+            printf '%s\n' '{"data":{"repository":{"pullRequests":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":9,"title":"boundary","headRefName":"a","headRefOid":"h9","baseRefOid":"b9","isDraft":false,"url":"https://example.test/9","statusCheckRollup":{"contexts":{"nodes":[]}}}]}}}}'
             exit 0
           elif [[ "$1" == "api" && "$2" == "graphql" && "$3" == "-f" ]]; then
             echo "injected boundary request failure ghp_0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ" >&2
@@ -758,10 +757,10 @@ jobs:
           #!/usr/bin/env bash
           set -euo pipefail
           if [[ "$1" == "api" && "$2" == "graphql" && "$3" == "--paginate" ]]; then
-            printf '%s\\n' '{"data":{"repository":{"pullRequests":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":9,"title":"boundary","headRefName":"a","headRefOid":"h9","baseRefOid":"b9","isDraft":false,"url":"https://example.test/9","statusCheckRollup":{"contexts":{"nodes":[]}}}]}}}}'
+            printf '%s\n' '{"data":{"repository":{"pullRequests":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":9,"title":"boundary","headRefName":"a","headRefOid":"h9","baseRefOid":"b9","isDraft":false,"url":"https://example.test/9","statusCheckRollup":{"contexts":{"nodes":[]}}}]}}}}'
             exit 0
           elif [[ "$1" == "api" && "$2" == "graphql" && "$3" == "-f" ]]; then
-            printf '%s\\n' '{"data":{"repository":{"pullRequests":{"totalCount":"1","nodes":[{"number":"9"}]}}}}'
+            printf '%s\n' '{"data":{"repository":{"pullRequests":{"totalCount":"1","nodes":[{"number":"9"}]}}}}'
             exit 0
           fi
           exit 99
@@ -814,7 +813,7 @@ jobs:
             }
             echo graphql >> "$CALL_LOG"
             printf '%s\n' '{"data":{"repository":{"pullRequests":{"totalCount":2,"pageInfo":{"hasNextPage":true,"endCursor":"cursor-page-2"},"nodes":[{"number":1,"title":"partial","headRefName":"a","headRefOid":"h1","baseRefOid":"b1","isDraft":false,"url":"https://example.test/1","statusCheckRollup":{"contexts":{"nodes":[]}}}]}}}}'
-            echo "injected GraphQL page two failure (ghp_0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ) [github_pat_0123456789-ABCDEFGHIJKLMNOPQRSTUVWXYZ] [Bearer     synthetic-bearer-secret]" >&2
+            echo "injected GraphQL page two failure (ghp_0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ) [github_pat_0123456789-ABCDEFGHIJKLMNOPQRSTUVWXYZ] [bEaReR     synthetic-bearer-secret]" >&2
             exit 23
           fi
           echo unexpected-rest >> "$CALL_LOG"
