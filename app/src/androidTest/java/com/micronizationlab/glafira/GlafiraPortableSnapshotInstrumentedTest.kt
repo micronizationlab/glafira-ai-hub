@@ -129,19 +129,25 @@ class GlafiraPortableSnapshotInstrumentedTest {
         // directory before registering this run's alias or creating its Keystore key.
         val ownerDirectory = ensurePortableKeyOwnerDirectory(runId)
         rollbackAliasOwnerMarker = File(ownerDirectory, "glafira-test-key-owner-$runId-primary")
-        check(rollbackAliasOwnerMarker.createNewFile()) { "Rollback fixture alias owner already exists." }
-        ownsRollbackAliasOwnerMarker = true
+        val markerTemporary = File(
+            ownerDirectory,
+            ".glafira-test-key-owner-$runId-primary.${java.util.UUID.randomUUID()}.tmp"
+        )
+        check(markerTemporary.createNewFile()) { "Could not create portable alias-owner marker temp." }
         try {
-            FileOutputStream(rollbackAliasOwnerMarker, false).use { output ->
+            FileOutputStream(markerTemporary, false).use { output ->
                 output.write("PORTABLE\n$alias".toByteArray(Charsets.UTF_8))
                 output.fd.sync()
             }
-            syncFixtureDirectory(ownerDirectory)
-        } catch (error: Throwable) {
-            if (rollbackAliasOwnerMarker.exists() && rollbackAliasOwnerMarker.delete()) {
-                ownsRollbackAliasOwnerMarker = false
+            check(markerTemporary.renameTo(rollbackAliasOwnerMarker)) {
+                "Could not atomically publish portable alias-owner marker."
             }
-            throw error
+            ownsRollbackAliasOwnerMarker = true
+            syncFixtureDirectory(ownerDirectory)
+        } finally {
+            if (markerTemporary.exists()) check(markerTemporary.delete()) {
+                "Could not remove incomplete portable alias-owner marker temp."
+            }
         }
         rollbackCipher = GlafiraRollbackSnapshotCipher(alias)
         store = GlafiraTaskStore(context)
@@ -150,19 +156,26 @@ class GlafiraPortableSnapshotInstrumentedTest {
     @After fun clean() {
         try {
             if (::store.isInitialized) store.close()
-            if (::rollbackCipher.isInitialized) rollbackCipher.deleteKey()
-            // Keep the durable alias-owner record until the owned fixture root is gone. If
-            // root deletion fails, the orphan sweep still has evidence to recover safely.
-            if (ownsTestRoot && ::testRoot.isInitialized &&
-                Files.exists(testRoot.toPath(), LinkOption.NOFOLLOW_LINKS)
-            ) {
-                BackupFixtureDirectoryOwnership.deleteTreeWithoutFollowingLinks(testRoot.toPath())
-                ownsTestRoot = false
-            }
-            if (ownsRollbackAliasOwnerMarker && ::rollbackAliasOwnerMarker.isInitialized && rollbackAliasOwnerMarker.exists()) {
-                check(rollbackAliasOwnerMarker.delete())
-                ownsRollbackAliasOwnerMarker = false
-                syncFixtureDirectory(checkNotNull(rollbackAliasOwnerMarker.parentFile))
+            val recoveryPending = ::context.isInitialized &&
+                GlafiraCoreBackupCoordinator.hasInterruptedRestore(context)
+            if (!recoveryPending) {
+                if (::rollbackCipher.isInitialized) rollbackCipher.deleteKey()
+                // Keep the durable alias-owner record until the owned fixture root is gone.
+                // If recovery is pending or its state cannot be inspected, preserve the key,
+                // journal, root and owner marker for the shared orphan sweep/owner review.
+                if (ownsTestRoot && ::testRoot.isInitialized &&
+                    Files.exists(testRoot.toPath(), LinkOption.NOFOLLOW_LINKS)
+                ) {
+                    BackupFixtureDirectoryOwnership.deleteTreeWithoutFollowingLinks(testRoot.toPath())
+                    ownsTestRoot = false
+                }
+                if (ownsRollbackAliasOwnerMarker && ::rollbackAliasOwnerMarker.isInitialized &&
+                    rollbackAliasOwnerMarker.exists()
+                ) {
+                    check(rollbackAliasOwnerMarker.delete())
+                    ownsRollbackAliasOwnerMarker = false
+                    syncFixtureDirectory(checkNotNull(rollbackAliasOwnerMarker.parentFile))
+                }
             }
         } finally {
             fixtureLifetimeLease?.close()
