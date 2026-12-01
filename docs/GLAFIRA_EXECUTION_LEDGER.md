@@ -1034,19 +1034,31 @@ This is a W08-only registration. PR #801 registers Bridge pairing UX only; it do
 
 | Work Item ID | Registered parent | Step / executable leaf | Owner | Scope | Status | Evidence / next action |
 |---|---|---|---|---|---|---|
-| GLAFIRA-S000-W08 | `1.3.1.1.1.1` | `1.3.1.1.1.1.1` | GLAFIRA (owner-approved W08 priority override) | Android↔Windows Hub pairing UX design; issue #677; future deliverable `docs/design/BRIDGE_PAIRING_UX.md` | RESERVED | Reservation PR #801 merged at exact SHA `995c143c252fc93454c45c646af18a0657c9235e`; W08 READY → RESERVED is recorded. Future design artifact remains blocked pending separate exact post-merge Main/path pin. |
+| GLAFIRA-S000-W08 | `1.3.1.1.1.1` | `1.3.1.1.1.1.1` | GLAFIRA (one-time owner authorization 2026-12-01) | Android↔Windows Hub pairing UX design; issue #677; deliverable `docs/design/BRIDGE_PAIRING_UX.md` | IN_PROGRESS | PR #801 merged at `995c143c252fc93454c45c646af18a0657c9235e`; lifecycle PR #863 merged at `2f217db134a6fa953389674277b6f8689fda43ad`; exact current Main/path pin `70879b2e5063e44930152b2c1ebb4d91553b4c7`; branch `docs/bridge-pairing-ux-one-time-pin-20261201`; exclusive deliverable `docs/design/BRIDGE_PAIRING_UX.md` only |
 
 ### GLAFIRA-S000-W08 — Bridge pairing UX
 - **Hierarchy:** task `1.3.1.1.1`; subtask `1.3.1.1.1.1`; seven-component executable leaf `1.3.1.1.1.1.1`.
 - **Tracker / future scope:** issue #677; exclusive future deliverable `docs/design/BRIDGE_PAIRING_UX.md` only.
-- **Accountable executor:** GLAFIRA (owner-authorized; W08 reservation is READY under the explicit 2026-11-30 owner priority override; design artifact remains gated by merge and exact post-merge path pin).
+- **Accountable executor:** GLAFIRA; one-time owner authorization on 2026-12-01 activates the post-merge documentation path.
 - **Independent reviewer:** Proofline (review-only, not the executor); owner acceptance is a separate gate.
 - **Reservation-PR allowed paths:** `docs/GLAFIRA_HIERARCHICAL_WBS_STANDARD.md` §15 and only the W08 registry row + detailed W08 record in this file. No other ledger row, event or prior history may be changed.
-- **Future exclusive path:** `docs/design/BRIDGE_PAIRING_UX.md`, not authorized for editing by this reservation PR.
+- **Exclusive deliverable path:** `docs/design/BRIDGE_PAIRING_UX.md` only; exact post-merge pin is protected Main `70879b2e5063e44930152b2c1ebb4d91553b4c7` on branch `docs/bridge-pairing-ux-one-time-pin-20261201`.
 - **Dependencies:** Windows Hub pairing/enrollment contract #123; owning-Core authority and trusted recipient boundary #366; Android client dependency chain #392/#381; shared tokens #679/#684. Until shared tokens are accepted, information architecture and wireframes only.
-- **Owner approval:** the 2026-11-28 directive authorized W08 registration; the explicit 2026-11-30 instruction to proceed because W08 is blocking downstream work accepts this W08 reservation and narrowly overrides the no-higher-priority hold for the documentation-only registration. It does not authorize implementation of the design artifact or runtime behavior.
+- **Owner approval:** the 2026-11-28 directive authorized W08 registration; the 2026-11-30 instruction accepted the W08 reservation; the explicit 2026-12-01 one-time authorization permits the exact post-merge path pin and this documentation artifact only. It does not authorize runtime behavior.
 - **Predecessors / priority gate:** the two-pool scan is recorded in #782 at 2026-11-30 12:55:11 UTC against protected Main `c450fee8513b061c8d77c1cde68815dbb2f61ca0`. Action Pool A had 82 open PRs; P0 #260/#266 and P2 Backup #790 plus the stacked recovery chain remain active; #828 is blocked by closed-unmerged #827; #858 still requires its own WBS reservation. Workstream 11 intake checked #706/#707/#708/#709/#710/#727/#430/#473; no helper-authored report or new helper PR was found in those assigned items. The pools are not empty of higher-priority work. The owner explicitly overrides the no-higher-priority hold for this documentation-only W08 reservation so it can proceed in parallel and unblock W09; no runtime/source paths or build/release capacity are taken from P0/P2 work. Re-read Main and both pools immediately before the design assignment; any intervening relevant change invalidates the pin.
 - **Procedure:** (1) inventory actual Android and Hub contracts; (2) specify expiring invitation and QR/manual-code fallback; (3) specify one-time bootstrap proof and visual SAS/fingerprint comparison with mismatch abort; (4) allow controlled display of the short-lived one-time proof only on the owner-approved enrollment screen; (5) prohibit reusable credentials, private keys and bearer secrets from logs, diagnostics, screenshots and persistent UI; (6) specify least-privilege scopes and explicit approval/denial; (7) specify device inventory, revoke/rotate, reconnect and restart recovery; (8) cover loading/empty/success/error/expired/cancelled/revoked and accessibility states; (9) cite an existing contract for every action or mark it FUTURE.
 - **Acceptance:** complete state/screen/control inventory; no trust based on device name or arbitrary LAN endpoint; SAS and ephemeral QR/manual-code proof are visible only in the controlled owner-approved enrollment flow; no reusable credentials or secrets logged/persisted; distinct paired/connected/offline/pending/revoked states; independent review and owner approval. No live LAN/two-PC acceptance is implied.
 - **Out of scope:** TLS, cryptography, protocol, permissions, runtime, database/schema, Android HTTPS server, Hub authority and security-policy changes.
-- **Lifecycle:** PR #801 merged successfully at `995c143c252fc93454c45c646af18a0657c9235e`; W08 READY → RESERVED is recorded against that exact merge SHA. The future design file remains blocked until a separate exact post-merge Main/path pin is recorded.
+- **Lifecycle:** PR #801 merged at `995c143c252fc93454c45c646af18a0657c9235e`; PR #863 recorded READY → RESERVED at merge SHA `2f217db134a6fa953389674277b6f8689fda43ad`. The owner-authorized one-time post-merge pin records exact current Main `70879b2e5063e44930152b2c1ebb4d91553b4c7` and exclusive path `docs/design/BRIDGE_PAIRING_UX.md`; W08 is IN_PROGRESS on branch `docs/bridge-pairing-ux-one-time-pin-20261201`.
+
+
+### W08 lifecycle event — owner-authorized exact post-merge path pin — 2026-12-01
+
+- **Sequence:** `0003`.
+- **Unique event ID:** `WBS-2026-12-01-GLAFIRA-S000-W08-RESERVED-IN_PROGRESS-003`.
+- **Transition:** `RESERVED → IN_PROGRESS`.
+- **Actor / authority:** GLAFIRA coordinator under the owner's one-time explicit authorization in the current conversation.
+- **Exact base:** protected Main `70879b2e5063e44930152b2c1ebb4d91553b4c7` (confirmed identical to `main` immediately before branch creation).
+- **Branch / exclusive path:** `docs/bridge-pairing-ux-one-time-pin-20261201` / `docs/design/BRIDGE_PAIRING_UX.md` only.
+- **Predecessor evidence:** PR #801 merge SHA `995c143c252fc93454c45c646af18a0657c9235e`; lifecycle follow-up PR #863 merge SHA `2f217db134a6fa953389674277b6f8689fda43ad`.
+- **Scope:** documentation UX specification only; no Bridge protocol, TLS, cryptography, permissions, runtime or security-policy changes. No tests/CI or merge performed.
