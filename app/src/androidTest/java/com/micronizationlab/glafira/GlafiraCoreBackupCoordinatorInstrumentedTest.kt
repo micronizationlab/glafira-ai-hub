@@ -1739,6 +1739,39 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
+    fun replacementTempCleanupRetriesParentDirectorySyncAfterUnlink() {
+        val parent = File(context.filesDir, "replacement-cleanup-${UUID.randomUUID()}").apply { check(mkdir()) }
+        val replacement = File(parent, "payload.restore-tmp").apply { writeText("temporary") }
+        val marker = File(context.filesDir, ".glafira-restore-temp-fsync.pending")
+        var firstParentSync = true
+        try {
+            assertThrows(IOException::class.java) {
+                BackupArchive.cleanupRestoreReplacementTemps(context) { directory ->
+                    if (directory.canonicalFile == parent.canonicalFile && firstParentSync) {
+                        firstParentSync = false
+                        throw IOException("injected parent fsync failure")
+                    }
+                }
+            }
+            assertFalse("The replacement entry is removed before the failed directory barrier", replacement.exists())
+            assertTrue("The durable retry ledger remains after parent fsync failure", marker.isFile)
+
+            var retriedParentSync = false
+            BackupArchive.cleanupRestoreReplacementTemps(context) { directory ->
+                if (directory.canonicalFile == parent.canonicalFile) retriedParentSync = true
+            }
+            assertTrue("Retry must fsync the retained parent even though the temp file is already absent", retriedParentSync)
+            assertFalse("Retry removes the completed fsync ledger", marker.exists())
+        } finally {
+            if (replacement.exists()) check(replacement.delete())
+            if (marker.exists()) check(marker.delete())
+            val markerTemp = File(context.filesDir, ".glafira-restore-temp-fsync.pending.tmp")
+            if (markerTemp.exists()) check(markerTemp.delete())
+            if (parent.exists()) check(parent.delete())
+        }
+    }
+
+    @Test
     fun recoveryRejectsCommittedJournalSymlinkWithoutTouchingTargetArtifacts() = runBlocking {
         val runId = testRunId
         val journal = File(context.noBackupFilesDir, "glafira-restore-journal")

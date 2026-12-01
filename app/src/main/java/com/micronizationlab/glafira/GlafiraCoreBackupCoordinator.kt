@@ -645,6 +645,11 @@ class GlafiraCoreBackupCoordinator internal constructor(
             // attribute read avoids reopening the directory and treats every indeterminate I/O
             // result as blocked rather than allowing dispatch to escape recovery.
             return try {
+                val fsyncPending = File(app.filesDir, ".glafira-restore-temp-fsync.pending").toPath()
+                val fsyncPendingTemp = File(app.filesDir, ".glafira-restore-temp-fsync.pending.tmp").toPath()
+                if (!Files.notExists(fsyncPending, LinkOption.NOFOLLOW_LINKS) ||
+                    !Files.notExists(fsyncPendingTemp, LinkOption.NOFOLLOW_LINKS)
+                ) return true
                 Files.readAttributes(
                     journalPath,
                     java.nio.file.attribute.BasicFileAttributes::class.java,

@@ -47,6 +47,7 @@ object BackupArchive {
     private const val SALT_BYTES = 16
     private const val IV_BYTES = 12
     private const val TAG_BITS = 128
+    private const val RESTORE_TEMP_FSYNC_MARKER = ".glafira-restore-temp-fsync.pending"
 
     fun create(context: Context, passphrase: CharArray): File {
         require(passphrase.size >= 12) { "Пароль резервной копии должен содержать не менее 12 символов." }
@@ -221,6 +222,11 @@ object BackupArchive {
     }
 
     internal fun hasRestoreReplacementTemps(context: Context): Boolean = runCatching {
+        val pendingMarker = File(context.filesDir, RESTORE_TEMP_FSYNC_MARKER).toPath()
+        val pendingMarkerTemp = File(context.filesDir, "$RESTORE_TEMP_FSYNC_MARKER.tmp").toPath()
+        if (!Files.notExists(pendingMarker, LinkOption.NOFOLLOW_LINKS) ||
+            !Files.notExists(pendingMarkerTemp, LinkOption.NOFOLLOW_LINKS)
+        ) return@runCatching true
         Files.walk(context.filesDir.toPath()).use { paths ->
             paths.anyMatch { path ->
                 path.fileName?.toString()?.endsWith(".restore-tmp") == true &&
@@ -229,13 +235,50 @@ object BackupArchive {
         }
     }.getOrDefault(true)
 
-    /** Remove only regular files with the exact replacement-temp suffix while Core is exclusively paused. */
-    internal fun cleanupRestoreReplacementTemps(context: Context) {
-        val snapshotDirectory = context.filesDir.toPath()
-            .resolve(".glafira-core-snapshot").toAbsolutePath().normalize()
-        // Snapshot staging has a stricter owner-aware cleanup path in the coordinator.
-        // The broad restore sweep must never delete unknown files from that directory.
-        val temps = Files.walk(context.filesDir.toPath()).use { paths ->
+    /**
+     * Remove only regular replacement temps outside owner-managed snapshot staging.
+     * A durable parent-directory ledger survives a failed fsync, so a retry still
+     * synchronizes directories even after the temp entry itself has disappeared.
+     */
+    internal fun cleanupRestoreReplacementTemps(
+        context: Context,
+        syncDirectory: (File) -> Unit = ::syncDirectory
+    ) {
+        val root = context.filesDir.toPath().toAbsolutePath().normalize()
+        val pendingMarker = root.resolve(RESTORE_TEMP_FSYNC_MARKER)
+        val pendingMarkerTemp = root.resolve("$RESTORE_TEMP_FSYNC_MARKER.tmp")
+        fun requireRegularFile(path: java.nio.file.Path, description: String) {
+            if (Files.isSymbolicLink(path) ||
+                !Files.exists(path, LinkOption.NOFOLLOW_LINKS) ||
+                !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)
+            ) throw IOException("$description заменён ссылкой или небезопасной записью.")
+        }
+        if (!Files.notExists(pendingMarkerTemp, LinkOption.NOFOLLOW_LINKS)) {
+            requireRegularFile(pendingMarkerTemp, "Временный журнал fsync")
+            Files.delete(pendingMarkerTemp)
+            syncDirectory(context.filesDir)
+        }
+
+        val parentsToSync = linkedSetOf<java.nio.file.Path>()
+        if (!Files.notExists(pendingMarker, LinkOption.NOFOLLOW_LINKS)) {
+            requireRegularFile(pendingMarker, "Журнал fsync восстановления")
+            pendingMarker.toFile().readLines(Charsets.UTF_8).filter { it.isNotBlank() }.forEach { encoded ->
+                val parent = try {
+                    java.nio.file.Paths.get(
+                        String(java.util.Base64.getDecoder().decode(encoded), Charsets.UTF_8)
+                    ).toAbsolutePath().normalize()
+                } catch (error: Exception) {
+                    throw IOException("Повреждён журнал fsync восстановления.", error)
+                }
+                if (!parent.startsWith(root) || parent == root ||
+                    Files.isSymbolicLink(parent) || !Files.isDirectory(parent, LinkOption.NOFOLLOW_LINKS)
+                ) throw IOException("Журнал fsync содержит небезопасный каталог.")
+                parentsToSync += parent
+            }
+        }
+
+        val snapshotDirectory = root.resolve(".glafira-core-snapshot")
+        val temps = Files.walk(root).use { paths ->
             paths.filter { path ->
                 path.fileName?.toString()?.endsWith(".restore-tmp") == true &&
                     !path.toAbsolutePath().normalize().startsWith(snapshotDirectory)
@@ -247,8 +290,41 @@ object BackupArchive {
             if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS) ||
                 !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)
             ) throw IOException("Небезопасный временный файл восстановления; Core заблокирован.")
-            Files.delete(path)
-            syncDirectory(path.parent.toFile())
+            val parent = path.parent.toAbsolutePath().normalize()
+            if (!parent.startsWith(root) || parent == root ||
+                Files.isSymbolicLink(parent) || !Files.isDirectory(parent, LinkOption.NOFOLLOW_LINKS)
+            ) throw IOException("Каталог временного файла восстановления небезопасен.")
+            parentsToSync += parent
+        }
+
+        if (parentsToSync.isNotEmpty()) {
+            val encodedParents = parentsToSync.map {
+                java.util.Base64.getEncoder().encodeToString(it.toString().toByteArray(Charsets.UTF_8))
+            }.sorted().joinToString(separator = "\n", postfix = "\n")
+            FileOutputStream(pendingMarkerTemp.toFile()).use { output ->
+                output.write(encodedParents.toByteArray(Charsets.UTF_8))
+                output.fd.sync()
+            }
+            Files.move(
+                pendingMarkerTemp, pendingMarker,
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING
+            )
+            syncDirectory(context.filesDir)
+            temps.forEach { path ->
+                if (Files.exists(path, LinkOption.NOFOLLOW_LINKS)) {
+                    if (Files.isSymbolicLink(path) || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
+                        throw IOException("Временный файл восстановления изменился во время очистки.")
+                    }
+                    Files.delete(path)
+                }
+            }
+        }
+
+        parentsToSync.forEach { parent -> syncDirectory(parent.toFile()) }
+        if (!Files.notExists(pendingMarker, LinkOption.NOFOLLOW_LINKS)) {
+            requireRegularFile(pendingMarker, "Журнал fsync восстановления")
+            Files.delete(pendingMarker)
+            syncDirectory(context.filesDir)
         }
     }
 
