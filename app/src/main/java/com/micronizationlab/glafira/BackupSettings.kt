@@ -315,22 +315,35 @@ fun BackupSettingsSection() {
                         modifier = Modifier.weight(1f)
                     ) { Text("Экспорт файла") }
                 }
+                val recoveryRequired = GlafiraCoreBackupCoordinator.hasInterruptedRestore(context)
                 OutlinedButton(
                     onClick = { importLauncher.launch(arrayOf("application/octet-stream", "application/zip", "*/*")) },
-                    enabled = !busy && passphrase.length >= 12,
+                    enabled = !busy && passphrase.length >= 12 && !recoveryRequired,
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("Восстановить из файла") }
+                if (recoveryRequired) {
+                    Text(
+                        "Сначала завершите предыдущее восстановление. Не запускайте повторное восстановление, пока журнал отката не очищен.",
+                        color = Red,
+                        fontSize = 11.sp
+                    )
+                }
 
-                if (GlafiraCoreBackupCoordinator.hasInterruptedRestore(context)) {
+                if (recoveryRequired) {
                     OutlinedButton(onClick = {
                         val recoveryPassphrase = passphrase.toCharArray()
                         busy = true
                         scope.launch {
                             try {
-                                withContext(Dispatchers.IO) {
+                                val stillRequired = withContext(Dispatchers.IO) {
                                     withCoreBackupCoordinator(context) { it.recover(recoveryPassphrase) }
+                                    GlafiraCoreBackupCoordinator.hasInterruptedRestore(context)
                                 }
-                                status = "Обработка журнала восстановления завершена. Можно продолжить работу."
+                                status = if (stillRequired) {
+                                    "Журнал восстановления остаётся незавершённым. Core остаётся заблокирован; повторите безопасное восстановление."
+                                } else {
+                                    "Журнал восстановления очищен. Можно продолжить работу."
+                                }
                             } catch (error: Exception) {
                                 status = "Ошибка обработки журнала восстановления: ${error.message}"
                             } finally {
@@ -372,7 +385,9 @@ fun BackupSettingsSection() {
                 TextButton(onClick = {
                     val uri = pendingRestoreUri
                     pendingRestoreUri = null
-                    if (uri != null) {
+                    if (uri != null && GlafiraCoreBackupCoordinator.hasInterruptedRestore(context)) {
+                        status = "Сначала завершите предыдущее восстановление. Повторное восстановление пока заблокировано."
+                    } else if (uri != null) {
                         busy = true
                         status = "Проверяю архив перед восстановлением…"
                         val recoveryPassphrase = passphrase.toCharArray()
