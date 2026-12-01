@@ -38,12 +38,12 @@ jobs:
           cat > "$RUNNER_TEMP/dispatcher-run-evidence.jq" <<'JQ'
           def safe_gsub($pattern; $replacement): try gsub($pattern; $replacement) catch "";
           def workflow_key:
-            ((.workflowPath // "") | tostring | split("@")[0] | safe_gsub("^\\s+|\\s+$"; "")) as $path
+            ((.workflowPath // "") | tostring | split("@") | .[0] // "" | safe_gsub("^\\s+|\\s+$"; "")) as $path
             | if $path != "" then "path:" + $path
               elif ((.workflowId // "") | tostring) != "" then "id:" + ((.workflowId) | tostring)
               else "name:" + (.workflowName // .name // "unknown") end;
           def dispatcher_run_is_eligible($run):
-            (((($run.workflowPath // "") | tostring | split("@")[0] | safe_gsub("^\\s+|\\s+$"; "")) // "") as $path
+            (((($run.workflowPath // "") | tostring | split("@") | .[0] // "" | safe_gsub("^\\s+|\\s+$"; "")) // "") as $path
              | ($run.workflowName // $run.name // "") as $name
              | ($path != ".github/workflows/glafira-project-dispatcher.yml"
                 and ($path != "" or $name != "GLAFIRA Project Dispatcher")
@@ -104,7 +104,7 @@ jobs:
               | safe_gsub("[^[:alnum:] _,:;!?/-]"; " ");
             def safe_gsub($pattern; $replacement): try gsub($pattern; $replacement) catch "";
           def workflow_key:
-              ((.workflowPath // "") | tostring | split("@")[0] | safe_gsub("^\\s+|\\s+$"; "")) as $path
+              ((.workflowPath // "") | tostring | split("@") | .[0] // "" | safe_gsub("^\\s+|\\s+$"; "")) as $path
               | if $path != "" then "path:" + $path
                 elif ((.workflowId // "") | tostring) != "" then "id:" + ((.workflowId) | tostring)
                 else "name:" + (.workflowName // .name // "unknown") end;
@@ -326,7 +326,7 @@ jobs:
           prs_file="$2"
           tmp="$(mktemp)"
           fetch_error="$tmp.fetch-error"
-          trap 'rm -f "$tmp" "$fetch_error" "$tmp.missing-prs"' EXIT
+          trap 'rm -f "$tmp" "$fetch_error" "$tmp.missing-prs" "$tmp.missing-groups"' EXIT
           : > "$tmp"
           project_runs() {
             jq -c '.workflow_runs[]?
@@ -408,6 +408,7 @@ jobs:
           # 1,000-run history is decoded once, not once per open PR.
           missing_prs="$tmp.missing-prs"
           jq -n -c --slurpfile runs "$tmp" --slurpfile prs "$prs_file" '
+            def safe_gsub($pattern; $replacement): try gsub($pattern; $replacement) catch "";
             def decode_run:
               if type == "string" then
                 (try fromjson catch null) as $decoded
@@ -419,7 +420,7 @@ jobs:
               | flatten
               | map(select(type == "object"));
             def eligible($run):
-              (($run.workflowPath // "") | tostring | split("@")[0] | gsub("^\\s+|\\s+$"; "")) as $path
+              (($run.workflowPath // "") | tostring | split("@") | .[0] // "" | safe_gsub("^\\s+|\\s+$"; "")) as $path
               | ($run.workflowName // $run.name // "") as $name
               | $path != ".github/workflows/glafira-project-dispatcher.yml"
                 and ($path != "" or $name != "GLAFIRA Project Dispatcher")
@@ -448,6 +449,11 @@ jobs:
             | group_by(.headRefOid)
             | map({head: .[0].headRefOid, prs: (map(.prs[]) | unique_by([.number, .baseRefOid]))})
           ' > "$missing_prs"
+          missing_groups="$tmp.missing-groups"
+          if ! jq -c '.[]' "$missing_prs" > "$missing_groups"; then
+            echo "UNKNOWN: could not read grouped PR identities for targeted Actions lookup." >&2
+            exit 2
+          fi
           while IFS= read -r head_group; do
             head_sha="$(jq -r '.head' <<< "$head_group")"
             targeted_complete=false
@@ -465,16 +471,17 @@ jobs:
                 break
               fi
               if [[ "$page" -eq 10 ]]; then
-                terminal="$(gh api "repos/$repo/actions/runs?head_sha=$head_sha&per_page=100&page=11")"
-                if ! validate_runs_page <<< "$terminal"; then
-                  echo "ERROR: malformed terminal Actions history page for shared head $head_sha." >&2
+                total_count="$(jq -r '.total_count // -1' <<< "$response")"
+                if [[ ! "$total_count" =~ ^[0-9]+$ ]]; then
+                  echo "UNKNOWN: targeted Actions history total_count is missing or invalid for shared head $head_sha." >&2
                   exit 2
                 fi
-                terminal_count="$(jq '.workflow_runs | length' <<< "$terminal")"
-                if [[ "$terminal_count" -eq 0 ]]; then
+                if [[ "$total_count" -gt 1000 ]]; then
+                  echo "UNKNOWN: shared head $head_sha has $total_count Actions runs; GitHub's 1,000-result cap prevents proving complete history." >&2
+                  exit 2
+                fi
+                if [[ "$total_count" -eq 1000 ]]; then
                   targeted_complete=true
-                else
-                  project_runs <<< "$terminal" >> "$tmp"
                 fi
               fi
             done
@@ -491,7 +498,7 @@ jobs:
                 : # No exact run is valid evidence of no CI; the renderer will show NO MATCHING RUN.
               fi
             done < <(jq -c '.prs[]' <<< "$head_group")
-          done < <(jq -c '.[]' "$missing_prs")
+          done < "$missing_groups"
           rm -f "$missing_prs"
           jq -s '.' "$tmp"
           RUNS
@@ -559,17 +566,27 @@ jobs:
           runs_fetch_script="${6:-}"
           runs_file="${7:-}"
           runs_fetched_identity=""
+          fetch_error="$(mktemp)"
           inventory_identity() {
             jq -c '[.[] | {number, headRefOid, baseRefOid}] | sort_by(.number)' "$1"
           }
           fetch_runs_for_snapshot() {
             local snapshot="$1"
-            local identity runs
+            local identity runs count
             identity="$(inventory_identity "$snapshot")" || {
               echo "UNKNOWN: could not derive PR identity for Actions history." >&2
               return 1
             }
             [[ "$identity" != "$runs_fetched_identity" ]] || return 0
+            count="$(inventory_count "$snapshot")" || return 1
+            if [[ "$count" -eq 0 ]]; then
+              if ! printf '[]\n' > "$runs_file"; then
+                echo "UNKNOWN: could not clear stale Actions evidence for an empty PR inventory." >&2
+                return 1
+              fi
+              runs_fetched_identity="$identity"
+              return 0
+            fi
             if ! runs="$(bash "$runs_fetch_script" "$repo" "$snapshot")"; then
               echo "UNKNOWN: Actions history fetch failed during PR inventory reconciliation." >&2
               return 1
@@ -587,7 +604,7 @@ jobs:
             exit 1
           fi
           comparison_file="$(mktemp)"
-          trap 'rm -f "$comparison_file"' EXIT
+          trap 'rm -f "$comparison_file" "$fetch_error"' EXIT
           # Diagnose the caller's snapshot before copying it into private working state.
           if [[ ! -f "$previous_file" || ! -r "$previous_file" ]]; then
             echo "UNKNOWN: previous PR inventory snapshot is missing or unreadable: $previous_file" >&2
@@ -627,7 +644,7 @@ jobs:
             case "$comparison_status" in
               0)
                 latest_count="$(inventory_count "$latest_file")" || exit 1
-                if [[ -n "$runs_fetch_script" && -n "$runs_file" && "$latest_count" -gt 0 ]]; then
+                if [[ -n "$runs_fetch_script" && -n "$runs_file" ]]; then
                   if [[ "$(inventory_identity "$latest_file")" != "$runs_fetched_identity" ]]; then
                     # Bind evidence to the exact PR/head/base identities in the snapshot
                     # that will be published; refetch whenever any identity changes.
@@ -643,7 +660,7 @@ jobs:
                 cp "$latest_file" "$comparison_file"
                 previous_working_file="$comparison_file"
                 latest_count="$(inventory_count "$latest_file")" || exit 1
-                if [[ "$latest_count" -gt 0 && -n "$runs_fetch_script" && -n "$runs_file" ]]; then
+                if [[ -n "$runs_fetch_script" && -n "$runs_file" ]]; then
                   fetch_runs_for_snapshot "$latest_file" || exit 1
                 fi
                 ;;
