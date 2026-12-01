@@ -2200,6 +2200,47 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
+    fun interruptedRollbackStagingIsReclaimedBeforeAnyLiveRestoreMutation() = runBlocking {
+        val staging = File(
+            context.noBackupFilesDir,
+            ".glafira-restore-journal-staging-" + UUID.randomUUID()
+        ).apply { check(mkdir()) }
+        File(staging, "database.db").writeText("partial-encrypted-database")
+        File(staging, "files.glb").writeText("partial-encrypted-archive")
+        File(staging, "restore.pending.tmp").writeText("partial-marker")
+        try {
+            assertFalse(
+                "Unpublished rollback staging is not an active restore journal",
+                GlafiraCoreBackupCoordinator.hasInterruptedRestore(context)
+            )
+            isolatedCoordinator().recover(CharArray(0))
+            assertFalse("Crash-left staging directory is reclaimed", staging.exists())
+            assertFalse("No active recovery is exposed after staging cleanup",
+                GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
+        } finally {
+            if (staging.exists()) check(staging.deleteRecursively())
+        }
+    }
+
+    @Test
+    fun unknownRollbackStagingEntryIsPreservedAndBlocksCleanup() = runBlocking {
+        val staging = File(
+            context.noBackupFilesDir,
+            ".glafira-restore-journal-staging-" + UUID.randomUUID()
+        ).apply { check(mkdir()) }
+        val canary = File(staging, "unrecognized.bin").apply { writeText("must-survive") }
+        try {
+            assertThrows(IllegalStateException::class.java) {
+                isolatedCoordinator().recover(CharArray(0))
+            }
+            assertTrue("Unknown staging evidence is preserved", canary.isFile)
+            assertEquals("must-survive", canary.readText())
+        } finally {
+            if (staging.exists()) check(staging.deleteRecursively())
+        }
+    }
+
+    @Test
     fun emptyRestoreJournalDoesNotRequireOwnerRecoveryAndCanBeCleaned() = runBlocking {
         val journal = File(context.noBackupFilesDir, "glafira-restore-journal").apply { check(mkdirs()) }
         try {
