@@ -36,6 +36,7 @@ jobs:
         run: |
           set -euo pipefail
           cat > "$RUNNER_TEMP/dispatcher-run-evidence.jq" <<'JQ'
+          def safe_gsub($pattern; $replacement): try gsub($pattern; $replacement) catch "";
           def workflow_key:
             ((.workflowPath // "") | tostring | split("@")[0] | gsub("^\\s+|\\s+$"; "")) as $path
             | if $path != "" then "path:" + $path
@@ -101,7 +102,8 @@ jobs:
               | gsub("https?://[^ )]+"; "")
               | gsub("[|]"; "/")
               | gsub("[^[:alnum:] _,:;!?/-]"; " ");
-            def workflow_key:
+            def safe_gsub($pattern; $replacement): try gsub($pattern; $replacement) catch "";
+          def workflow_key:
               ((.workflowPath // "") | tostring | split("@")[0] | gsub("^\\s+|\\s+$"; "")) as $path
               | if $path != "" then "path:" + $path
                 elif ((.workflowId // "") | tostring) != "" then "id:" + ((.workflowId) | tostring)
