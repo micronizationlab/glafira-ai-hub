@@ -100,7 +100,15 @@ jobs:
           }'
           graphql_error="$RUNNER_TEMP/glafira-open-prs-graphql-error.log"
           graphql_validation_error="$RUNNER_TEMP/glafira-open-prs-graphql-validation-error.log"
+          if ! : > "$graphql_error"; then
+            echo "UNKNOWN: cannot open GraphQL transport diagnostic log; request was not started." >&2
+            exit 1
+          fi
           if pages="$(gh api graphql --paginate -f query="$query" 2>"$graphql_error")"; then
+            if ! : > "$graphql_validation_error"; then
+              echo "UNKNOWN: cannot open GraphQL validation diagnostic log; response cannot be validated." >&2
+              exit 1
+            fi
             if jq -s -e 'length > 0 and all(.[]; (.data.repository.pullRequests.nodes | type) == "array")' \
               >/dev/null 2>"$graphql_validation_error" <<< "$pages"; then
               jq -s '[
@@ -362,7 +370,7 @@ jobs:
           cat > "$tmp/fake-bin/gh" <<'GH_EMPTY_NODES'
           #!/usr/bin/env bash
           set -euo pipefail
-          printf '%s\\n' '{"data":{"repository":{"pullRequests":{"nodes":[]}}}}'
+          printf '%s\n' '{"data":{"repository":{"pullRequests":{"nodes":[]}}}}'
           GH_EMPTY_NODES
           chmod +x "$tmp/fake-bin/gh"
           empty_nodes="$(PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub)"
@@ -371,7 +379,7 @@ jobs:
           cat > "$tmp/fake-bin/gh" <<'GH_OBJECT_NODES'
           #!/usr/bin/env bash
           set -euo pipefail
-          printf '%s\\n' '{"data":{"repository":{"pullRequests":{"nodes":{}}}}}'
+          printf '%s\n' '{"data":{"repository":{"pullRequests":{"nodes":{}}}}}'
           GH_OBJECT_NODES
           chmod +x "$tmp/fake-bin/gh"
           if PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/object-nodes.stdout" 2>"$tmp/object-nodes.err"; then
@@ -380,7 +388,7 @@ jobs:
             [[ "$?" -eq 1 ]]
           fi
           [[ ! -s "$tmp/object-nodes.stdout" ]]
-          grep -Fq "GraphQL response validation failed" "$tmp/object-nodes.err"
+          grep -Fq "GraphQL response validation failed (jq exit 1)" "$tmp/object-nodes.err"
 
           # Unreadable diagnostic paths must not suppress the fail-closed UNKNOWN report.
           mkdir -p "$tmp/unreadable-runner-temp/glafira-open-prs-graphql-error.log"
@@ -394,8 +402,10 @@ jobs:
           else
             [[ "$?" -eq 1 ]]
           fi
-          grep -Fq "Unable to read GraphQL transport diagnostic." "$tmp/unreadable-transport.err"
-          grep -Fq "UNKNOWN: GraphQL cursor-based open-PR inventory unavailable (gh exit 1);" "$tmp/unreadable-transport.err"
+          grep -Fq "cannot open GraphQL transport diagnostic log; request was not started" "$tmp/unreadable-transport.err"
+          if grep -Fq "cursor-based open-PR inventory unavailable" "$tmp/unreadable-transport.err"; then
+            echo "transport log-open failure was misreported as a gh request failure" >&2; exit 1
+          fi
 
           mkdir -p "$tmp/unreadable-runner-temp/glafira-open-prs-graphql-validation-error.log"
           cat > "$tmp/fake-bin/gh" <<'GH_UNREADABLE_VALIDATION'
@@ -408,7 +418,7 @@ jobs:
           else
             [[ "$?" -eq 1 ]]
           fi
-          grep -Fq "Unable to read GraphQL validation diagnostic." "$tmp/unreadable-validation.err"
+          grep -Fq "cannot open GraphQL validation diagnostic log; response cannot be validated" "$tmp/unreadable-validation.err"
           grep -Fq "UNKNOWN: GraphQL response validation failed (jq exit 1);" "$tmp/unreadable-validation.err"
 
           # A later-page GraphQL failure must discard partial stdout and never call REST.
@@ -567,7 +577,7 @@ jobs:
           #!/usr/bin/env bash
           set -euo pipefail
           if [[ -n "${FETCH_CALL_LOG:-}" ]]; then
-            if ! printf '%s\\n' invoked >> "$FETCH_CALL_LOG"; then
+            if ! printf '%s\n' invoked >> "$FETCH_CALL_LOG"; then
               echo "ERROR: unable to append fetch invocation to FETCH_CALL_LOG." >&2
               exit 1
             fi
