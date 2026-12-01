@@ -384,7 +384,10 @@ class GlafiraCoreBackupCoordinator internal constructor(
 
     private fun cleanupStaleDecryptedRollbackSnapshots() {
         val stale = app.cacheDir.listFiles { file ->
-            file.name.startsWith("glafira-rollback-recovery-") && file.name.endsWith(".tmp")
+            (file.name.startsWith("glafira-rollback-recovery-") ||
+                file.name.startsWith("glafira-committed-rollback-verify-") ||
+                file.name.startsWith("glafira-uncommitted-rollback-verify-")) &&
+                file.name.endsWith(".tmp")
         } ?: throw IOException("Не удалось прочитать каталог временных снимков восстановления.")
         stale.forEach { file ->
             val path = file.toPath()
@@ -476,7 +479,6 @@ class GlafiraCoreBackupCoordinator internal constructor(
             snapshotCleanupWasAlreadyDurable = true
         }
         val journalPath = journal.toPath()
-        if (preflightOnly && hasUnknownMarkerlessJournalEntries()) return false
         if (pathExistsNoFollow(journalPath)) {
             if (Files.isSymbolicLink(journalPath)) {
                 throw IOException("Путь журнала восстановления заменён символической ссылкой; чтение и очистка остановлены.")
@@ -485,6 +487,8 @@ class GlafiraCoreBackupCoordinator internal constructor(
                 throw IOException("Путь журнала восстановления занят обычным файлом; чтение и очистка остановлены.")
             }
         }
+        if (preflightOnly && hasUnknownMarkerlessJournalEntries()) return false
+        BackupArchive.cleanupRestoreReplacementTemps(app)
         if ((pathExistsNoFollow(marker.toPath()) && Files.isSymbolicLink(marker.toPath())) ||
             (pathExistsNoFollow(committedMarker.toPath()) && Files.isSymbolicLink(committedMarker.toPath()))
         ) {
@@ -557,6 +561,7 @@ class GlafiraCoreBackupCoordinator internal constructor(
             // A missing Keystore key must fail closed without regenerating a key or partially restoring files.
             if (encryptedRollback) rollbackCipher.decrypt(safetyDatabase, rollbackDatabase)
             taskStore.verifyConsistentSnapshot(rollbackDatabase)
+            validatePortableSnapshotDirectoryForRestore()
             BackupArchive.verify(app, safetyArchive, passphrase)
             BackupArchive.restore(app, safetyArchive, passphrase)
             // The rollback archive's files must be durable before SQLite is checkpointed

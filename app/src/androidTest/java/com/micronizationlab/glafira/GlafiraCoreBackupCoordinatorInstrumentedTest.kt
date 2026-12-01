@@ -272,6 +272,10 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     private class IsolatedBackupTestContext(base: Context, private val root: File) : ContextWrapper(base) {
         private val databases = File(root, "databases").apply { mkdirs() }
         private val files = File(root, "files").apply { mkdirs() }; private val noBackup = File(root, "no-backup").apply { mkdirs() }; private val cache = File(root, "cache").apply { mkdirs() }
+        override fun getApplicationInfo(): android.content.pm.ApplicationInfo =
+            android.content.pm.ApplicationInfo(super.getApplicationInfo()).apply {
+                dataDir = root.absolutePath
+            }
         override fun getApplicationContext(): Context = this
         override fun getDatabasePath(name: String): File = File(databases, name)
         override fun openOrCreateDatabase(name: String, mode: Int, factory: android.database.sqlite.SQLiteDatabase.CursorFactory?, errorHandler: android.database.DatabaseErrorHandler?) =
@@ -722,6 +726,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                             val marker = rollbackOwnerMarker()
                             if (marker.isFile && marker.readText(Charsets.UTF_8) == runId) {
                                 val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
+                                val journalOwner = File(journal, "test-owner")
                                                     if (primaryFailure != null && (journal.exists() || rollbackKeyExists())) {
                                     throw IllegalStateException(
                                         "Preserving fixture root, journal and fixture key after a failed test."

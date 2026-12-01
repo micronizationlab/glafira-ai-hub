@@ -174,7 +174,6 @@ internal suspend fun replayPendingMessages(context: Context) {
                 context,
                 message,
                 prompt,
-                networkCheckPassed = true,
                 recoveryCheckPassed = true
             )
         }

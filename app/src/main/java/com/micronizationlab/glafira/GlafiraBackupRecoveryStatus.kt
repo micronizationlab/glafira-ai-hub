@@ -199,7 +199,10 @@ internal object GlafiraBackupRecoveryStatus {
         return try {
             val app = context.applicationContext
             val journalPath = File(app.noBackupFilesDir, JOURNAL_DIRECTORY).toPath()
-            if (recoveryPathExistsNoFollow(journalPath)) {
+            if (recoveryPathExistsNoFollow(journalPath) ||
+                BackupArchive.hasRestoreReplacementTemps(app) ||
+                hasStaleRollbackVerificationTemps(app)
+            ) {
                 true
             } else if (isParentDirectorySyncPending(app) || isSnapshotParentDirectorySyncPending(app)) {
                 true
@@ -213,7 +216,9 @@ internal object GlafiraBackupRecoveryStatus {
                     } else if (activePortableSnapshotCleanupKeys.contains(snapshotKey) &&
                         !recoveryPathExistsNoFollow(portableSnapshot)
                     ) {
-                        false
+                        // Re-read after observing deletion: the owner may have published the
+                        // durable parent-sync marker after the optimistic check above.
+                        isSnapshotParentDirectorySyncPending(app)
                     } else if (!recoveryPathExistsNoFollow(portableSnapshot) ||
                         Files.isSymbolicLink(portableSnapshot) ||
                         !Files.isDirectory(portableSnapshot, LinkOption.NOFOLLOW_LINKS)
@@ -251,7 +256,10 @@ internal object GlafiraBackupRecoveryStatus {
             }
             // Process-local sets accelerate same-process checks, but durable markers survive
             // process death and keep dispatch blocked after journal or snapshot rmdir.
-            if (isParentDirectorySyncPending(app) || isSnapshotParentDirectorySyncPending(app)) {
+            if (isParentDirectorySyncPending(app) || isSnapshotParentDirectorySyncPending(app) ||
+                BackupArchive.hasRestoreReplacementTemps(app) ||
+                hasStaleRollbackVerificationTemps(app)
+            ) {
                 return@runCatching true
             }
             val portableSnapshot = File(app.filesDir, PORTABLE_SNAPSHOT_DIRECTORY).toPath()
@@ -265,9 +273,9 @@ internal object GlafiraBackupRecoveryStatus {
                 } else if (activePortableSnapshotCleanupKeys.contains(snapshotKey) &&
                     !recoveryPathExistsNoFollow(portableSnapshot)
                 ) {
-                    // The exact owner is deleting its own directory. The durable parent-sync
-                    // marker above still blocks until fsync completes.
-                    false
+                    // Re-read after observing deletion: the owner may have published the
+                    // durable parent-sync marker after the optimistic check above.
+                    isSnapshotParentDirectorySyncPending(app)
                 } else if (!recoveryPathExistsNoFollow(portableSnapshot) ||
                     Files.isSymbolicLink(portableSnapshot) ||
                     !Files.isDirectory(portableSnapshot, LinkOption.NOFOLLOW_LINKS)
@@ -289,4 +297,14 @@ internal object GlafiraBackupRecoveryStatus {
             stale.any { recoveryPathExistsNoFollow(it.toPath()) }
         }.getOrDefault(true)
     }
+    private fun hasStaleRollbackVerificationTemps(app: Context): Boolean {
+        val stale = app.cacheDir.listFiles { file ->
+            (file.name.startsWith("glafira-rollback-recovery-") ||
+                file.name.startsWith("glafira-committed-rollback-verify-") ||
+                file.name.startsWith("glafira-uncommitted-rollback-verify-")) &&
+                file.name.endsWith(".tmp")
+        } ?: throw IOException("Не удалось проверить каталог временных снимков восстановления.")
+        return stale.any { recoveryPathExistsNoFollow(it.toPath()) }
+    }
+
 }
