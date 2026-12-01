@@ -562,28 +562,20 @@ jobs:
           ! grep -q '\[link\]' <<< "$output"
 
           mkdir -p "$tmp/fake-bin"
-          # GraphQL pagination preserves base SHA and check-rollup data.
+          # PR pagination and status-check pagination use independent GraphQL connections.
           cat > "$tmp/fake-bin/gh" <<'GH'
           #!/usr/bin/env bash
           set -euo pipefail
           if [[ "$1" == "api" && "$2" == "graphql" ]]; then
             if [[ "$*" == *"pullRequest(number:"* ]]; then
-              [[ "$*" == *'pullRequest(number: $number)'* ]] || { echo "nested fixture omitted PR-number variable binding" >&2; exit 24; }
-              [[ "$*" == *'after: $cursor'* ]] || { echo "nested fixture omitted cursor variable binding" >&2; exit 24; }
-              [[ "$*" == *"number=11"* ]] || { echo "nested fixture omitted requested PR number" >&2; exit 24; }
-              [[ "$*" == *"headRefOid"* && "$*" == *"databaseId"* ]] || { echo "nested fixture omitted required check identity fields" >&2; exit 24; }
-              [[ "$*" != *'$expectedHead'* && "$*" != *'expectedHead='* ]] || { echo "nested fixture passed an unused expected-head variable" >&2; exit 24; }
-              if [[ "$*" == *"cursor=checks-cursor-one"* ]]; then
-                printf '%s\\n' '{"data":{"repository":{"pullRequest":{"number":11,"headRefOid":"hm","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false,"endCursor":"checks-end"},"nodes":[{"__typename":"CheckRun","databaseId":202,"name":"Second check","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check-two"}]}}}}}}'
+              [[ "$*" == *"databaseId"* ]] || { echo "check query omitted stable CheckRun identity" >&2; exit 24; }
+              if [[ "$*" == *"number=1"* ]]; then
+                printf '%s\\n' '{"data":{"repository":{"pullRequest":{"number":1,"headRefOid":"h1","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"__typename":"CheckRun","databaseId":101,"name":"Android CI","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check"}]}}}}}}'
               else
-                [[ "$*" != *"cursor="* ]] || { echo "unexpected first-page cursor" >&2; exit 24; }
-                printf '%s\\n' '{"data":{"repository":{"pullRequest":{"number":11,"headRefOid":"hm","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":true,"endCursor":"checks-cursor-one"},"nodes":[{"__typename":"CheckRun","databaseId":201,"name":"First check","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check-one"}]}}}}}}'
+                printf '%s\\n' '{"data":{"repository":{"pullRequest":{"number":2,"headRefOid":"h2","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}}}}'
               fi
               exit 0
             fi
-            printf '%s\\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":"prs-end"},"nodes":[{"number":11,"state":"OPEN","title":"many checks","headRefName":"many","headRefOid":"hm","baseRefOid":"bm","isDraft":false,"url":"https://example.test/11"}]}}}}'
-            exit 0
-          fi
             if [[ "$*" != *"nodes {"* || "$*" != *"number state title headRefName"* || "$*" == *"contexts(first: 100)"* ]]; then
               echo "PR inventory query contains unexpected nested check pagination" >&2
               exit 24
@@ -597,29 +589,30 @@ jobs:
           fi
           exit 2
           GH
-          fi
-          exit 2
-          GH
           chmod +x "$tmp/fake-bin/gh"
           gql_prs="$(PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub)"
           jq -e 'length == 2 and .[0].baseRefOid == "b1" and .[0].statusCheckRollup[0].name == "Android CI" and .[0].statusCheckRollup[0].databaseId == 101 and .[1].number == 2 and (.[1].statusCheckRollup | length) == 0' <<< "$gql_prs" >/dev/null
 
-          # Nested check-rollup contexts are paginated independently of the PR connection.
+          # Check contexts are fetched from their own connection and independently paginated.
           cat > "$tmp/fake-bin/gh" <<'GH'
           #!/usr/bin/env bash
           set -euo pipefail
           if [[ "$1" == "api" && "$2" == "graphql" ]]; then
             if [[ "$*" == *"pullRequest(number:"* ]]; then
-              [[ "$*" == *'pullRequest(number: $number)'* ]] || { echo "nested fixture omitted PR-number variable binding" >&2; exit 24; }
-              [[ "$*" == *'after: $cursor'* ]] || { echo "nested fixture omitted cursor variable binding" >&2; exit 24; }
-              [[ "$*" == *"number=11"* ]] || { echo "nested fixture omitted requested PR number" >&2; exit 24; }
-              [[ "$*" == *"headRefOid"* ]] || { echo "nested fixture omitted head SHA selection for local binding validation" >&2; exit 24; }
-              [[ "$*" != *'$expectedHead'* && "$*" != *'expectedHead='* ]] || { echo "nested fixture passed an unused expected-head variable" >&2; exit 24; }
-              [[ "$*" == *"cursor=checks-cursor-one"* ]] || { echo "nested fixture omitted cursor value" >&2; exit 24; }
-              printf '%s\n' '{"data":{"repository":{"pullRequest":{"number":11,"headRefOid":"hm","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false,"endCursor":"checks-end"},"nodes":[{"__typename":"CheckRun","name":"Second check","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check-two"}]}}}}}}'
+              [[ "$*" == *'pullRequest(number: $number)'* ]] || { echo "check fixture omitted PR-number variable binding" >&2; exit 24; }
+              [[ "$*" == *'after: $cursor'* ]] || { echo "check fixture omitted nullable cursor variable binding" >&2; exit 24; }
+              [[ "$*" == *"number=11"* ]] || { echo "check fixture omitted requested PR number" >&2; exit 24; }
+              [[ "$*" == *"headRefOid"* && "$*" == *"databaseId"* ]] || { echo "check fixture omitted SHA or stable check identity" >&2; exit 24; }
+              [[ "$*" != *'$expectedHead'* && "$*" != *'expectedHead='* ]] || { echo "check fixture passed an unused expected-head variable" >&2; exit 24; }
+              if [[ "$*" == *"cursor=checks-cursor-one"* ]]; then
+                printf '%s\\n' '{"data":{"repository":{"pullRequest":{"number":11,"headRefOid":"hm","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false,"endCursor":"checks-end"},"nodes":[{"__typename":"CheckRun","databaseId":202,"name":"Second check","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check-two"}]}}}}}}'
+              else
+                [[ "$*" != *"cursor="* ]] || { echo "unexpected first-page cursor" >&2; exit 24; }
+                printf '%s\\n' '{"data":{"repository":{"pullRequest":{"number":11,"headRefOid":"hm","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":true,"endCursor":"checks-cursor-one"},"nodes":[{"__typename":"CheckRun","databaseId":201,"name":"First check","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check-one"}]}}}}}}'
+              fi
               exit 0
             fi
-            printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":"prs-end"},"nodes":[{"number":11,"state":"OPEN","title":"many checks","headRefName":"many","headRefOid":"hm","baseRefOid":"bm","isDraft":false,"url":"https://example.test/11","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":true,"endCursor":"checks-cursor-one"},"nodes":[{"__typename":"CheckRun","name":"First check","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check-one"}]}}}]}}}}'
+            printf '%s\\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":"prs-end"},"nodes":[{"number":11,"state":"OPEN","title":"many checks","headRefName":"many","headRefOid":"hm","baseRefOid":"bm","isDraft":false,"url":"https://example.test/11"}]}}}}'
             exit 0
           fi
           exit 2
@@ -630,6 +623,7 @@ jobs:
             and (.[0].statusCheckRollup | length == 2)
             and .[0].statusCheckRollup[0] == {databaseId:201,name:"First check",status:"COMPLETED",conclusion:"SUCCESS",detailsUrl:"https://example.test/check-one"}
             and .[0].statusCheckRollup[1] == {databaseId:202,name:"Second check",status:"COMPLETED",conclusion:"SUCCESS",detailsUrl:"https://example.test/check-two"}' <<< "$paginated_checks" >/dev/null
+
           # A successful, empty terminal page is a valid empty inventory.
           cat > "$tmp/fake-bin/gh" <<'GH'
           #!/usr/bin/env bash
