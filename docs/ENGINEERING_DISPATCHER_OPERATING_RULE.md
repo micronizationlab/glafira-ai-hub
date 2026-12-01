@@ -19,16 +19,16 @@ Do not interpret "50 actions" as permission to make 50 simultaneous conflicting 
 
 ## 2. Priority and dependency order
 
-1. **P0 — Core correctness, durability, safety and execution foundation.**
-2. **P1 — Android instrumentation suite, Android Core/Bridge conformance and Bridge reliability.** The Android instrumentation suite is explicitly a Priority 1 deliverable; it must exist in `main`, be selected by CI for relevant changes, execute on a managed emulator, and publish non-empty JUnit reports.
-3. **P2 — Windows Desktop control center, authoritative Desktop Hub Bridge host, Desktop ↔ Windows Agent enrollment, scheduling and lifecycle.**
-4. **P3 — Oldest unfinished / abandoned work and release blockers**, ranked immediately after Core and evaluated continuously, not forgotten because newer tasks exist.
-5. **P4 — Android user-facing functionality, backup/council, voice/STT/TTS, iOS and platform reliability.**
-6. **P5 — Specialist agents, connectors, project workspaces, GCU/GLF economics and production integrations.**
-7. **External project research and commercial strategy** (including Project Token/Clover) proceeds in parallel whenever it does not consume a blocking engineering resource or displace P0–P3.
+This section is subordinate to the current owner-confirmed priority in the Completion Plan and Execution Control (2026-11-26). The older P0/P1/P2 ranking is historical and must not be used for active dispatch.
 
-A higher-priority item waiting on CI, review, hardware, a dependency, or a conflicting file is not a reason to idle. Descend the priority list and start the highest-priority independent item available. When a slot opens, restart evaluation at P0.
+1. **P1 — Core:** correctness, durability, ownership/state, bounded execution, dependencies, cancellation, recovery, idempotency, result delivery and audit.
+2. **P2 — Backup & Recovery:** encrypted/versioned backup, integrity, restore, recovery staging, rollback safety and clean-device acceptance.
+3. **P3 — Bridge / Windows Desktop-Hub / Android client integration:** authenticated Bridge contracts, pairing, durable ingress/ACK, fencing, Desktop Hub host and dependent Android pairing/client work. Bridge/Hub prerequisites precede dependent Android pairing.
+4. **P4 — iOS and specialist agents:** protocol alignment, connectors and agent features after the foundation.
+5. **P5 — Token/GCU:** non-issuing calculator/specification only unless separately authorized by the owner.
+6. **Cross-cutting integration:** review, CI, merge and post-merge actions for eligible higher-priority items may be selected before lower-priority implementation. This is not a product priority or second runtime queue.
 
+Android and Windows Desktop remain primary runtime surfaces, but no application feature work displaces Core or Backup. When a higher-priority item is blocked, record the blocker and rescan Pool A immediately. Reconcile Pool B only if it already exists or when Pool A is exhausted and Pool B is due to be created; never delay safe Pool A work or create Pool B prematurely.
 ## 3. Mandatory GitHub visit protocol
 
 At every GitHub visit:
@@ -51,18 +51,17 @@ Continuously revisit the oldest open issues, draft PRs, abandoned branches, unme
 
 Never abandon an item merely because it is old, difficult, or outside the current feature. Keep its issue/PR updated with the reason and next concrete action. Rebase/port stale work carefully; do not blindly merge old branches or overwrite newer mainline code.
 
-## 5. External project work — Project Token / Clover
+## 5. Deferred Project Token / Clover scope
 
-When repository work is blocked or has no safe next action, continue with non-repository work, especially Project Token/Clover:
-- research current AI-provider API and subscription prices, token units, input/output/cached/reasoning billing, discounts, access restrictions and quality-adjusted cost;
-- compare Yandex, Grok/xAI, DeepSeek, GigaChat and other relevant providers using dated primary sources where possible;
-- research user-acquisition and voluntary device-compute contribution models (DePIN, distributed compute, bandwidth/rewards), including real participation friction, payout evidence, retention, abuse and community reviews;
-- compare the proposed Russian launch bundle of 300 RUB/month VPN + 500 RUB/month full GLAFIRA access (800 RUB/month combined), plus separate verified compute-contribution rewards, against Russian VPN and AI alternatives;
-- distinguish promotional launch pricing from sustainable unit economics; model compute, bandwidth, support, payment fees, taxes, fraud, device wear, electricity and reward liability;
-- investigate how to motivate voluntary participation without meaningless tapping, coercive lock-in, misleading token promises or requiring always-on device access;
-- study token transferability, utility, redemption, legal/tax/payment constraints and transparent issuance/settlement.
+Project Token/Clover is P5 and is not the default fallback when repository work is blocked. First rescan all P1–P4 dependency-ready implementation, repair, review, intake, merge and post-merge work. Do not let Token research or calculator work displace those lanes.
 
-Do not assume token rewards are guaranteed income. Reward only measured, consented, verified and accepted work; disclose resource use, data, battery, bandwidth and device controls. Keep GCU measurement separate from GLF settlement and do not assume a fixed 1:1 conversion.
+Until separate written owner approval changes the scope, the only eligible Token/GCU work is non-issuing calculator/specification work:
+- model device contribution and compute-unit measurement without assigning cash value or promising rewards;
+- document opt-in, visible, bounded, pausable and revocable resource contribution;
+- distinguish GCU measurement from any future GLF settlement concept without implementing a wallet, ledger or settlement path;
+- record assumptions and unresolved questions without inventing rates, prices or guaranteed returns.
+
+Wallets, authoritative ledgers, token issuance, transfers, redemption, contribution rewards, VPN tariffs/billing, settlement, production provisioning and commercial launch work are DEFERRED. Do not dispatch or implement them without separate written owner approval. Do not use the deferred commercial backlog as a substitute for available P1–P4 work.
 
 ## 6. Truthfulness and safety
 
