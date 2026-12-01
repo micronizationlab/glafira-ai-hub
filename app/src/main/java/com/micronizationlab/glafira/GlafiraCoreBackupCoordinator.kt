@@ -132,10 +132,15 @@ class GlafiraCoreBackupCoordinator internal constructor(
                         if (committedThisAttempt || (commitMarkerNeedsReconfirmation && cleanupSucceeded)) {
                             val verified = completedVerification ?: throw error
                             val journalPath = journal.toPath()
-                            val recoveryEvidenceRemains =
-                                Files.exists(journalPath, LinkOption.NOFOLLOW_LINKS) ||
-                                    Files.exists(marker.toPath(), LinkOption.NOFOLLOW_LINKS) ||
-                                    Files.exists(committedMarker.toPath(), LinkOption.NOFOLLOW_LINKS)
+                            val recoveryEvidenceRemains = runCatching {
+                                listOf(journalPath, marker.toPath(), committedMarker.toPath()).any { evidencePath ->
+                                    val exists = Files.exists(evidencePath, LinkOption.NOFOLLOW_LINKS)
+                                    val absent = Files.notExists(evidencePath, LinkOption.NOFOLLOW_LINKS)
+                                    // An indeterminate filesystem result is recovery evidence:
+                                    // never tell the owner that cleanup is complete when state is unknown.
+                                    exists || !absent
+                                }
+                            }.getOrDefault(true)
                             if (recoveryEvidenceRemains) verified.copy(recoveryRequired = true) else verified
                         } else throw error
                     }
@@ -518,12 +523,10 @@ class GlafiraCoreBackupCoordinator internal constructor(
             val journal = File(app.noBackupFilesDir, JOURNAL_DIRECTORY)
             // Any surviving journal directory is recovery evidence, including an empty
             // directory left after marker deletion but before parent fsync/rmdir.
-            if (Files.exists(journal.toPath(), LinkOption.NOFOLLOW_LINKS)) return true
-            val marker = File(journal, JOURNAL_MARKER)
-            val committed = File(journal, COMMITTED_MARKER)
-            if (Files.exists(marker.toPath(), LinkOption.NOFOLLOW_LINKS) ||
-                Files.exists(committed.toPath(), LinkOption.NOFOLLOW_LINKS)
-            ) return true
+            val journalExists = Files.exists(journal.toPath(), LinkOption.NOFOLLOW_LINKS)
+            val journalAbsent = Files.notExists(journal.toPath(), LinkOption.NOFOLLOW_LINKS)
+            // A surviving or indeterminate journal path always requires owner recovery.
+            if (journalExists || !journalAbsent) return true
             val stale = app.cacheDir.listFiles { file ->
                 file.name.startsWith("glafira-rollback-recovery-") && file.name.endsWith(".tmp")
             }.orEmpty()
