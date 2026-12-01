@@ -103,3 +103,7 @@ The file limit is independent of the line limit. A PR with 1–200 changed lines
 - This exception does not permit 201–300 lines unless the separate line-count exception is also approved before implementation. If both limits are exceeded, both conditions must be satisfied in one written approval.
 - More than 10 files or more than 300 changed lines must be split; no exception is available under this policy.
 - Approval at PR submission, after implementation, or after review is retrospective and invalid. Execution-control, WBS, branch, helper and design-fallback documents must repeat this same pre-implementation deadline without alternative wording.
+
+## 9. Explicit owner-authorized exception — PR #843 (2026-12-01)
+
+The repository owner has explicitly authorized removal of the ordinary changed-line ceiling for the existing PR #843 (branch `fix/dispatcher-graphql-streaming-20261128`) as a one-time exception. This authorization applies only to PR #843 and its already-existing Dispatcher repair scope. It does not authorize unrelated scope expansion, new PRs, or exceptions for any other PR. All normal correctness, security, review, exact-head CI, dependency-order and merge requirements remain in force. This exception is not precedent and does not amend the general limits in Sections 1 and 7.
