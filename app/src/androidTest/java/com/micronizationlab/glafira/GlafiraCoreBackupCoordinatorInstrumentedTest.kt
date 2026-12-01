@@ -1718,29 +1718,16 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         }
 
         try {
-            val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
-            check(journal.mkdirs())
-            val sentinel = File(journal, "must-survive-pre-rollback-validation")
-            sentinel.writeText("pre-rollback-sentinel", Charsets.UTF_8)
             withOwnedRestoreJournal {
-                try {
-                    val failure = assertThrows(IllegalArgumentException::class.java) {
-                        runBlocking { isolatedCoordinator().restore(archive, passphrase) }
-                    }
-                    assertEquals("Неполный набор таблиц Core.", failure.message)
-                    assertEquals("must-survive-invalid-snapshot", store.getTask("must-survive-invalid-snapshot")?.taskId)
-                    assertFalse(File(journal, "restore.pending").exists())
-                    assertTrue("Validation must reject before prepareRollback can clear the journal directory.", sentinel.isFile)
-                    assertEquals("pre-rollback-sentinel", sentinel.readText(Charsets.UTF_8))
-                } finally {
-                    // This sentinel journal is deliberately test-created and has no rollback
-                    // ownership record. Remove only our sentinel and then its empty directory
-                    // before withOwnedRestoreJournal performs installation-key cleanup.
-                    if (sentinel.exists()) check(sentinel.delete())
-                    if (journal.exists() && journal.list().orEmpty().isEmpty()) {
-                        check(journal.delete()) { "Could not remove the empty test sentinel journal." }
-                    }
+                val failure = assertThrows(IllegalArgumentException::class.java) {
+                    runBlocking { isolatedCoordinator().restore(archive, passphrase) }
                 }
+                assertEquals("Неполный набор таблиц Core.", failure.message)
+                assertEquals("must-survive-invalid-snapshot", store.getTask("must-survive-invalid-snapshot")?.taskId)
+                assertFalse("Validation must reject before rollback journal creation.",
+                    File(context.noBackupFilesDir, "glafira-restore-journal").exists())
+                assertFalse("Validation must not publish a pending rollback marker.",
+                    File(context.noBackupFilesDir, "glafira-restore-journal/restore.pending").exists())
             }
         } finally {
             archive.delete()
@@ -1991,16 +1978,19 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         }
     }
     @Test
-    fun emptyRestoreJournalStillBlocksCoreDispatch() {
+    fun emptyRestoreJournalDoesNotBlockCoreDispatchAndCanBeCleaned() = runBlocking {
         val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
         check(journal.mkdir())
         try {
-            assertTrue(
-                "An empty journal directory can be left by interrupted marker cleanup and must remain pending",
+            assertFalse(
+                "An empty journal has no rollback evidence and does not require owner recovery",
                 GlafiraCoreBackupCoordinator.hasInterruptedRestore(context)
             )
+            isolatedCoordinator().recover(CharArray(0))
+            assertFalse("Recovery removes the empty journal before Core dispatch", journal.exists())
+            assertFalse(GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
         } finally {
-            check(journal.delete())
+            if (journal.exists()) check(journal.delete())
         }
     }
 
