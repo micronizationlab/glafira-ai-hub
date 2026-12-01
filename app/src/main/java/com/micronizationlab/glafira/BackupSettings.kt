@@ -61,6 +61,7 @@ fun BackupSettingsSection() {
     }
     var busy by remember { mutableStateOf(false) }
     var showUnmarkedJournalRepair by remember { mutableStateOf(false) }
+    var unmarkedRollbackJournal by remember { mutableStateOf(false) }
     var interruptedRestore by remember { mutableStateOf(true) }
     var recoveryStateRevision by remember { mutableStateOf(0) }
     var pendingRestoreUri by remember { mutableStateOf<Uri?>(null) }
@@ -77,18 +78,26 @@ fun BackupSettingsSection() {
 
     suspend fun refreshRecoveryState() {
         val requestedRevision = ++recoveryStateRevision
-        val found = withContext(Dispatchers.IO) {
-            GlafiraCoreBackupCoordinator.hasInterruptedRestore(context)
+        val (found, unmarked) = withContext(Dispatchers.IO) {
+            GlafiraCoreBackupCoordinator.hasInterruptedRestore(context) to
+                GlafiraCoreBackupCoordinator.hasUnmarkedRollbackJournal(context)
         }
-        if (recoveryStateRevision == requestedRevision) interruptedRestore = found
+        if (recoveryStateRevision == requestedRevision) {
+            interruptedRestore = found
+            unmarkedRollbackJournal = unmarked
+        }
     }
 
     LaunchedEffect(context) {
         val revisionAtStart = recoveryStateRevision
-        val found = withContext(Dispatchers.IO) {
-            GlafiraCoreBackupCoordinator.hasInterruptedRestore(context)
+        val (found, unmarked) = withContext(Dispatchers.IO) {
+            GlafiraCoreBackupCoordinator.hasInterruptedRestore(context) to
+                GlafiraCoreBackupCoordinator.hasUnmarkedRollbackJournal(context)
         }
-        if (recoveryStateRevision == revisionAtStart) interruptedRestore = found
+        if (recoveryStateRevision == revisionAtStart) {
+            interruptedRestore = found
+            unmarkedRollbackJournal = unmarked
+        }
     }
 
     DisposableEffect(workManager) {
@@ -352,7 +361,7 @@ fun BackupSettingsSection() {
                 ) { Text("Восстановить из файла") }
 
                 if (interruptedRestore) {
-                    if (GlafiraCoreBackupCoordinator.hasUnmarkedRollbackJournal(context)) {
+                    if (unmarkedRollbackJournal) {
                         Text(
                             "Найден неполный журнал без подтверждённого маркера. Автоматически применять его небезопасно. Можно сохранить весь журнал без изменений для ручного разбора и освободить активный путь восстановления.",
                             color = Tx,
@@ -372,10 +381,12 @@ fun BackupSettingsSection() {
                                 try {
                                     withContext(Dispatchers.IO) {
                                         withCoreBackupCoordinator(context) { it.recover(recoveryPassphrase) }
-                                        GlafiraCoreBackupCoordinator.hasInterruptedRestore(context)
-                                    }.also { found ->
+                                        GlafiraCoreBackupCoordinator.hasInterruptedRestore(context) to
+                                            GlafiraCoreBackupCoordinator.hasUnmarkedRollbackJournal(context)
+                                    }.also { (found, unmarked) ->
                                         recoveryStateRevision += 1
                                         interruptedRestore = found
+                                        unmarkedRollbackJournal = unmarked
                                     }
                                     status = "Восстановление и проверка очистки завершены."
                                     val warningPath = restoreCleanupWarning?.substringAfterLast(": ")?.trimEnd('.')
@@ -453,11 +464,13 @@ fun BackupSettingsSection() {
                                         it.preserveUnmarkedRollbackJournalForOwnerReview()
                                     }
                                 }
-                                val found = withContext(Dispatchers.IO) {
-                                    GlafiraCoreBackupCoordinator.hasInterruptedRestore(context)
+                                val (found, unmarked) = withContext(Dispatchers.IO) {
+                                    GlafiraCoreBackupCoordinator.hasInterruptedRestore(context) to
+                                        GlafiraCoreBackupCoordinator.hasUnmarkedRollbackJournal(context)
                                 }
                                 recoveryStateRevision += 1
                                 interruptedRestore = found
+                                unmarkedRollbackJournal = unmarked
                                 status = "Журнал сохранён без изменений: ${preserved.name}. Резервное копирование и восстановление разблокированы."
                             } catch (error: Exception) {
                                 status = "Не удалось сохранить журнал: ${error.message}"
@@ -505,15 +518,20 @@ fun BackupSettingsSection() {
                                 }
                             }
                             val restoreFailure = result.exceptionOrNull()
-                            val refreshedRecoveryState =
-                                restoreFailure is CommittedRestoreCleanupPendingException ||
+                            val (refreshedRecoveryState, refreshedUnmarkedJournal) =
+                                if (restoreFailure is CommittedRestoreCleanupPendingException) {
+                                    true to false
+                                } else {
                                     withContext(Dispatchers.IO) {
-                                        GlafiraCoreBackupCoordinator.hasInterruptedRestore(context)
+                                        GlafiraCoreBackupCoordinator.hasInterruptedRestore(context) to
+                                            GlafiraCoreBackupCoordinator.hasUnmarkedRollbackJournal(context)
                                     }
+                                }
                             // A WorkManager refresh may have started while restore was running.
                             // Advance the generation before publishing the operation's result.
                             recoveryStateRevision += 1
                             interruptedRestore = refreshedRecoveryState
+                            unmarkedRollbackJournal = refreshedUnmarkedJournal
                             status = when (val failure = restoreFailure) {
                                 is CommittedRestoreCleanupPendingException -> {
                                     val leftoverArchiveNotice = failure.leftoverArchivePath?.let {
