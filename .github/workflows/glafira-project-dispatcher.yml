@@ -206,7 +206,7 @@ jobs:
                       else
                         boundary_validation_status=$?
                         if [[ "$boundary_validation_status" -ne 1 ]]; then
-                          boundary_validation_detail="$(tail -n 3 "$boundary_validation_error" 2>/dev/null | cut -c1-512 | tr '\n' ' ' | sed -E 's/(gh[pousr]_[A-Za-z0-9_-]{20,}|github_pat_[A-Za-z0-9_-]{20,}|[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+[^[:space:]]+)/[REDACTED]/g')"
+                          boundary_validation_detail="$(redact_diagnostic "$boundary_validation_error")"
                           printf 'UNKNOWN: GraphQL open-PR boundary response validation failed (jq exit %s). %s\n' \
                             "$boundary_validation_status" "${boundary_validation_detail:-No jq validation stderr was captured.}" >&2
                           exit 1
@@ -217,14 +217,14 @@ jobs:
                       fi
                     else
                       boundary_status=$?
-                      boundary_detail="$(tail -n 3 "$boundary_error" 2>/dev/null | cut -c1-512 | tr '\n' ' ' | sed -E 's/(gh[pousr]_[A-Za-z0-9_-]{20,}|github_pat_[A-Za-z0-9_-]{20,}|[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+[^[:space:]]+)/[REDACTED]/g')"
+                      boundary_detail="$(redact_diagnostic "$boundary_error")"
                       printf 'UNKNOWN: GraphQL open-PR boundary verification failed (exit %s). %s\n' \
                         "$boundary_status" "${boundary_detail:-No boundary-query stderr was captured.}" >&2
                       exit 1
                     fi
                   else
                     projection_status=$?
-                    projection_detail="$(tail -n 3 "$projection_error" 2>/dev/null | cut -c1-512 | tr '\n' ' ' | sed -E 's/(gh[pousr]_[A-Za-z0-9_-]{20,}|github_pat_[A-Za-z0-9_-]{20,}|[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+[^[:space:]]+)/[REDACTED]/g')"
+                    projection_detail="$(redact_diagnostic "$projection_error")"
                     printf 'UNKNOWN: GraphQL open-PR projection failed (jq exit %s). %s\n' \
                       "$projection_status" "${projection_detail:-No jq projection stderr was captured.}" >&2
                     exit 1
@@ -232,21 +232,21 @@ jobs:
                 else
                   count_status=$?
                   if [[ "$count_status" -eq 1 && "$attempt" -eq 1 ]]; then continue; fi
-                  count_detail="$(tail -n 3 "$count_error" 2>/dev/null | cut -c1-512 | tr '\n' ' ' | sed -E 's/(gh[pousr]_[A-Za-z0-9_-]{20,}|github_pat_[A-Za-z0-9_-]{20,}|[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+[^[:space:]]+)/[REDACTED]/g')"
+                  count_detail="$(redact_diagnostic "$count_error")"
                   printf 'UNKNOWN: Cursor-page totalCount did not reconcile across both scans (jq exit %s). %s\n' \
                     "$count_status" "${count_detail:-Inventory counts changed or did not match the returned nodes.}" >&2
                   exit 1
                 fi
               else
                 validation_status=$?
-                validation_detail="$(tail -n 3 "$validation_error" 2>/dev/null | cut -c1-512 | tr '\n' ' ' | sed -E 's/(gh[pousr]_[A-Za-z0-9_-]{20,}|github_pat_[A-Za-z0-9_-]{20,}|[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+[^[:space:]]+)/[REDACTED]/g')"
+                validation_detail="$(redact_diagnostic "$validation_error")"
                 printf 'UNKNOWN: GraphQL open-PR response failed schema/completeness validation (jq exit %s). %s\n' \
                   "$validation_status" "${validation_detail:-No jq validation stderr was captured.}" >&2
                 exit 1
               fi
             else
               graphql_status=$?
-              graphql_detail="$(tail -n 3 "$graphql_error" 2>/dev/null | cut -c1-512 | tr '\n' ' ' | sed -E 's/(gh[pousr]_[A-Za-z0-9_-]{20,}|github_pat_[A-Za-z0-9_-]{20,}|[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+[^[:space:]]+)/[REDACTED]/g')"
+              graphql_detail="$(redact_diagnostic "$graphql_error")"
               printf 'UNKNOWN: GraphQL cursor-based open-PR inventory unavailable (exit %s); REST offset fallback is disabled. %s\n' \
                 "$graphql_status" "${graphql_detail:-No GraphQL stderr was captured.}" >&2
               exit 1
