@@ -379,3 +379,18 @@ A false-green check is never re-labelled PASS. A one-time exception may be used 
 - **Acceptance:** complete state/screen/control inventory; no trust based on device name or arbitrary LAN endpoint; SAS comparison and ephemeral QR/manual-code proof are displayed only in the controlled owner-approved enrollment flow; no reusable credentials or secrets are logged or persisted; distinct paired/connected/offline/pending/revoked states; independent review and owner approval. This design does not establish live LAN/two-PC acceptance.
 - **Out of scope:** TLS, cryptography, protocol, permissions, runtime, database/schema, Android HTTPS server, Hub authority and security-policy changes.
 - **Lifecycle:** PR #801 merged successfully at `995c143c252fc93454c45c646af18a0657c9235e`; W08 READY → RESERVED is now recorded against that exact merge SHA. Design-file editing remains blocked until a separate exact post-merge Main/path pin authorizes the exclusive future deliverable.
+
+
+## 16. Windows Agent subordinate-worker UX — GLAFIRA-S000-W09
+
+- **Task:** `1.8.1.1.1` — Subordinate worker consent, operation and diagnostics UX.
+- **Subtask:** `1.8.1.1.1.1` — Tray status, task progress, pause/revoke and resource screens.
+- **Executable leaf:** `1.8.1.1.1.1.1` — `docs/design/WINDOWS_AGENT_UX.md`; Work Item `GLAFIRA-S000-W09`; tracker issue #676.
+- **Owner authorization:** explicit one-time owner permission on 2026-12-01 to activate W09, refresh the WBS registration against current Main and pin the exclusive design path.
+- **Exact Main/path pin:** `70879b2e5063e44930152b2c1ebb4d91553b4c7`; branch `docs/windows-agent-ux-one-time-pin-20261201`; exclusive path `docs/design/WINDOWS_AGENT_UX.md` only.
+- **Accountable executor / reviewer:** GLAFIRA coordinator / independent Proofline review; owner acceptance remains separate.
+- **Scope:** subordinate Windows Agent UX inside the existing Windows Hub UI only. The Agent remains a worker, not Core or Hub coordinator. Specify enrollment/consent, identity/fingerprint/scopes, connected/idle/running/paused/error/revoked states, progress, resource limits, diagnostics and safe recovery.
+- **Dependencies:** #123 Hub enrollment/coordinator contract and #76 Agent service/heartbeat/task runtime. No separate Agent app/window; no Agent source, protocol, database, permissions, cryptography, scheduler or runtime changes.
+- **Visual direction:** ICQ 2003 + restrained Apple/macOS polish; mandatory ICQ flower. Shared visual token values remain provisional pending #679.
+- **Acceptance:** complete tray and detailed status-window flows; status colors are evidence-based (green only authenticated connected/healthy, gray paused/stopped/disconnected/not checked, red explicit error/revocation/auth failure); no generic shell or unrestricted filesystem access implied; no silent compute/data access; keyboard, screen-reader, focus, high-contrast and compact-tray behavior documented; independent review and owner acceptance.
+- **Status:** IN_PROGRESS under one-time owner authorization. Existing WBS reservation PR #837 remains open as historical review candidate; this branch is the exact-current-Main path-pin refresh. No PR, tests, Docs CI, build or merge is claimed.
