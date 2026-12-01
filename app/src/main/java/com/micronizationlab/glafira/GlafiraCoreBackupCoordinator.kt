@@ -4,6 +4,7 @@ import android.content.Context
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.nio.file.DirectoryIteratorException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.StandardCopyOption
@@ -231,8 +232,19 @@ class GlafiraCoreBackupCoordinator internal constructor(
             file.name.startsWith("glafira-rollback-recovery-") && file.name.endsWith(".tmp")
         } ?: throw IOException("Could not inspect cache directory for stale decrypted rollback snapshots.")
         stale.forEach { file ->
-            check(!file.exists() || file.delete()) {
-                "Не удалось удалить временный расшифрованный снимок; Core остаётся заблокирован."
+            val path = file.toPath()
+            val exists = Files.exists(path, LinkOption.NOFOLLOW_LINKS)
+            val absent = Files.notExists(path, LinkOption.NOFOLLOW_LINKS)
+            if (!exists && !absent) {
+                throw IOException("Cannot determine stale rollback snapshot state; Core remains blocked.")
+            }
+            if (exists) {
+                if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) || Files.isSymbolicLink(path)) {
+                    throw IOException("Unsafe stale rollback snapshot path was preserved; Core remains blocked.")
+                }
+                if (!Files.deleteIfExists(path)) {
+                    throw IOException("Could not remove stale decrypted rollback snapshot; Core remains blocked.")
+                }
             }
         }
     }
@@ -483,13 +495,17 @@ class GlafiraCoreBackupCoordinator internal constructor(
                     Files.newDirectoryStream(journalPath).use { entries -> entries.iterator().hasNext() }
                 } catch (_: IOException) {
                     return true
+                } catch (_: DirectoryIteratorException) {
+                    return true
                 }
                 if (hasEntries) return true
             }
             val stale = app.cacheDir.listFiles { file ->
                 file.name.startsWith("glafira-rollback-recovery-") && file.name.endsWith(".tmp")
-            }.orEmpty()
-            return stale.any { Files.exists(it.toPath(), LinkOption.NOFOLLOW_LINKS) && !it.delete() }
+            } ?: return true
+            // Any stale path, including a dangling symlink, requires explicit recovery.
+            // The probe is read-only; only the recovery action may remove verified regular files.
+            return stale.isNotEmpty()
         }
     }
 }
