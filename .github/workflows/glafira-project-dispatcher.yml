@@ -86,14 +86,14 @@ jobs:
           jq -r -L "$RUNNER_TEMP" --slurpfile runs "$normalized_runs" '
             include "dispatcher-run-evidence";
             def clean_title:
-              (.title // "")
+              (.title // "") | tostring
               | gsub("https?://[^ )]+"; "")
               | gsub("[|]"; "/")
               | gsub("[^[:alnum:] _.,:;!?-]"; " ");
             def clean_branch:
-              (.headRefName // "") | gsub("[^[:alnum:] _.,:/-]"; " ");
+              (.headRefName // "") | tostring | gsub("[^[:alnum:] _.,:/-]"; " ");
             def clean_base:
-              (.baseRefName // "main") | gsub("[^[:alnum:] _.,:/-]"; " ");
+              (.baseRefName // "main") | tostring | gsub("[^[:alnum:] _.,:/-]"; " ");
             def clean_workflow_name:
               tostring
               | gsub("https?://[^ )]+"; "")
