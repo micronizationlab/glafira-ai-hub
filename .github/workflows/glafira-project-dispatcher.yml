@@ -99,7 +99,7 @@ jobs:
             }
           }'
           graphql_error="$RUNNER_TEMP/glafira-open-prs-graphql-error.log"
-          if pages="$(gh api graphql --paginate -f query="$query" 2>"$graphql_error")" && jq -s -e 'all(.[]; .data.repository.pullRequests.nodes != null)' >/dev/null <<< "$pages"; then
+          if pages="$(gh api graphql --paginate -f query="$query" 2>"$graphql_error")" && jq -s -e 'length > 0 and all(.[]; (.data.repository.pullRequests.nodes | type) == "array")' >/dev/null <<< "$pages"; then
             jq -s '[
               .[].data.repository.pullRequests.nodes[] |
               {
@@ -118,7 +118,7 @@ jobs:
             exit 0
           else
             graphql_status=$?
-            graphql_detail="$(tail -n 3 "$graphql_error" 2>/dev/null | tr '\n' ' ' | sed -E 's/(gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_-]{20,}|Bearer [^ ]+)/[REDACTED]/g')"
+            graphql_detail="$(tail -n 3 "$graphql_error" 2>/dev/null | tr '\n' ' ' | sed -E 's/(gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_-]{20,}|[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+[^[:space:]]+)/[REDACTED]/g')"
             printf 'UNKNOWN: GraphQL cursor-based open-PR inventory unavailable (exit %s); REST offset fallback is disabled. %s\n' \
               "$graphql_status" "${graphql_detail:-No GraphQL stderr was captured.}" >&2
             exit 1
@@ -346,8 +346,8 @@ jobs:
           [[ -z "$output" ]]
           [[ "$(cat "$tmp/gh-calls.log")" == "graphql" ]]
           grep -Fq "injected GraphQL page two failure" "$tmp/graphql-outage.err"
-          grep -Fq "exit 23" "$tmp/graphql-outage.err"
-          grep -Fq "[REDACTED]" "$tmp/graphql-outage.err"
+          grep -Eq '^UNKNOWN: GraphQL cursor-based open-PR inventory unavailable \(exit 23\);' "$tmp/graphql-outage.err"
+          grep -Fq "injected GraphQL page two failure ([REDACTED] [REDACTED])" "$tmp/graphql-outage.err"
           if grep -Eq 'ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_-]{20,}' "$tmp/graphql-outage.err"; then
             echo "raw synthetic credential reached the sanitized diagnostic" >&2; exit 1
           fi
@@ -459,6 +459,7 @@ jobs:
           reconcile="$RUNNER_TEMP/reconcile-pr-inventory.sh"
           cat > "$tmp/fetch-same-prs.sh" <<'FETCH_SAME'
           #!/usr/bin/env bash
+          set -euo pipefail
           echo invoked >> "$FETCH_CALL_LOG"
           cat "$1"
           FETCH_SAME
@@ -471,6 +472,7 @@ jobs:
           [[ "$reconcile_result" == "UNCHANGED" ]]
           changed_result="$(FETCH_CALL_LOG="$tmp/comparator-fetch-calls.log" bash "$reconcile" "$tmp/large-prs.json" "$tmp/reconcile-changed.json" "$tmp/fetch-same-prs.sh" "$comparator" "$tmp/large-prs-head-delta.json")"
           [[ "$changed_result" == "CHANGED" ]]
+          [[ "$(wc -l < "$tmp/comparator-fetch-calls.log")" -eq 2 ]]
           if bash "$reconcile" "$tmp/large-prs.json" "$tmp/reconcile-fetch-failed.json" "$tmp/fetch-failed-prs.sh" "$comparator" "$tmp/large-prs.json" 2>"$tmp/second-fetch-error.log"; then
             echo "second PR inventory fetch failure was incorrectly accepted" >&2; exit 1
           else
