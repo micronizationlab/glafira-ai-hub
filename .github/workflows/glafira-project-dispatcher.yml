@@ -401,7 +401,7 @@ jobs:
           fi
           assert_probe_diagnostic "$tmp/dispatcher-pipeline-probe.err" "Probe pipeline failure with successful final stage"
           assert_probe_diagnostic "$tmp/dispatcher-pipeline-probe.err" "returned exit 1"
-          if run_probe "command substitution failure" 'value="$(false; printf hidden)"; printf "%s" "$value"' 2>"$tmp/dispatcher-command-substitution-probe.err"; then
+          if run_probe "command substitution failure" 'value=""; value="$(false; printf hidden)"; printf "%s" "$value"' 2>"$tmp/dispatcher-command-substitution-probe.err"; then
             echo "run_probe accepted a failed command substitution followed by a successful command" >&2; exit 1
           else
             probe_status=$?
