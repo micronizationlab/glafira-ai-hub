@@ -466,7 +466,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val rollbackOwnerTempsAbsent = parent.toFile().listFiles { file ->
             file.name.startsWith(".glafira-backup-instrumentation-owner.") && file.name.endsWith(".tmp")
         }.orEmpty().isEmpty()
-        journalAbsent && rollbackOwnerAbsent && rollbackOwnerTempsAbsent
+        return journalAbsent && rollbackOwnerAbsent && rollbackOwnerTempsAbsent
     }
 
     private fun fixtureRootOwnerMarker(root: File): File = File(root, "fixture.owner")
