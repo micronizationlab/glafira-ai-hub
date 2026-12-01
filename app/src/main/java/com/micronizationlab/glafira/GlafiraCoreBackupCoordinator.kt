@@ -455,8 +455,8 @@ class GlafiraCoreBackupCoordinator internal constructor(
             if (!expectedBytes.indices.all { actual[it] == expectedBytes[it] }) return@use false
             when (count - expectedBytes.size) {
                 0 -> true
-                1 -> actual[expectedBytes.size] == '\\n'.code.toByte()
-                2 -> actual[expectedBytes.size] == '\\r'.code.toByte() &&
+                1 -> actual[expectedBytes.size] == '\n'.code.toByte()
+                2 -> actual[expectedBytes.size] == '\r'.code.toByte() &&
                     actual[expectedBytes.size + 1] == '\\n'.code.toByte()
                 else -> false
             }
