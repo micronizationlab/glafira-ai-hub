@@ -66,21 +66,9 @@ internal object BackupFixtureDirectoryOwnership {
     ): File {
         val directory = File(parent, directoryName)
         val reservation = File(parent, reservationName)
-        val reservationTempPattern = Regex(
-            Regex.escape(reservationName) +
-                """\.([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.tmp"""
-        )
-
-        parent.listFiles { file -> reservationTempPattern.matches(file.name) }.orEmpty().forEach { temporary ->
-            val path = temporary.toPath()
-            if (Files.exists(path, LinkOption.NOFOLLOW_LINKS)) {
-                check(Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) && !Files.isSymbolicLink(path)) {
-                    "Refusing to remove a non-file container reservation temp."
-                }
-                check(Files.deleteIfExists(path)) { "Could not remove an interrupted container reservation temp." }
-                syncDirectory(parent)
-            }
-        }
+        // Do not sweep reservation-like names in a caller-owned parent directory.
+        // A temp file is reclaimable only after its exact reservation and owner scope
+        // have been verified; ambiguous leftovers are preserved for inspection.
 
         fun reservedStagingRecord(): Pair<String, String>? {
             val path = reservation.toPath()
@@ -376,11 +364,11 @@ internal class FixtureSharedPreferences(
         check(state == "PREPARED" || state == "PUBLISHED")
         val journal = transactionFile(parent)
         val temporary = File(parent, ".${journal.name}.${UUID.randomUUID()}.tmp")
-        FileOutputStream(temporary, false).use { output ->
-            output.write("$state\n${if (previousExists) "PRESENT" else "ABSENT"}".toByteArray(Charsets.UTF_8))
-            output.fd.sync()
-        }
         try {
+            FileOutputStream(temporary, false).use { output ->
+                output.write("$state\n${if (previousExists) "PRESENT" else "ABSENT"}".toByteArray(Charsets.UTF_8))
+                output.fd.sync()
+            }
             Files.move(temporary.toPath(), journal.toPath(),
                 StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
             syncDirectoryOnDisk(parent)
@@ -502,19 +490,12 @@ internal class FixtureSharedPreferences(
             }
             true
         } catch (_: Exception) {
-            if (transactionPrepared || Files.exists(journal.toPath(), LinkOption.NOFOLLOW_LINKS)) {
-                // A PUBLISHED record is not accepted if its directory sync failed. Put
-                // the durable intent back into rollback mode before attempting recovery.
-                runCatching {
-                    if (Files.exists(journal.toPath(), LinkOption.NOFOLLOW_LINKS)) {
-                        val fields = journal.readLines(Charsets.UTF_8)
-                        if (fields.firstOrNull() == "PUBLISHED" && fields.size == 2) {
-                            publishTransactionRecord(parent, "PREPARED", fields[1] == "PRESENT")
-                        }
-                    }
-                    recoverInterruptedPublication(parent)
-                }
-            } else {
+            if (transactionPrepared) {
+                // Recover only the transaction created by this write. A failure while
+                // finishing an earlier PUBLISHED transaction must never rewrite that
+                // acknowledged commit as PREPARED or roll it back.
+                runCatching { recoverInterruptedPublication(parent) }
+            } else if (!Files.exists(journal.toPath(), LinkOption.NOFOLLOW_LINKS)) {
                 runCatching { Files.deleteIfExists(backup.toPath()) }
             }
             false
