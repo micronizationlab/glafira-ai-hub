@@ -201,6 +201,29 @@ jobs:
                     fi
                     if boundary="$("$gh_bin" api graphql -f query="$boundary_query" 2>"$boundary_error")"; then
                       boundary_validation_error="$tmp/boundary-validation-$attempt.log"
+                      if ! jq -s -e '
+                        length == 1
+                        and (.[0].data.repository.pullRequests.totalCount | type) == "number"
+                        and .[0].data.repository.pullRequests.totalCount >= 0
+                        and .[0].data.repository.pullRequests.totalCount == floor
+                        and (.[0].data.repository.pullRequests.nodes | type) == "array"
+                        and (
+                          if .[0].data.repository.pullRequests.totalCount == 0 then
+                            (.[0].data.repository.pullRequests.nodes | length) == 0
+                          else
+                            (.[0].data.repository.pullRequests.nodes | length) == 1
+                            and (.[0].data.repository.pullRequests.nodes[0].number | type) == "number"
+                            and .[0].data.repository.pullRequests.nodes[0].number >= 1
+                            and .[0].data.repository.pullRequests.nodes[0].number == (.[0].data.repository.pullRequests.nodes[0].number | floor)
+                          end
+                        )
+                      ' >/dev/null 2>"$boundary_validation_error" <<< "$boundary"; then
+                        boundary_validation_status=$?
+                        boundary_validation_detail="$(redact_diagnostic "$boundary_validation_error")"
+                        printf 'UNKNOWN: GraphQL open-PR boundary response is malformed (jq exit %s). %s\\n' \\
+                          "$boundary_validation_status" "${boundary_validation_detail:-Boundary response failed schema validation.}" >&2
+                        exit 1
+                      fi
                       if jq -s -e --argjson total "$expected_total" --argjson boundary "$expected_boundary" '
                         length == 1
                         and .[0].data.repository.pullRequests.totalCount == $total
