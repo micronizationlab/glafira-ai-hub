@@ -471,8 +471,27 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         }
     }
 
-    private fun rollbackJournalPathPresent(journal: File): Boolean =
-        Files.exists(journal.toPath(), LinkOption.NOFOLLOW_LINKS)
+    private fun rollbackJournalDirectoryPresent(journal: File): Boolean {
+        val path = journal.toPath()
+        val exists = Files.exists(path, LinkOption.NOFOLLOW_LINKS)
+        val absent = Files.notExists(path, LinkOption.NOFOLLOW_LINKS)
+        check(exists || absent) { "Cannot determine whether the rollback journal directory exists." }
+        return exists
+    }
+
+    private fun rollbackJournalPathPresent(journal: File): Boolean {
+        val path = journal.toPath()
+        val exists = Files.exists(path, LinkOption.NOFOLLOW_LINKS)
+        val absent = Files.notExists(path, LinkOption.NOFOLLOW_LINKS)
+        check(exists || absent) { "Cannot determine whether the rollback journal exists." }
+        if (absent) return false
+        if (Files.isSymbolicLink(path) || !Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) return true
+        return try {
+            Files.newDirectoryStream(path).use { entries -> entries.iterator().hasNext() }
+        } catch (error: IOException) {
+            throw IOException("Cannot inspect rollback journal contents without following links.", error)
+        }
+    }
 
     @Suppress("UNCHECKED_CAST")
     private fun openSecureDirectory(path: Path): SecureDirectoryStream<Path> {
