@@ -379,3 +379,20 @@ A false-green check is never re-labelled PASS. A one-time exception may be used 
 - **Acceptance:** complete state/screen/control inventory; no trust based on device name or arbitrary LAN endpoint; SAS comparison and ephemeral QR/manual-code proof are displayed only in the controlled owner-approved enrollment flow; no reusable credentials or secrets are logged or persisted; distinct paired/connected/offline/pending/revoked states; independent review and owner approval. This design does not establish live LAN/two-PC acceptance.
 - **Out of scope:** TLS, cryptography, protocol, permissions, runtime, database/schema, Android HTTPS server, Hub authority and security-policy changes.
 - **Lifecycle:** PR #801 merged successfully at `995c143c252fc93454c45c646af18a0657c9235e`; W08 READY → RESERVED is now recorded against that exact merge SHA. Design-file editing remains blocked until a separate exact post-merge Main/path pin authorizes the exclusive future deliverable.
+
+
+## 18. iOS ↔ Windows Hub Core-peer pairing follow-up — GLAFIRA-S000-W14
+
+- **Task:** `1.6.1` — iOS Core-peer enrollment and authenticated Hub interoperability.
+- **Subtask:** `1.6.1.1` — Align iOS pairing client/UI with the authoritative versioned Desktop Hub peer-enrollment contract.
+- **Work package:** `1.6.1.1.1` — Contract fixtures, state handling, credential import and revocation.
+- **Acceptance package:** `1.6.1.1.1.1` — Cross-platform contract and iOS client regression coverage.
+- **Executable leaf:** `1.6.1.1.1.1.1` — iOS ↔ Desktop Hub Core-peer pairing; Work Item `GLAFIRA-S000-W14`; issue #392.
+- **Owner authorization:** one-time owner authorization on 2026-12-01 to register the follow-up WBS after merged #838/#851 and separate remaining pairing comments.
+- **Dependencies:** #123 authoritative Windows Hub Core-peer enrollment contract and route/schema; #366 trusted peer identity/key epoch/revocation source; #381 owner-generation fencing. Windows Agent enrollment route and credentials must remain separate.
+- **Exclusive future paths after dependency resolution:** `ios/GlafiraBridgeKit/Sources/GlafiraBridgeKit/BridgeHTTPSClient.swift`; `ios/GlafiraBridgeKit/Sources/GlafiraBridgeKit/BridgePairingView.swift`; new focused iOS contract tests under `ios/GlafiraBridgeKit/Tests/GlafiraBridgeKitTests/`; shared versioned fixtures only at the exact path established by #123. Existing #838 persistence files are not re-reserved by this leaf.
+- **Current status:** BLOCKED on #123's authoritative peer-enrollment contract. Do not merely change `/bridge/v1/pairing` to `/bridge/v1/pair`; that route is Agent enrollment with different semantics. Do not introduce Android HTTPS server or reuse Agent credentials.
+- **Procedure:** (1) wait for #123 to commit the distinct Core-peer route/schema and owner-approval semantics; (2) pin exact route, status codes, state resource, invitation nonce/expiry, TLS pin, peer key/epoch, credential envelope, scopes and revoke behavior; (3) create shared golden fixtures; (4) align Swift client and pairing UI; (5) add accepted/pending/rejected/expired/replayed/wrong-pin/revoked/import-failure tests; (6) test lost POST acknowledgement reconciliation by stable pairing ID; (7) run iOS tests/simulator and cross-platform fixtures when owner authorizes checks; (8) demonstrate real LAN pairing/revocation before end-to-end acceptance.
+- **Acceptance:** iOS and Desktop use the same Core-peer protocol; Agent enrollment remains distinct; no credential is released before explicit owner approval; pinned TLS and peer identity/key epoch are verified; replay/expiry/revocation fail closed; reconnect after Hub restart works; physical LAN round-trip is separately evidenced.
+- **No-go boundaries:** no automatic ownership transfer, no trust in caller-supplied public keys, no trust-on-first-use, no Android HTTPS host, no Agent credential reuse, no secret logging, no protocol guessing.
+- **Status lifecycle:** BLOCKED until #123's contract is merged and exact Main/path pin is recorded; then resume through the ordinary WBS lifecycle. This one-time authorization registers the task only and does not waive the dependency.
