@@ -429,14 +429,9 @@ internal class FixtureSharedPreferences(
             syncDirectory(parent)
             true
         } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
-            try {
-                Files.move(temporary.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
-                replacementPublished = true
-                syncDirectory(parent)
-                true
-            } catch (_: Exception) {
-                false
-            }
+            // Do not fall back to a non-atomic replacement: it cannot preserve the
+            // last committed snapshot if the process is interrupted during publication.
+            false
         } catch (_: Exception) {
             if (replacementPublished) {
                 // A directory-sync failure happens after the rename. Restore the exact
