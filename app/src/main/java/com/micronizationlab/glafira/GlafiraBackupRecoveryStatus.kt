@@ -195,37 +195,43 @@ internal object GlafiraBackupRecoveryStatus {
     }
 
     /** Fast fail-closed gate for a caller already holding GlafiraFileMaintenance's exclusive lease. */
-    fun hasInterruptedRestoreFast(context: Context): Boolean = try {
-        val app = context.applicationContext
-        val journalPath = File(app.noBackupFilesDir, JOURNAL_DIRECTORY).toPath()
-        if (recoveryPathExistsNoFollow(journalPath)) return true
-        if (isParentDirectorySyncPending(app) || isSnapshotParentDirectorySyncPending(app)) return true
-        val portableSnapshot = File(app.filesDir, PORTABLE_SNAPSHOT_DIRECTORY).toPath()
-        val snapshotKey = portableSnapshot.toAbsolutePath().normalize().toString()
-        synchronized(snapshotOwnershipLock) {
-            val activeFileKey = activePortableSnapshotFileKeys[snapshotKey]
-            if (activeFileKey == null) {
-                recoveryPathExistsNoFollow(portableSnapshot)
-            } else if (activePortableSnapshotCleanupKeys.contains(snapshotKey) &&
-                !recoveryPathExistsNoFollow(portableSnapshot)
-            ) {
-                false
-            } else if (!recoveryPathExistsNoFollow(portableSnapshot) ||
-                Files.isSymbolicLink(portableSnapshot) ||
-                !Files.isDirectory(portableSnapshot, LinkOption.NOFOLLOW_LINKS)
-            ) {
+    fun hasInterruptedRestoreFast(context: Context): Boolean {
+        return try {
+            val app = context.applicationContext
+            val journalPath = File(app.noBackupFilesDir, JOURNAL_DIRECTORY).toPath()
+            if (recoveryPathExistsNoFollow(journalPath)) {
+                true
+            } else if (isParentDirectorySyncPending(app) || isSnapshotParentDirectorySyncPending(app)) {
                 true
             } else {
-                val actualFileKey = Files.readAttributes(
-                    portableSnapshot,
-                    BasicFileAttributes::class.java,
-                    LinkOption.NOFOLLOW_LINKS
-                ).fileKey()?.toString()
-                actualFileKey != activeFileKey
+                val portableSnapshot = File(app.filesDir, PORTABLE_SNAPSHOT_DIRECTORY).toPath()
+                val snapshotKey = portableSnapshot.toAbsolutePath().normalize().toString()
+                synchronized(snapshotOwnershipLock) {
+                    val activeFileKey = activePortableSnapshotFileKeys[snapshotKey]
+                    if (activeFileKey == null) {
+                        recoveryPathExistsNoFollow(portableSnapshot)
+                    } else if (activePortableSnapshotCleanupKeys.contains(snapshotKey) &&
+                        !recoveryPathExistsNoFollow(portableSnapshot)
+                    ) {
+                        false
+                    } else if (!recoveryPathExistsNoFollow(portableSnapshot) ||
+                        Files.isSymbolicLink(portableSnapshot) ||
+                        !Files.isDirectory(portableSnapshot, LinkOption.NOFOLLOW_LINKS)
+                    ) {
+                        true
+                    } else {
+                        val actualFileKey = Files.readAttributes(
+                            portableSnapshot,
+                            BasicFileAttributes::class.java,
+                            LinkOption.NOFOLLOW_LINKS
+                        ).fileKey()?.toString()
+                        actualFileKey != activeFileKey
+                    }
+                }
             }
+        } catch (_: Exception) {
+            true
         }
-    } catch (_: Exception) {
-        true
     }
 
     fun hasInterruptedRestore(context: Context): Boolean {
