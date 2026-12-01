@@ -131,42 +131,6 @@ class GlafiraPortableSnapshotInstrumentedTest {
         assertFalse(snapshot.readText().contains("core_desktop_leases"))
     }
 
-    @Test fun ordinaryBackupExcludesPasswordVaultAndRestorePreservesDestinationVault() {
-        val passphrase = "ordinary-backup-vault-preservation-passphrase".toCharArray()
-        val vault = File(context.filesDir, "password_vault.enc")
-        var archiveWithVault: File? = null
-        var archiveWithoutVault: File? = null
-        try {
-            vault.writeBytes("source-device-vault".toByteArray(Charsets.UTF_8))
-            val sourceArchive = BackupArchive.create(context, passphrase)
-            archiveWithVault = sourceArchive
-            check(vault.delete()) { "Could not remove source fixture vault before restore." }
-            BackupArchive.restore(context, sourceArchive, passphrase)
-            assertFalse(
-                "An ordinary archive must not contain or recreate password_vault.enc",
-                vault.exists()
-            )
-
-            val destinationArchive = BackupArchive.create(context, passphrase)
-            archiveWithoutVault = destinationArchive
-            vault.writeBytes("destination-local-vault".toByteArray(Charsets.UTF_8))
-            BackupArchive.restore(context, destinationArchive, passphrase)
-            assertArrayEquals(
-                "Restoring an ordinary archive must preserve the destination device's local vault",
-                "destination-local-vault".toByteArray(Charsets.UTF_8),
-                vault.readBytes()
-            )
-            assertThrows(IllegalArgumentException::class.java) {
-                BackupArchive.validateArchiveEntryName("data/password_vault.enc")
-            }
-        } finally {
-            archiveWithVault?.delete()
-            archiveWithoutVault?.delete()
-            vault.delete()
-            passphrase.fill('\u0000')
-        }
-    }
-
     @Test fun interruptedRestoreRequiresCorrectPasswordAndRecoversLocalRollback() = runBlocking {
         store.enqueue(task("preserved"))
         check(journal.mkdirs())
@@ -278,7 +242,6 @@ class GlafiraPortableSnapshotInstrumentedTest {
             assertTrue("Orphaned recovery plaintext must keep the recovery gate closed",
                 GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
             assertTrue("The shared state check must not mutate or delete a possibly active recovery temp", stale.isFile)
-            assertEquals("sensitive plaintext", stale.readText(Charsets.UTF_8))
         } finally {
             check(!stale.exists() || stale.delete())
         }

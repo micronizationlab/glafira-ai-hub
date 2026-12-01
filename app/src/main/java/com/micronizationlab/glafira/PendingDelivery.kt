@@ -68,15 +68,29 @@ internal fun markPendingCancellationUncertain(store: PendingMessageStore, operat
     }
 }
 
-internal suspend fun executePendingMessage(context: Context, pending: PendingMessage, prompt: String) {
-    if (isPendingDispatchBlocked(context)) return
-    val connectivity = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
-    val capabilities = connectivity?.getNetworkCapabilities(connectivity.activeNetwork)
-    // A disconnected phone keeps the outbox durable without exhausting provider retry attempts.
-    if (capabilities?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) != true ||
-        !capabilities.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)) return
+internal suspend fun executePendingMessage(
+    context: Context,
+    pending: PendingMessage,
+    prompt: String,
+    networkAvailableProvider: (Context) -> Boolean = { app -> hasValidatedInternet(app) },
+    claimPending: suspend (PendingMessageStore, String) -> PendingMessage? = { store, operationId ->
+        withContext(Dispatchers.IO) { store.claim(operationId) }
+    },
+    networkCheckPassed: Boolean = false,
+    recoveryCheckPassed: Boolean = false
+) {
+    // Check connectivity before a full filesystem recovery scan for direct/offline dispatch.
+    if (!networkCheckPassed) {
+        if (!networkAvailableProvider(context)) return
+    }
+    val recoveryBlocked = if (recoveryCheckPassed) {
+        GlafiraBackupRecoveryStatus.hasInterruptedRestoreFast(context)
+    } else {
+        isPendingDispatchBlocked(context)
+    }
+    if (recoveryBlocked) return
     val store = PendingMessageStore(context.filesDir)
-    val claimed = withContext(Dispatchers.IO) { store.claim(pending.id) } ?: return
+    val claimed = claimPending(store, pending.id) ?: return
     try {
         val history = withContext(Dispatchers.IO) { appendPendingUserMessage(context, claimed) }
         val provider = runCatching { ProviderId.valueOf(claimed.providerId) }.getOrDefault(ProviderId.GIGACHAT)
@@ -123,26 +137,51 @@ private fun appendPartialResult(context: Context, message: PendingMessage) {
 }
 
 internal suspend fun replayPendingMessages(context: Context) {
-    if (isPendingDispatchBlocked(context)) return
     val store = PendingMessageStore(context.filesDir)
     val queue = withContext(Dispatchers.IO) { store.all() }
+    if (queue.isEmpty()) return
+    val now = System.currentTimeMillis()
+    val hasLocalResults = queue.any {
+        (it.state == PendingDeliveryState.UNCERTAIN && it.result != null) ||
+            it.state == PendingDeliveryState.RESULT_READY
+    }
+    val hasDueQueued = queue.any {
+        it.state == PendingDeliveryState.QUEUED && it.nextAttemptAt <= now
+    }
+    // An offline poll with only queued work must not scan the recovery tree.
+    val networkAvailable = hasDueQueued && hasValidatedInternet(context)
+    if (!hasLocalResults && !networkAvailable) return
+    // One full probe per online/local-result poll; dispatchLock prevents restore while replay runs.
+    if (isPendingDispatchBlocked(context)) return
     queue.forEach { message ->
         if (message.state == PendingDeliveryState.UNCERTAIN && message.result != null) {
             withContext(Dispatchers.IO) { appendPartialResult(context, message) }
         } else if (message.state == PendingDeliveryState.RESULT_READY) {
             withContext(Dispatchers.IO) { deliverSavedResult(context, message) }
-        } else if (message.state == PendingDeliveryState.QUEUED && message.nextAttemptAt <= System.currentTimeMillis()) {
+        } else if (networkAvailable && message.state == PendingDeliveryState.QUEUED && message.nextAttemptAt <= now) {
             val prompt = when (message.agentName) {
                 "ГЛАФИРА" -> "Ты — Глафира, главный координатор проектов. Помогай структурировать задачи и управлять проектами."
                 "АНАЛИТИК" -> "Ты — Аналитик. Глубоко анализируй данные, находи закономерности и давай объективные выводы."
                 "ПРОГРАММИСТ" -> "Ты — Программист. Пиши код, находи ошибки и предлагай архитектурные решения."
                 else -> "Ты — помощник. Отвечай по делу на русском языке."
             }
-            executePendingMessage(context, message, prompt)
+            executePendingMessage(
+                context,
+                message,
+                prompt,
+                recoveryCheckPassed = true
+            )
         }
     }
 }
 
+private fun hasValidatedInternet(context: Context): Boolean {
+    val connectivity = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+    val capabilities = connectivity?.getNetworkCapabilities(connectivity.activeNetwork)
+    return capabilities?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true &&
+        capabilities.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+}
+
 /** A process may have died between restore commit phases; no remote operation may use that snapshot. */
 internal fun isPendingDispatchBlocked(context: Context): Boolean =
-    GlafiraCoreBackupCoordinator.hasInterruptedRestore(context)
+    GlafiraBackupRecoveryStatus.hasInterruptedRestore(context)
