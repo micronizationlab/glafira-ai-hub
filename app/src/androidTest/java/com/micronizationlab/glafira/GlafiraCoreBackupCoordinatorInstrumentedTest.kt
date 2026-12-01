@@ -2163,6 +2163,36 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
+    fun committedCleanupRejectsSymlinkedPendingMarkerBeforeDeletingRollbackEvidence() = runBlocking {
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal").apply { check(mkdirs()) }
+        val committed = File(journal, "restore.committed").apply {
+            writeText("GLAFIRA_RESTORE_COMMITTED_V1", Charsets.UTF_8)
+        }
+        val database = File(journal, "database.db").apply { writeText("rollback-database-must-survive") }
+        val archive = File(journal, "files.glb").apply { writeText("rollback-archive-must-survive") }
+        val pendingTarget = File(context.cacheDir, "pending-marker-target-$testRunId").apply {
+            writeText("GLAFIRA_RESTORE_ROLLBACK_V3", Charsets.UTF_8)
+        }
+        val pending = File(journal, "restore.pending")
+        val passphrase = "GLAFIRA-symlinked-pending-marker".toCharArray()
+        try {
+            Files.createSymbolicLink(pending.toPath(), pendingTarget.toPath())
+            assertThrows(IOException::class.java) {
+                runBlocking { isolatedCoordinator().recover(passphrase) }
+            }
+            assertTrue("Rollback database remains until pending marker is validated", database.isFile)
+            assertTrue("Rollback archive remains until pending marker is validated", archive.isFile)
+            assertTrue("Unsafe pending marker remains for diagnosis", Files.isSymbolicLink(pending.toPath()))
+            assertTrue("Committed marker remains for safe retry", committed.isFile)
+        } finally {
+            passphrase.fill(0.toChar())
+            if (journal.exists()) deleteTreeWithoutFollowingLinks(journal.toPath())
+            pendingTarget.delete()
+            File(context.noBackupFilesDir, ".glafira-restore-cleanup.pending").delete()
+        }
+    }
+
+    @Test
     fun committedCleanupDoesNotDeleteAKeyThatCannotAuthenticateTheJournalSnapshot() = runBlocking {
         val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
         val passphrase = "GLAFIRA-wrong-journal-alias".toCharArray()
