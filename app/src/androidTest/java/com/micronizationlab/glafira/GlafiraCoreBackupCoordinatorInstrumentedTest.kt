@@ -401,7 +401,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                     marker.readText(Charsets.UTF_8) == runId
                 ) {
                     check(marker.delete()) { "Could not remove failed published rollback owner marker." }
-                    syncMarkerDirectory(parent)
+                    syncDirectory(parent)
                 }
             } catch (cleanup: Throwable) {
                 error.addSuppressed(cleanup)
@@ -409,7 +409,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             try {
                 if (temporary.exists()) {
                     check(temporary.delete()) { "Could not remove failed temporary owner marker." }
-                    syncMarkerDirectory(parent)
+                    syncDirectory(parent)
                 }
             } catch (cleanup: Throwable) {
                 error.addSuppressed(cleanup)
@@ -446,7 +446,12 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
 
     private fun fixtureRootOwnerMarker(root: File): File = File(root, "fixture.owner")
 
-    private fun writeFixtureRootOwnerMarker(runId: String, root: File, alias: String) {
+    private fun writeFixtureRootOwnerMarker(
+        runId: String,
+        root: File,
+        alias: String,
+        syncDirectory: (File) -> Unit = ::syncMarkerDirectory
+    ) {
         val marker = fixtureRootOwnerMarker(root)
         check(!Files.exists(marker.toPath(), LinkOption.NOFOLLOW_LINKS)) {
             "Fixture root ownership marker already exists."
@@ -459,21 +464,24 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 output.fd.sync()
             }
             Files.move(temporary.toPath(), marker.toPath(), StandardCopyOption.ATOMIC_MOVE)
-            syncMarkerDirectory(root)
+            syncDirectory(root)
         } catch (error: Throwable) {
             try {
                 if (Files.isRegularFile(marker.toPath(), LinkOption.NOFOLLOW_LINKS) &&
                     marker.readText(Charsets.UTF_8) == "$runId\n$alias"
                 ) {
                     check(marker.delete()) { "Could not remove failed published fixture root owner marker." }
-                    syncMarkerDirectory(root)
+                    syncDirectory(root)
                 }
             } catch (cleanup: Throwable) {
                 error.addSuppressed(cleanup)
             }
             try {
-                if (temporary.exists()) check(temporary.delete()) {
-                    "Could not remove failed temporary fixture root owner marker."
+                if (temporary.exists()) {
+                    check(temporary.delete()) {
+                        "Could not remove failed temporary fixture root owner marker."
+                    }
+                    syncDirectory(root)
                 }
             } catch (cleanup: Throwable) {
                 error.addSuppressed(cleanup)
