@@ -1077,7 +1077,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 }
             }
             withOwnedRollbackKey { }
-            if (movedOriginal.exists()) deleteTreeWithoutFollowingLinks(movedOriginal.toPath())
+            // Preserve a displaced original if restoration failed; it contains owner proof.
             source.delete()
             encrypted.delete()
         }
@@ -1123,7 +1123,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 }
             }
             withOwnedRollbackKey { }
-            if (movedOriginal.exists()) deleteTreeWithoutFollowingLinks(movedOriginal.toPath())
+            // Preserve a displaced original if restoration failed; it contains owner proof.
             source.delete()
             encrypted.delete()
         }
