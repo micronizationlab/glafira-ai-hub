@@ -5,7 +5,7 @@ enum class AiRequestOutcome { NOT_SENT, REJECTED, UNKNOWN }
 
 enum class AiProviderErrorCategory {
     NOT_CONFIGURED, UNSUPPORTED, AUTHENTICATION, MODEL_UNAVAILABLE, RATE_LIMIT,
-    NETWORK, TIMEOUT, TLS, PROVIDER, INVALID_RESPONSE
+    NETWORK, TIMEOUT, TLS, PROVIDER, PROVIDER_REFUSAL, INVALID_RESPONSE
 }
 
 data class AiProviderError(
@@ -14,7 +14,9 @@ data class AiProviderError(
     val httpStatus: Int? = null,
     val retryAfterMillis: Long? = null,
     val outcome: AiRequestOutcome = AiRequestOutcome.UNKNOWN,
-    val partialResults: Map<String, String> = emptyMap()
+    val partialResults: Map<String, String> = emptyMap(),
+    val refusingProviderId: String? = null,
+    val providerRefusalReason: String? = null
 ) {
     /** Unknown outcomes are never retried automatically; long/invalid Retry-After also fails closed. */
     val canRetryAutomatically: Boolean
@@ -36,6 +38,16 @@ sealed class AiProviderResult {
 fun AiProviderResult.userText(): String = when (this) {
     is AiProviderResult.Success -> text
     is AiProviderResult.Failure -> buildString {
+        if (error.category == AiProviderErrorCategory.PROVIDER_REFUSAL && !error.refusingProviderId.isNullOrBlank()) {
+            append("Провайдер ")
+            append(error.refusingProviderId)
+            append(" отказал в обработке запроса. Это ограничение провайдера, а не политика GLAFIRA Core.")
+            error.providerRefusalReason?.takeIf { it.isNotBlank() }?.let {
+                append(" Причина, указанная провайдером: ")
+                append(it)
+            }
+            return@buildString
+        }
         append("Ошибка: ")
         append(error.message)
         if (error.outcome == AiRequestOutcome.UNKNOWN) {
@@ -48,6 +60,24 @@ fun AiProviderResult.userText(): String = when (this) {
             })
         }
     }
+}
+
+/**
+ * Detect only explicit first-person refusal statements at the beginning of a provider answer.
+ * Ordinary negative answers and refusals quoted later in the text remain normal answers.
+ */
+internal fun classifyProviderRefusal(providerId: ProviderId, text: String): AiProviderResult {
+    val normalized = text.trimStart()
+    val refusal = Regex("(?is)^(?:(?:i(?:'m| am) sorry[,! ]*)?i (?:cannot|can't|am unable to|won't) (?:help|assist|comply|provide|generate|create)\\\\b|(?:извините[,! ]*)?(?:я не могу|не могу) (?:помочь|содействовать|выполнить|предоставить|создать|сгенерировать)\\\\b)")
+    if (!refusal.containsMatchIn(normalized)) return AiProviderResult.Success(text)
+    val reason = normalized.substringBefore(Regex("[.!?\\\\n]")).trim().take(240)
+    return AiProviderResult.Failure(AiProviderError(
+        category = AiProviderErrorCategory.PROVIDER_REFUSAL,
+        message = "Provider refusal",
+        outcome = AiRequestOutcome.REJECTED,
+        refusingProviderId = providerId.displayName,
+        providerRefusalReason = reason.ifBlank { null }
+    ))
 }
 
 internal fun providerHttpFailure(status: Int, retryAfter: String? = null,
