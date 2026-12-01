@@ -141,8 +141,8 @@ jobs:
           first_pr_page="true"
           seen_pr_cursors_file="$(mktemp "$RUNNER_TEMP/glafira-seen-pr-cursors.XXXXXX")"
           seen_pr_numbers_file="$(mktemp "$RUNNER_TEMP/glafira-seen-pr-numbers.XXXXXX")"
-          printf '%s\\n' '{}' > "$seen_pr_cursors_file"
-          printf '%s\\n' '{}' > "$seen_pr_numbers_file"
+          echo '{}' > "$seen_pr_cursors_file"
+          echo '{}' > "$seen_pr_numbers_file"
           total_page_bytes=0
           max_inventory_bytes=20971520
           pr_page_file="$(mktemp "$RUNNER_TEMP/glafira-pr-page.XXXXXX")"
@@ -207,7 +207,7 @@ jobs:
               and (([.[0].data.repository.pullRequests.nodes[].number] | length) == ([.[0].data.repository.pullRequests.nodes[].number] | unique | length))
             ' >/dev/null 2>"$graphql_validation_error" <<< "$pr_page"; then
               response_detail="$(jq -r '[.errors[]?.message?] | map(select(type == "string")) | join("; ") | .[0:700]' <<< "$pr_page" 2>/dev/null || true)"
-              validation_detail="$(tail -n 3 "$graphql_validation_error" 2>/dev/null || true)"
+              validation_detail="$(tail -c 8192 "$graphql_validation_error" 2>/dev/null || true)"
               response_safe="$(redact_detail "$response_detail" 500)"
               validation_safe="$(redact_detail "$validation_detail" 500)"
               [[ -n "$response_safe$validation_safe" ]] || validation_safe="Malformed or incomplete GraphQL PR page."
@@ -250,7 +250,7 @@ jobs:
                 first_check_page="true"
                 seen_check_cursors_file="$(mktemp "$RUNNER_TEMP/glafira-seen-check-cursors.XXXXXX")"
                 check_page_file="$(mktemp "$RUNNER_TEMP/glafira-check-page.XXXXXX")"
-                printf '%s\\n' '{}' > "$seen_check_cursors_file"
+                echo '{}' > "$seen_check_cursors_file"
                 while [[ "$has_next" == "true" ]]; do
                   : > "$check_page_file"
                   check_page_is_initial="$first_check_page"
@@ -327,7 +327,7 @@ jobs:
                   else
                     jq_status=$?
                     response_detail="$(jq -r '[.errors[]?.message?] | map(select(type == "string")) | join("; ") | .[0:1000]' <<< "$check_page" 2>/dev/null || true)"
-                    validation_detail="$(tail -n 3 "$graphql_check_validation_error" 2>/dev/null || true)"
+                    validation_detail="$(tail -c 8192 "$graphql_check_validation_error" 2>/dev/null || true)"
                     response_safe="$(redact_detail "$response_detail" 500)"
                     validation_safe="$(redact_detail "$validation_detail" 500)"
                     [[ -n "$response_safe$validation_safe" ]] || validation_safe="No GraphQL or jq validation detail was captured."
@@ -337,13 +337,14 @@ jobs:
                   jq -c ' .data.repository.object.statusCheckRollup.contexts.nodes[]?' <<< "$check_page" >> "$contexts_file"
                   has_next="$(jq -r ' .data.repository.object.statusCheckRollup.contexts.pageInfo.hasNextPage // false' <<< "$check_page")"
                   cursor="$(jq -r ' .data.repository.object.statusCheckRollup.contexts.pageInfo.endCursor // empty' <<< "$check_page")"
-                  if [[ "$has_next" == "true" && ( -z "$cursor" || "$(jq -r --arg cursor "$cursor" 'has($cursor)' <<< "$seen_cursors")" == "true" ) ]]; then
+                  if [[ "$has_next" == "true" && ( -z "$cursor" || "$(jq -r --slurpfile seen "$seen_check_cursors_file" --arg cursor "$cursor" '$seen[0] | has($cursor)')" == "true" ) ]]; then
                     echo "UNKNOWN: nested status-check pagination has a missing or repeated cursor for PR #$number." >&2
                     exit 1
                   fi
                 done
-                rm -f -- "$seen_check_cursors_file"
+                rm -f -- "$seen_check_cursors_file" "$check_page_file"
                 seen_check_cursors_file=""
+                check_page_file=""
                 if ! jq -s -e '
                   (map(
                     if .__typename == "CheckRun" then
