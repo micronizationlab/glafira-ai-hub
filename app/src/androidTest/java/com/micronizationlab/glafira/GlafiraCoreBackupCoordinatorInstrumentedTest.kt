@@ -2163,6 +2163,27 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
+    fun recoveryAcceptsCommittedMarkerWithHistoricalCrLfTerminator() = runBlocking {
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal").apply { check(mkdirs()) }
+        val committed = File(journal, "restore.committed").apply {
+            writeText("GLAFIRA_RESTORE_COMMITTED_V1\\r\\n", Charsets.UTF_8)
+        }
+        val passphrase = "GLAFIRA-committed-marker-crlf".toCharArray()
+        try {
+            assertTrue("Committed recovery marker must be visible to startup gating",
+                GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
+            isolatedCoordinator().recover(passphrase)
+            assertFalse("Recovery accepts the bounded CRLF marker and removes the journal", journal.exists())
+            assertFalse("Successful recovery clears the cleanup-pending gate",
+                GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
+            assertFalse(committed.exists())
+        } finally {
+            passphrase.fill(0.toChar())
+            if (journal.exists()) deleteTreeWithoutFollowingLinks(journal.toPath())
+        }
+    }
+
+    @Test
     fun danglingCommittedMarkerSymlinkIsRejectedAndKeepsRecoveryGateVisible() = runBlocking {
         val coordinator = isolatedCoordinator()
         val passphrase = "dangling-committed-marker-link".toCharArray()
