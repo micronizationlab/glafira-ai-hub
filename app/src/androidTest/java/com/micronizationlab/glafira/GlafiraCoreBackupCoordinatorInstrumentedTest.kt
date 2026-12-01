@@ -539,57 +539,90 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         dataDirectory.use { data ->
             data.newDirectoryStream(dataRoot.fileSystem.getPath("cache"), LinkOption.NOFOLLOW_LINKS).use { cache ->
                 cache.newDirectoryStream(fixtureRoot.fileName, LinkOption.NOFOLLOW_LINKS).use { fixture ->
+                    val fixtureKey = fixture.getFileAttributeView(BasicFileAttributeView::class.java)
+                        ?.readAttributes()?.fileKey() ?: throw IOException("Opened fixture directory identity is unavailable.")
+                    val fixtureOwnerName = dataRoot.fileSystem.getPath("fixture.owner")
+                    val fixtureOwnerAttributes = fixture.getFileAttributeView(
+                        fixtureOwnerName, BasicFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS
+                    )?.readAttributes() ?: throw IOException("Fixture owner marker attributes are unavailable.")
+                    check(fixtureOwnerAttributes.isRegularFile && !fixtureOwnerAttributes.isSymbolicLink) {
+                        "Refusing to use a linked fixture owner marker."
+                    }
+                    val fixtureOwnerChannel = fixture.newByteChannel(
+                        fixtureOwnerName, setOf<OpenOption>(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
+                    )
+                    val fixtureOwnerRecord = Channels.newInputStream(fixtureOwnerChannel)
+                        .bufferedReader(Charsets.UTF_8).use { it.readText() }
+                    val expectedAlias = "glafira_test_rollback_" + runId.replace("-", "")
+                    check(fixtureOwnerRecord == "$runId\n$expectedAlias") {
+                        "Opened fixture directory does not carry this run's owner proof."
+                    }
                     fixture.newDirectoryStream(dataRoot.fileSystem.getPath("no-backup"), LinkOption.NOFOLLOW_LINKS).use { noBackup ->
+                        val noBackupKey = noBackup.getFileAttributeView(BasicFileAttributeView::class.java)
+                            ?.readAttributes()?.fileKey() ?: throw IOException("Opened no-backup identity is unavailable.")
                         val ownerName = dataRoot.fileSystem.getPath(ownerMarker.name)
-                        val ownerAttributes = noBackup
-                            .getFileAttributeView(ownerName, BasicFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS)
-                            ?.readAttributes()
-                            ?: throw IOException("Rollback owner marker attributes are unavailable.")
+                        val ownerAttributes = noBackup.getFileAttributeView(
+                            ownerName, BasicFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS
+                        )?.readAttributes() ?: throw IOException("Rollback owner marker attributes are unavailable.")
                         check(ownerAttributes.isRegularFile && !ownerAttributes.isSymbolicLink) {
                             "Refusing to use a linked rollback owner marker."
                         }
                         val ownerChannel = noBackup.newByteChannel(
-                            ownerName,
-                            setOf<OpenOption>(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
+                            ownerName, setOf<OpenOption>(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
                         )
                         val recordedOwner = Channels.newInputStream(ownerChannel)
                             .bufferedReader(Charsets.UTF_8).use { it.readText() }
-                        check(recordedOwner == runId) {
-                            "Refusing to delete a rollback journal owned by another fixture."
-                        }
+                        check(recordedOwner == runId) { "Refusing to delete a rollback journal owned by another fixture." }
 
                         val journalName = dataRoot.fileSystem.getPath("glafira-restore-journal")
                         noBackup.newDirectoryStream(journalName, LinkOption.NOFOLLOW_LINKS).use { journalDirectory ->
-                            val entries = journalDirectory.toList()
+                            val journalKey = journalDirectory.getFileAttributeView(BasicFileAttributeView::class.java)
+                                ?.readAttributes()?.fileKey() ?: throw IOException("Opened journal identity is unavailable.")
+                            val entries = journalDirectory.toList().sortedBy { it.fileName.toString() }
                             val allowedNames = setOf(
-                                "restore.pending",
-                                "restore.pending.tmp",
-                                "restore.committed",
-                                "restore.committed.tmp",
-                                "database.db",
-                                "files.glb"
+                                "restore.pending", "restore.pending.tmp", "restore.committed",
+                                "restore.committed.tmp", "database.db", "files.glb"
                             )
                             for (entry in entries) {
                                 val name = entry.fileName
                                 check(name.toString() in allowedNames) {
                                     "Refusing to delete unexpected rollback journal content: $name"
                                 }
-                                val attributes = journalDirectory
-                                    .getFileAttributeView(name, BasicFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS)
-                                    ?.readAttributes()
-                                    ?: throw IOException("Rollback journal entry attributes are unavailable.")
+                                val attributes = journalDirectory.getFileAttributeView(
+                                    name, BasicFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS
+                                )?.readAttributes() ?: throw IOException("Rollback journal entry attributes are unavailable.")
                                 check(attributes.isRegularFile && !attributes.isSymbolicLink) {
                                     "Refusing to delete a linked or non-file rollback journal entry."
                                 }
                             }
                             for (entry in entries) journalDirectory.deleteFile(entry.fileName)
+                            // Preserve the empty journal directory as retry evidence until the key callback succeeds.
+                            syncMarkerDirectory(journal.toFile())
+                            val currentJournal = noBackup.getFileAttributeView(
+                                journalName, BasicFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS
+                            )?.readAttributes() ?: throw IOException("Rollback journal disappeared before sync.")
+                            check(currentJournal.isDirectory && !currentJournal.isSymbolicLink && currentJournal.fileKey() == journalKey) {
+                                "Rollback journal path was replaced during cleanup."
+                            }
                         }
-                        noBackup.deleteDirectory(journalName)
+                        val fixtureName = dataRoot.fileSystem.getPath(fixtureRoot.fileName.toString())
+                        val currentFixture = cache.getFileAttributeView(
+                            fixtureName, BasicFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS
+                        )?.readAttributes() ?: throw IOException("Fixture root disappeared during cleanup.")
+                        check(currentFixture.isDirectory && currentFixture.fileKey() == fixtureKey) {
+                            "Fixture root was replaced during rollback cleanup."
+                        }
+                        val noBackupName = dataRoot.fileSystem.getPath("no-backup")
+                        val currentNoBackup = fixture.getFileAttributeView(
+                            noBackupName, BasicFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS
+                        )?.readAttributes() ?: throw IOException("No-backup directory disappeared during cleanup.")
+                        check(currentNoBackup.isDirectory && currentNoBackup.fileKey() == noBackupKey) {
+                            "No-backup directory was replaced during rollback cleanup."
+                        }
                     }
                 }
             }
         }
-        syncMarkerDirectory(expectedNoBackupRoot.toFile())
         afterJournalDeletion()
     }
 
