@@ -2173,6 +2173,52 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
+    fun recoveryRejectsMarkerlessNonemptyJournalAndPreservesEvidence() = runBlocking {
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal").apply { check(mkdirs()) }
+        val unknown = File(journal, "unexpected-recovery-state.bin").apply { writeText("must-survive") }
+        val rollbackTemp = File(context.cacheDir, "glafira-rollback-recovery-markerless-$testRunId.tmp")
+            .apply { writeText("temp-must-survive") }
+        val passphrase = "markerless-journal-evidence".toCharArray()
+        try {
+            assertTrue("A nonempty markerless journal must expose owner recovery",
+                GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
+            assertThrows(Exception::class.java) {
+                runBlocking { isolatedCoordinator().recover(passphrase) }
+            }
+            assertTrue("Unknown journal directory remains", journal.isDirectory)
+            assertEquals("must-survive", unknown.readText())
+            assertEquals("temp-must-survive", rollbackTemp.readText())
+        } finally {
+            passphrase.fill(0.toChar())
+            Files.deleteIfExists(rollbackTemp.toPath())
+            if (journal.exists()) check(journal.deleteRecursively())
+        }
+    }
+
+    @Test
+    fun unsupportedPendingMarkerDoesNotDeleteStaleRollbackTemp() = runBlocking {
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal").apply { check(mkdirs()) }
+        File(journal, "restore.pending").writeText("UNSUPPORTED_ROLLBACK_VERSION")
+        File(journal, "database.db").writeText("encrypted-fixture-placeholder")
+        File(journal, "files.glb").writeText("encrypted-fixture-placeholder")
+        val rollbackTemp = File(context.cacheDir, "glafira-rollback-recovery-unsupported-$testRunId.tmp")
+            .apply { writeText("temp-must-survive") }
+        val passphrase = "unsupported-pending-marker".toCharArray()
+        try {
+            assertTrue(GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
+            assertThrows(IllegalArgumentException::class.java) {
+                runBlocking { isolatedCoordinator().recover(passphrase) }
+            }
+            assertEquals("temp-must-survive", rollbackTemp.readText())
+            assertEquals("UNSUPPORTED_ROLLBACK_VERSION", File(journal, "restore.pending").readText())
+        } finally {
+            passphrase.fill(0.toChar())
+            Files.deleteIfExists(rollbackTemp.toPath())
+            if (journal.exists()) check(journal.deleteRecursively())
+        }
+    }
+
+    @Test
     fun committedCleanupFsyncsFilesDirectoryOnlyOnceAcrossRecoveryRetry() = runBlocking {
         val journal = File(context.noBackupFilesDir, "glafira-restore-journal").apply { check(mkdirs()) }
         val pending = File(journal, "restore.pending").apply { writeText("GLAFIRA_RESTORE_ROLLBACK_V3") }
