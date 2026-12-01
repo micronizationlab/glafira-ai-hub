@@ -58,6 +58,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         var failNoBackupParentSyncCount = 0
         var injectUnexpectedStagingFileOnCleanup = false
         var injectUnexpectedStagingFileOnBackupFinalization = false
+        var requirePlaintextExportAbsentAtSnapshotSync = false
+        var plaintextExportAbsentAtSnapshotSync = false
         var partialCommittedMarkerTempDeleted = 0
         var completeCommittedMarkerTempSynced = 0
         var committedMarkerDirectorySyncCompleted = false
@@ -99,6 +101,11 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         override fun beforeDirectorySync(directory: File) {
             if (directory.absoluteFile == File(context.filesDir, ".glafira-core-snapshot").absoluteFile) {
                 stagingDirectorySyncCalls++
+                if (requirePlaintextExportAbsentAtSnapshotSync) {
+                    requirePlaintextExportAbsentAtSnapshotSync = false
+                    plaintextExportAbsentAtSnapshotSync =
+                        !File(directory, "core-portable-v2.json").exists()
+                }
                 if (injectUnexpectedStagingFileOnBackupFinalization) {
                     injectUnexpectedStagingFileOnBackupFinalization = false
                     File(directory, "unexpected-during-backup-finalization.tmp")
@@ -2511,7 +2518,10 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             assertTrue("Rollback archive is retained while cleanup is interrupted", archive.exists())
             assertTrue("Plaintext export remains until committed cleanup can run", plaintextExport.exists())
 
+            fixtureRuntimeHooks.requirePlaintextExportAbsentAtSnapshotSync = true
             isolatedCoordinator().recover(passphrase)
+            assertTrue("Plaintext export is absent before the staging-directory fsync",
+                fixtureRuntimeHooks.plaintextExportAbsentAtSnapshotSync)
             assertTrue("Unexpected staging data remains available for owner inspection", unexpectedStagingData.isFile)
             assertEquals("must-survive", unexpectedStagingData.readText())
             assertFalse("Known plaintext export is deleted even when unrelated staging data exists", plaintextExport.exists())
