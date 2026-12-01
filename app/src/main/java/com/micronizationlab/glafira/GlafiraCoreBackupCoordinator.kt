@@ -14,6 +14,7 @@ internal interface GlafiraBackupRuntimeHooks {
     suspend fun <T> withPaused(block: () -> T): T
     fun pauseForRestore(context: Context)
     fun beforeCommittedJournalCleanup()
+    fun beforeRollbackJournalReservation() = Unit
     fun beforeDirectorySync(directory: File) = Unit
     fun afterDirectorySync(directory: File) = Unit
 }
@@ -215,6 +216,7 @@ class GlafiraCoreBackupCoordinator internal constructor(
             // createDirectory is guaranteed not to replace a concurrently-created empty directory.
             // If a crash occurs during publication, the markerless partial journal is preserved
             // and offered to the owner for explicit quarantine rather than silently discarded.
+            runtimeHooks.beforeRollbackJournalReservation()
             Files.createDirectory(journalPath)
             Files.move(stagedDatabase.toPath(), safetyDatabase.toPath())
             Files.move(stagedArchive.toPath(), safetyArchive.toPath())
