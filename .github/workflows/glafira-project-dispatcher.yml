@@ -661,6 +661,28 @@ jobs:
             echo "jq validation failure was misreported as a GraphQL transport failure" >&2; exit 1
           fi
 
+          # A malformed boundary number must never confirm a complete inventory.
+          cat > "$tmp/fake-bin/gh" <<'GH_BAD_BOUNDARY'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          if [[ "$1" == "api" && "$2" == "graphql" && "$3" == "--paginate" ]]; then
+            printf '%s\n' '{"data":{"repository":{"pullRequests":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":1,"title":"one","headRefName":"a","headRefOid":"head-a","baseRefOid":"base-a","isDraft":false,"url":"https://example.test/1","headRef":{"target":{"oid":"head-a","statusCheckRollup":{"contexts":{"nodes":[]}}}}}]}}}}'
+            exit 0
+          elif [[ "$1" == "api" && "$2" == "graphql" && "$3" == "-f" ]]; then
+            printf '%s\n' '{"data":{"repository":{"pullRequests":{"totalCount":1,"nodes":[{"number":"1"}]}}}}'
+            exit 0
+          fi
+          exit 99
+          GH_BAD_BOUNDARY
+          chmod +x "$tmp/fake-bin/gh"
+          if bad_boundary="$(GLAFIRA_GH_BIN="$tmp/fake-bin/gh" env -u 'BASH_FUNC_gh%%' PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub 2>"$tmp/bad-boundary.err")"; then
+            echo "string PR number incorrectly confirmed GraphQL boundary" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          [[ -z "$bad_boundary" ]]
+          grep -Fq "Open-PR inventory boundary changed during both cursor scans" "$tmp/bad-boundary.err"
+
           # A new PR inserted ahead of the cursor during the first scan changes the
           # stable boundary; the complete inventory must be retried and include it.
           cat > "$tmp/fake-bin/gh" <<'GH_STABLE'
