@@ -745,6 +745,22 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
+    fun orphanSweepPreservesStagingFixtureDirectoryWithoutOwnerRecord() {
+        val runId = UUID.randomUUID().toString()
+        val root = File(ensureFixtureRootContainer(), ".glafira-backup-test-staging-$runId")
+        assertTrue(root.mkdir())
+        val payload = File(root, "unowned-staging-payload.txt")
+        payload.writeText("must be preserved")
+        try {
+            cleanupOwnedLeftoverRollbackFixture()
+            assertTrue("A staging directory without its post-mkdir owner record is ambiguous", root.isDirectory)
+            assertEquals("must be preserved", payload.readText())
+        } finally {
+            deleteTreeWithoutFollowingLinks(root.toPath())
+        }
+    }
+
+    @Test
     fun sharedContainerReservationPreservesPreexistingStagingWithoutOwnerEvidence() {
         val parent = appContext.cacheDir
         val suffix = UUID.randomUUID().toString()
