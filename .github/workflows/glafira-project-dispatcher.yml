@@ -99,11 +99,6 @@ jobs:
                 pageInfo { hasNextPage endCursor }
                 nodes {
                   number state title headRefName headRefOid baseRefOid isDraft url
-                  statusCheckRollup { contexts(first: 100) { pageInfo { hasNextPage endCursor } nodes {
-                    __typename
-                    ... on CheckRun { databaseId name status conclusion detailsUrl }
-                    ... on StatusContext { context state targetUrl }
-                  } } }
                 }
               }
             }
@@ -145,36 +140,6 @@ jobs:
                   and (.headRefOid | type) == "string" and .headRefOid != ""
                   and (.baseRefOid | type) == "string" and .baseRefOid != ""
                   and (.isDraft | type) == "boolean"
-                  and (
-                    if .statusCheckRollup == null then true
-                    else
-                      (.statusCheckRollup.contexts.nodes | type) == "array"
-                      and all(.statusCheckRollup.contexts.nodes[];
-                        type == "object"
-                        and (
-                          (.__typename == "CheckRun"
-                            and (.databaseId | type) == "number"
-                            and (.name | type) == "string" and .name != ""
-                            and (.status | type) == "string"
-                            and (.conclusion == null or (.conclusion | type) == "string")
-                            and (.detailsUrl == null or (.detailsUrl | type) == "string"))
-                          or
-                          (.__typename == "StatusContext"
-                            and (.context | type) == "string" and .context != ""
-                            and (.state | type) == "string"
-                            and (.targetUrl == null or (.targetUrl | type) == "string"))
-                        )
-                      )
-                      and (.statusCheckRollup.contexts.pageInfo.hasNextPage | type) == "boolean"
-                      and (
-                        if .statusCheckRollup.contexts.pageInfo.hasNextPage then
-                          (.statusCheckRollup.contexts.nodes | length) > 0
-                          and ((.statusCheckRollup.contexts.pageInfo.endCursor | type) == "string"
-                            and .statusCheckRollup.contexts.pageInfo.endCursor != "")
-                        else true end
-                      )
-                    end
-                  )
                 )
               )
               and ((reduce (.[].data.repository.pullRequests.nodes[].number) as $number ({}; ($number | tostring) as $key | if has($key) then error("duplicate PR number") else .[$key] = true end) | type) == "object")
@@ -183,7 +148,7 @@ jobs:
               and (.[-1].data.repository.pullRequests.pageInfo.hasNextPage == false)
               and ((reduce (.[].data.repository.pullRequests.pageInfo | select(.hasNextPage) | .endCursor) as $cursor ({}; ($cursor | tostring) as $key | if has($key) then error("duplicate PR pagination cursor") else .[$key] = true end) | type) == "object")
             ' >/dev/null 2>"$graphql_validation_error" "$pages_file"; then
-              check_query='query($number: Int!, $cursor: String!) { repository(owner: "micronizationlab", name: "glafira-ai-hub") { pullRequest(number: $number) { number headRefOid statusCheckRollup { contexts(first: 100, after: $cursor) { pageInfo { hasNextPage endCursor } nodes { __typename ... on CheckRun { name status conclusion detailsUrl } ... on StatusContext { context state targetUrl } } } } } } }'
+              check_query='query($number: Int!, $cursor: String) { repository(owner: "micronizationlab", name: "glafira-ai-hub") { pullRequest(number: $number) { number headRefOid statusCheckRollup { contexts(first: 100, after: $cursor) { pageInfo { hasNextPage endCursor } nodes { __typename ... on CheckRun { databaseId name status conclusion detailsUrl } ... on StatusContext { context state targetUrl } } } } } } }'
               normalized_prs_file="$(mktemp "$RUNNER_TEMP/glafira-normalized-prs.XXXXXX")"
               pr_rows_file="$(mktemp "$RUNNER_TEMP/glafira-pr-rows.XXXXXX")"
               : > "$normalized_prs_file"
@@ -195,14 +160,24 @@ jobs:
                 number="$(jq -r '.number' <<< "$pr")"
                 sha="$(jq -r '.headRefOid' <<< "$pr")"
                 contexts_file="$(mktemp "$RUNNER_TEMP/glafira-pr-contexts.XXXXXX")"
-                if [[ "$(jq -r '.statusCheckRollup == null' <<< "$pr")" == "true" ]]; then
-                  : > "$contexts_file"
-                else
-                  jq -c '.statusCheckRollup.contexts.nodes[]?' <<< "$pr" > "$contexts_file"
-                  has_next="$(jq -r '.statusCheckRollup.contexts.pageInfo.hasNextPage' <<< "$pr")"
-                  cursor="$(jq -r '.statusCheckRollup.contexts.pageInfo.endCursor // empty' <<< "$pr")"
-                  seen_cursors="{}"
-                  while [[ "$has_next" == "true" ]]; do
+                : > "$contexts_file"
+                has_next="true"
+                cursor=""
+                first_check_page="true"
+                seen_cursors="{}"
+                while [[ "$has_next" == "true" ]]; do
+                  if [[ "$first_check_page" == "true" ]]; then
+                    if check_page="$(gh api graphql -f query="$check_query" -F number="$number" 2>"$graphql_check_error")"; then
+                      first_check_page="false"
+                    else
+                      gh_status=$?
+                      transport_detail="$(tail -n 3 "$graphql_check_error" 2>/dev/null || true)"
+                      transport_safe="$(redact_detail "$transport_detail" 700)"
+                      [[ -n "$transport_safe" ]] || transport_safe="No transport diagnostic was captured."
+                      echo "UNKNOWN: first status-check page fetch failed for PR #$number; gh exit $gh_status. $transport_safe" >&2
+                      exit 1
+                    fi
+                  else
                     if [[ -z "$cursor" ]] || jq -e --arg cursor "$cursor" 'has($cursor)' <<< "$seen_cursors" >/dev/null; then
                       echo "UNKNOWN: nested status-check pagination has a missing or repeated cursor for PR #$number." >&2
                       exit 1
@@ -218,59 +193,53 @@ jobs:
                       echo "UNKNOWN: nested status-check page fetch failed for PR #$number; gh exit $gh_status. $transport_safe" >&2
                       exit 1
                     fi
-                    if jq -e --argjson number "$number" --arg expected_head "$sha" '
-                      ((.errors // []) | length) == 0
-                      and .data.repository.pullRequest.number == $number
-                      and .data.repository.pullRequest.headRefOid == $expected_head
-                      and (.data.repository.pullRequest.statusCheckRollup.contexts.nodes | type) == "array"
-                      and all(.data.repository.pullRequest.statusCheckRollup.contexts.nodes[];
-                        type == "object"
-                        and (
-                          ( .__typename == "CheckRun"
-                            and (.databaseId | type) == "number"
-                            and (.name | type) == "string" and .name != ""
-                            and (.status | type) == "string"
-                            and (.conclusion == null or (.conclusion | type) == "string")
-                            and (.detailsUrl == null or (.detailsUrl | type) == "string"))
-                          or ( .__typename == "StatusContext"
-                            and (.context | type) == "string" and .context != ""
-                            and (.state | type) == "string"
-                            and (.targetUrl == null or (.targetUrl | type) == "string"))
-                        )
+                  fi
+                  if jq -e --argjson number "$number" --arg expected_head "$sha" '
+                    ((.errors // []) | length) == 0
+                    and .data.repository.pullRequest.number == $number
+                    and .data.repository.pullRequest.headRefOid == $expected_head
+                    and (.data.repository.pullRequest.statusCheckRollup.contexts.nodes | type) == "array"
+                    and all(.data.repository.pullRequest.statusCheckRollup.contexts.nodes[];
+                      type == "object"
+                      and (
+                        (.__typename == "CheckRun"
+                          and (.databaseId | type) == "number"
+                          and (.name | type) == "string" and .name != ""
+                          and (.status | type) == "string"
+                          and (.conclusion == null or (.conclusion | type) == "string")
+                          and (.detailsUrl == null or (.detailsUrl | type) == "string"))
+                        or (.__typename == "StatusContext"
+                          and (.context | type) == "string" and .context != ""
+                          and (.state | type) == "string"
+                          and (.targetUrl == null or (.targetUrl | type) == "string"))
                       )
-                      and (.data.repository.pullRequest.statusCheckRollup.contexts.pageInfo.hasNextPage | type) == "boolean"
-                      and (if .data.repository.pullRequest.statusCheckRollup.contexts.pageInfo.hasNextPage then
-                        (.data.repository.pullRequest.statusCheckRollup.contexts.nodes | length) > 0
-                        and ((.data.repository.pullRequest.statusCheckRollup.contexts.pageInfo.endCursor | type) == "string"
-                          and .data.repository.pullRequest.statusCheckRollup.contexts.pageInfo.endCursor != "")
-                        else true end)
-                    ' >/dev/null 2>"$graphql_check_validation_error" <<< "$check_page"; then
-                      :
-                    else
-                      jq_status=$?
-                      response_detail="$(jq -r '[.errors[]?.message?] | map(select(type == "string")) | join("; ") | .[0:1000]' <<< "$check_page" 2>/dev/null || true)"
-                      validation_detail="$(tail -n 3 "$graphql_check_validation_error" 2>/dev/null || true)"
-                      response_safe="$(redact_detail "$response_detail" 500)"
-                      validation_safe="$(redact_detail "$validation_detail" 500)"
-                      if [[ -z "$response_safe$validation_safe" ]]; then
-                        shape_detail="$(jq -c '{
-                          number: .data.repository.pullRequest.number,
-                          headRefOid: .data.repository.pullRequest.headRefOid,
-                          contextsType: (.data.repository.pullRequest.statusCheckRollup.contexts.nodes | type),
-                          contextsCount: (.data.repository.pullRequest.statusCheckRollup.contexts.nodes | length),
-                          hasNextPage: .data.repository.pullRequest.statusCheckRollup.contexts.pageInfo.hasNextPage
-                        }' <<< "$check_page" 2>/dev/null || true)"
-                        validation_safe="$(redact_detail "$shape_detail" 500)"
-                        [[ -n "$validation_safe" ]] || validation_safe="No GraphQL or jq validation detail was captured."
-                      fi
-                      echo "UNKNOWN: nested status-check page rejected for PR #$number; jq exit $jq_status. GraphQL: $response_safe; validator: $validation_safe" >&2
-                      exit 1
-                    fi
-                    jq -c '.data.repository.pullRequest.statusCheckRollup.contexts.nodes[]?' <<< "$check_page" >> "$contexts_file"
-                    has_next="$(jq -r '.data.repository.pullRequest.statusCheckRollup.contexts.pageInfo.hasNextPage' <<< "$check_page")"
-                    cursor="$(jq -r '.data.repository.pullRequest.statusCheckRollup.contexts.pageInfo.endCursor // empty' <<< "$check_page")"
-                  done
-                fi
+                    )
+                    and (.data.repository.pullRequest.statusCheckRollup.contexts.pageInfo.hasNextPage | type) == "boolean"
+                    and (if .data.repository.pullRequest.statusCheckRollup.contexts.pageInfo.hasNextPage then
+                      (.data.repository.pullRequest.statusCheckRollup.contexts.nodes | length) > 0
+                      and ((.data.repository.pullRequest.statusCheckRollup.contexts.pageInfo.endCursor | type) == "string"
+                        and .data.repository.pullRequest.statusCheckRollup.contexts.pageInfo.endCursor != "")
+                    else true end)
+                  ' >/dev/null 2>"$graphql_check_validation_error" <<< "$check_page"; then
+                    :
+                  else
+                    jq_status=$?
+                    response_detail="$(jq -r '[.errors[]?.message?] | map(select(type == "string")) | join("; ") | .[0:1000]' <<< "$check_page" 2>/dev/null || true)"
+                    validation_detail="$(tail -n 3 "$graphql_check_validation_error" 2>/dev/null || true)"
+                    response_safe="$(redact_detail "$response_detail" 500)"
+                    validation_safe="$(redact_detail "$validation_detail" 500)"
+                    [[ -n "$response_safe$validation_safe" ]] || validation_safe="No GraphQL or jq validation detail was captured."
+                    echo "UNKNOWN: nested status-check page rejected for PR #$number; jq exit $jq_status. GraphQL: $response_safe; validator: $validation_safe" >&2
+                    exit 1
+                  fi
+                  jq -c '.data.repository.pullRequest.statusCheckRollup.contexts.nodes[]?' <<< "$check_page" >> "$contexts_file"
+                  has_next="$(jq -r '.data.repository.pullRequest.statusCheckRollup.contexts.pageInfo.hasNextPage' <<< "$check_page")"
+                  cursor="$(jq -r '.data.repository.pullRequest.statusCheckRollup.contexts.pageInfo.endCursor // empty' <<< "$check_page")"
+                  if [[ "$has_next" == "true" && ( -z "$cursor" || "$(jq -r --arg cursor "$cursor" 'has($cursor)' <<< "$seen_cursors")" == "true" ) ]]; then
+                    echo "UNKNOWN: nested status-check pagination has a missing or repeated cursor for PR #$number." >&2
+                    exit 1
+                  fi
+                done
                 if ! jq -s -e '
                   (map(
                     if .__typename == "CheckRun" then
