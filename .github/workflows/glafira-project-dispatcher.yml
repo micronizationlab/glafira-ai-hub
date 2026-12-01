@@ -141,7 +141,8 @@ jobs:
                       and (.statusCheckRollup.contexts.pageInfo.hasNextPage | type) == "boolean"
                       and (
                         if .statusCheckRollup.contexts.pageInfo.hasNextPage then
-                          ((.statusCheckRollup.contexts.pageInfo.endCursor | type) == "string"
+                          (.statusCheckRollup.contexts.nodes | length) > 0
+                          and ((.statusCheckRollup.contexts.pageInfo.endCursor | type) == "string"
                             and .statusCheckRollup.contexts.pageInfo.endCursor != "")
                         else true end
                       )
@@ -205,7 +206,8 @@ jobs:
                       )
                       and (.data.repository.pullRequest.statusCheckRollup.contexts.pageInfo.hasNextPage | type) == "boolean"
                       and (if .data.repository.pullRequest.statusCheckRollup.contexts.pageInfo.hasNextPage then
-                        ((.data.repository.pullRequest.statusCheckRollup.contexts.pageInfo.endCursor | type) == "string"
+                        (.data.repository.pullRequest.statusCheckRollup.contexts.nodes | length) > 0
+                        and ((.data.repository.pullRequest.statusCheckRollup.contexts.pageInfo.endCursor | type) == "string"
                           and .data.repository.pullRequest.statusCheckRollup.contexts.pageInfo.endCursor != "")
                         else true end)
                     ' >/dev/null 2>"$graphql_validation_error" <<< "$check_page"; then
