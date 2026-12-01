@@ -192,9 +192,15 @@ jobs:
               ' <<< "$page_response" >/dev/null 2>"$validation_error"; then
                 :
               else
+                response_detail="$(jq -r '[.errors[]?.message?] | map(select(type == "string")) | join("; ") | .[0:1000]' <<< "$page_response" 2>/dev/null || true)"
+                response_safe="$(redacted_value "$response_detail")"
                 validation_detail="$(redacted_detail "$validation_error")"
-                printf 'UNKNOWN: GraphQL response validation failed for page; no subsequent cursor was requested. %s\n' \
-                  "${validation_detail:-jq rejected the page without stderr.}" >&2
+                transport_detail="$(redacted_detail "$graphql_error")"
+                if [[ -z "$response_safe$validation_detail$transport_detail" ]]; then
+                  validation_detail="jq rejected the page without stderr."
+                fi
+                printf 'UNKNOWN: GraphQL response validation failed for page; no subsequent cursor was requested. response: %s; validation: %s; transport: %s\n' \
+                  "${response_safe:-No GraphQL error message was returned.}" "${validation_detail:-No jq validation stderr was captured.}" "${transport_detail:-No GraphQL transport warning was captured.}" >&2
                 graphql_failure_kind="validation"
                 return 1
               fi
