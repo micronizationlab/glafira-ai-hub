@@ -3,6 +3,7 @@ package com.micronizationlab.glafira
 import android.content.ContentValues
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -270,6 +271,10 @@ internal class GlafiraSqliteMemoryRepository(
             )
             db.setTransactionSuccessful()
             MemoryWriteResult.Stored(id)
+        } catch (cancelled: CancellationException) {
+            // Cancellation is control flow, not a storage rejection. Preserve structured
+            // concurrency so a cancelled owner request cannot continue as if it completed.
+            throw cancelled
         } catch (_: Exception) {
             MemoryWriteResult.Rejected("MEMORY_UPDATE_FAILED")
         } finally {
@@ -310,6 +315,9 @@ internal class GlafiraSqliteMemoryRepository(
                 )
                 db.setTransactionSuccessful()
                 MemoryDeleteResult.Deleted
+            } catch (cancelled: CancellationException) {
+                // Do not convert coroutine cancellation into an ordinary delete failure.
+                throw cancelled
             } catch (_: Exception) {
                 MemoryDeleteResult.Rejected("MEMORY_DELETE_FAILED")
             } finally {
