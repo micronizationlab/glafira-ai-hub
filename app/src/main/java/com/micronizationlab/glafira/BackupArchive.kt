@@ -3,6 +3,12 @@ package com.micronizationlab.glafira
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.NoSuchFileException
+import java.nio.file.attribute.BasicFileAttributes
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.DataInputStream
@@ -41,6 +47,57 @@ object BackupArchive {
     private const val SALT_BYTES = 16
     private const val IV_BYTES = 12
     private const val TAG_BITS = 128
+    private const val RESTORE_TEMP_REGISTRY = ".glafira-restore-temp-registry.json"
+    private const val RESTORE_TEMP_REGISTRY_FORMAT = 1
+    private const val MAX_RESTORE_TEMP_REGISTRY_BYTES = 1 * 1024 * 1024
+
+    /** Diagnostic callers receive exact paths and inspection failures; corruption is never treated as clean. */
+    internal fun readRestoreTempRegistryForDiagnostics(registryFile: File): Set<String> {
+        val path = registryFile.toPath()
+        val attributes = try {
+            Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+        } catch (_: NoSuchFileException) {
+            return emptySet()
+        } catch (error: Exception) {
+            throw IOException("Не удалось проверить реестр временных файлов восстановления.", error)
+        }
+        if (attributes.isSymbolicLink || !attributes.isRegularFile) {
+            throw IOException("Реестр временных файлов восстановления небезопасен.")
+        }
+        return try {
+            val bytes = ByteArrayOutputStream()
+            Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS).use { input ->
+                val buffer = ByteArray(8 * 1024)
+                var total = 0
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    total += count
+                    if (total > MAX_RESTORE_TEMP_REGISTRY_BYTES) {
+                        throw IOException("Реестр временных файлов восстановления превышает допустимый размер.")
+                    }
+                    bytes.write(buffer, 0, count)
+                }
+            }
+            val json = JSONObject(String(bytes.toByteArray(), Charsets.UTF_8))
+            if (json.optInt("format", -1) != RESTORE_TEMP_REGISTRY_FORMAT) {
+                throw IOException("Неподдерживаемая версия реестра временных файлов восстановления.")
+            }
+            val array = json.optJSONArray("paths")
+                ?: throw IOException("Реестр временных файлов восстановления повреждён.")
+            linkedSetOf<String>().apply {
+                for (index in 0 until array.length()) {
+                    val value = array.optString(index, "")
+                    if (value.isBlank() || !add(value)) {
+                        throw IOException("Реестр временных файлов восстановления содержит повторный или пустой путь.")
+                    }
+                }
+            }
+        } catch (failure: Exception) {
+            if (failure is IOException) throw failure
+            throw IOException("Не удалось прочитать реестр временных файлов восстановления.", failure)
+        }
+    }
 
     fun create(context: Context, passphrase: CharArray): File {
         require(passphrase.size >= 12) { "Пароль резервной копии должен содержать не менее 12 символов." }
