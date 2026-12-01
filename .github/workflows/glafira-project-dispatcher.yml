@@ -169,10 +169,10 @@ jobs:
                     }
                   ]' <<< "$pages" > "$projection_file" 2>"$projection_error"; then
                     expected_total="$(jq -s -r '.[0].data.repository.pullRequests.totalCount' <<< "$pages")"
-                    expected_boundary="$(jq -s -r '.[0].data.repository.pullRequests.nodes[0].number // empty' <<< "$pages")"
+                    expected_boundary="$(jq -s -c '.[0].data.repository.pullRequests.nodes[0].number // null' <<< "$pages")"
                     if boundary="$("$gh_bin" api graphql -f query="$boundary_query" 2>"$boundary_error")"; then
                       boundary_validation_error="$tmp/boundary-validation-$attempt.log"
-                      if jq -e --argjson total "$expected_total" --arg boundary "$expected_boundary" '
+                      if jq -e --argjson total "$expected_total" --argjson boundary "$expected_boundary" '
                         .data.repository.pullRequests.totalCount == $total
                         and (.data.repository.pullRequests.nodes | type) == "array"
                         and (
@@ -181,7 +181,8 @@ jobs:
                           else
                             (.data.repository.pullRequests.nodes | length) == 1
                             and (.data.repository.pullRequests.nodes[0].number | type) == "number"
-                            and (.data.repository.pullRequests.nodes[0].number | tostring) == $boundary
+                            and (.data.repository.pullRequests.nodes[0].number | type) == "number"
+                            and .data.repository.pullRequests.nodes[0].number == $boundary
                           end
                         )
                       ' >/dev/null 2>"$boundary_validation_error" <<< "$boundary"; then
