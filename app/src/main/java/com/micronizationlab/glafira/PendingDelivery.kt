@@ -68,7 +68,7 @@ internal fun markPendingCancellationUncertain(store: PendingMessageStore, operat
 }
 
 internal suspend fun executePendingMessage(context: Context, pending: PendingMessage, prompt: String) {
-    if (GlafiraCoreBackupCoordinator.hasInterruptedRestoreFast(context)) return
+    if (isPendingDispatchBlocked(context)) return
     val connectivity = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
     val capabilities = connectivity?.getNetworkCapabilities(connectivity.activeNetwork)
     // A disconnected phone keeps the outbox durable without exhausting provider retry attempts.
