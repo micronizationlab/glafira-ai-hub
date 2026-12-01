@@ -196,8 +196,9 @@ jobs:
             fi
             incoming_numbers="$(jq -c '[.data.repository.pullRequests.nodes[].number]' <<< "$pr_page")"
             if ! jq -e --argjson incoming "$incoming_numbers" '
+              . as $seen |
               all($incoming[];
-                (. | tostring) as $number | (has($number) | not)
+                (. | tostring) as $number | ($seen | has($number) | not)
               )
             ' <<< "$seen_pr_numbers" >/dev/null; then
               echo "UNKNOWN: duplicate PR number detected across GraphQL pages." >&2
@@ -649,11 +650,11 @@ jobs:
               echo "PR inventory query contains unexpected nested check pagination" >&2
               exit 24
             fi
-            cat <<'JSON'
-
-          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"cursor-one"},"nodes":[{"number":1,"state":"OPEN","title":"one","headRefName":"a","headRefOid":"h1","baseRefOid":"b1","isDraft":false,"url":"https://example.test/1"}]}}}}
-          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":"cursor-two"},"nodes":[{"number":2,"state":"OPEN","title":"two","headRefName":"b","headRefOid":"h2","baseRefOid":"b2","isDraft":true,"url":"https://example.test/2"}]}}}}
-          JSON
+            if [[ "$*" == *"endCursor=cursor-one"* ]]; then
+              printf '%s\\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":"cursor-two"},"nodes":[{"number":2,"state":"OPEN","title":"two","headRefName":"b","headRefOid":"h2","baseRefOid":"b2","isDraft":true,"url":"https://example.test/2"}]}}}}'
+            else
+              printf '%s\\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"cursor-one"},"nodes":[{"number":1,"state":"OPEN","title":"one","headRefName":"a","headRefOid":"h1","baseRefOid":"b1","isDraft":false,"url":"https://example.test/1"}]}}}}'
+            fi
             exit 0
           fi
           exit 2
