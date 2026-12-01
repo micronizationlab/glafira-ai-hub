@@ -803,6 +803,46 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
+    fun replacedFixtureRootCannotReusePathOnlyOwnerPreflight() = runBlocking {
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
+        val movedRoot = File(context.cacheDir, "glafira-fixture-original-$testRunId")
+        val source = File(context.cacheDir, "rollback-fixture-root-race-source-$testRunId").apply { writeText("source") }
+        val encrypted = File(context.cacheDir, "rollback-fixture-root-race-encrypted-$testRunId")
+        try {
+            val failure = assertThrows(IOException::class.java) {
+                runBlocking {
+                    withOwnedRollbackKey(
+                        beforeFixtureHandleValidation = {
+                            check(testRoot.renameTo(movedRoot))
+                            check(testRoot.mkdir())
+                            File(testRoot, "replacement-canary").writeText("must-survive")
+                        }
+                    ) {
+                        check(journal.mkdir())
+                        File(journal, "restore.pending").writeText("owned-journal")
+                        rollbackCipher.encrypt(source, encrypted)
+                    }
+                }
+            }
+            assertTrue("Opened replacement root has no owner marker", failure.message.orEmpty().contains("Fixture owner marker attributes are unavailable"))
+            assertEquals("must-survive", File(testRoot, "replacement-canary").readText())
+            assertTrue("Rollback key is preserved after fixture-root replacement", rollbackKeyExists())
+            assertTrue("Original fixture owner proof remains in the moved root", File(movedRoot, "no-backup").isDirectory)
+        } finally {
+            if (testRoot.exists() && !Files.isSymbolicLink(testRoot.toPath())) {
+                deleteTreeWithoutFollowingLinks(testRoot.toPath())
+            }
+            if (movedRoot.exists()) {
+                check(!testRoot.exists())
+                Files.move(movedRoot.toPath(), testRoot.toPath(), StandardCopyOption.ATOMIC_MOVE)
+            }
+            withOwnedRollbackKey { }
+            source.delete()
+            encrypted.delete()
+        }
+    }
+
+    @Test
     fun replacedNoBackupParentIsDetectedAfterDirectorySync() = runBlocking {
         val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
         val noBackup = context.noBackupFilesDir
