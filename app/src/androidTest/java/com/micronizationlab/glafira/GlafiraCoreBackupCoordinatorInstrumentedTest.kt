@@ -867,11 +867,12 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             val failure = assertThrows(IllegalStateException::class.java) {
                 runBlocking {
                     withOwnedRollbackKey(
-                        syncParentDirectory = { parent ->
+                        beforeJournalPathValidation = {
                             check(noBackup.renameTo(movedOriginal))
                             check(noBackup.mkdir())
-                            File(noBackup, "replacement-canary").writeText("must-survive")
-                            syncMarkerDirectory(parent)
+                            val replacementJournal = File(noBackup, "glafira-restore-journal").apply { check(mkdir()) }
+                            File(replacementJournal, "restore.pending").writeText("replacement-canary")
+                            syncMarkerDirectory(replacementJournal)
                         }
                     ) {
                         check(journal.mkdir())
@@ -881,7 +882,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 }
             }
             assertTrue("Replaced no-backup parent is rejected", failure.message.orEmpty().contains("No-backup directory was replaced"))
-            assertEquals("must-survive", File(noBackup, "replacement-canary").readText())
+            assertEquals("replacement-canary", File(noBackup, "glafira-restore-journal/restore.pending").readText())
             assertTrue("Rollback key is preserved after parent replacement", rollbackKeyExists())
             assertTrue("Owner proof remains in the moved original parent", File(movedOriginal, rollbackOwnerMarker().name).isFile)
         } finally {
