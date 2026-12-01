@@ -167,8 +167,16 @@ class GlafiraCoreBackupCoordinator internal constructor(
                         if (primary != null) {
                             if (primary !== cleanup) primary.addSuppressed(cleanup)
                         } else if (committedThisAttempt) {
+                            val recoveryPending = GlafiraBackupRecoveryStatus.hasInterruptedRestore(app)
+                            val archivePath = selected.absolutePath
+                            if (recoveryPending) {
+                                throw IOException(
+                                    "Восстановление зафиксировано, но очистка снимка/журнала не завершена; требуется recovery. Остаток выбранного архива: $archivePath",
+                                    cleanup
+                                )
+                            }
                             throw IOException(
-                                "Восстановление зафиксировано, но очистка временных данных не завершена; требуется recovery.",
+                                "Восстановление зафиксировано, но временный выбранный архив не удалён: $archivePath",
                                 cleanup
                             )
                         } else throw cleanup
@@ -263,6 +271,12 @@ class GlafiraCoreBackupCoordinator internal constructor(
                 ) {
                     "Некорректный каталог журнала восстановления; он сохранён."
                 }
+                val aliasPublicationTemp = File(journal, "rollback-key-alias.tmp").toPath()
+                if (Files.exists(aliasPublicationTemp, LinkOption.NOFOLLOW_LINKS) ||
+                    !Files.notExists(aliasPublicationTemp, LinkOption.NOFOLLOW_LINKS)
+                ) {
+                    throw IOException("Публикация идентификатора ключа отката прервана; журнал сохранён для восстановления.")
+                }
                 val isEmpty = Files.newDirectoryStream(journal.toPath()).use { entries ->
                     !entries.iterator().hasNext()
                 }
@@ -332,19 +346,39 @@ class GlafiraCoreBackupCoordinator internal constructor(
     }
 
     private fun publishCommittedMarker(onCommitted: () -> Unit = {}) {
-        if (committedMarker.exists()) {
+        val markerPath = committedMarker.toPath()
+        val markerExists = Files.exists(markerPath, LinkOption.NOFOLLOW_LINKS)
+        val markerAbsent = Files.notExists(markerPath, LinkOption.NOFOLLOW_LINKS)
+        check(markerExists || markerAbsent) {
+            "Не удалось достоверно определить состояние маркера завершения; журнал сохранён."
+        }
+        if (markerExists) {
+            require(
+                Files.isRegularFile(markerPath, LinkOption.NOFOLLOW_LINKS) &&
+                    !Files.isSymbolicLink(markerPath) &&
+                    committedMarker.readText(Charsets.UTF_8) == COMMITTED_VALUE
+            ) { "Некорректный маркер завершения восстановления; журнал сохранён." }
             syncDirectory(journal)
             onCommitted()
             return
         }
         val temporary = File(journal, "$COMMITTED_MARKER.tmp")
-        FileOutputStream(temporary).use {
+        check(Files.notExists(temporary.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+            "Временный маркер завершения уже существует или небезопасен; журнал сохранён."
+        }
+        check(temporary.createNewFile()) { "Не удалось эксклюзивно создать временный маркер завершения." }
+        FileOutputStream(temporary, false).use {
             it.write(COMMITTED_VALUE.toByteArray(Charsets.UTF_8))
             it.fd.sync()
         }
         check(temporary.renameTo(committedMarker)) {
             "Не удалось зафиксировать завершение восстановления; журнал сохранён."
         }
+        require(
+            Files.isRegularFile(markerPath, LinkOption.NOFOLLOW_LINKS) &&
+                !Files.isSymbolicLink(markerPath) &&
+                committedMarker.readText(Charsets.UTF_8) == COMMITTED_VALUE
+        ) { "Опубликованный маркер завершения не прошёл проверку; журнал сохранён." }
         syncDirectory(journal)
         onCommitted()
     }
