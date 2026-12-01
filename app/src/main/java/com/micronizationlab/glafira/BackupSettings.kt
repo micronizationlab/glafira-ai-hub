@@ -64,6 +64,7 @@ fun BackupSettingsSection() {
     var manualBackupRunning by remember { mutableStateOf(false) }
     var dailyBackupRunning by remember { mutableStateOf(false) }
     var restoreInProgress by remember { mutableStateOf(false) }
+    var recoveryProbePending by remember { mutableStateOf(true) }
     val backupWorkActive = manualBackupRunning || dailyBackupRunning
     // Never interpret a live backup's staging directory as a crashed restore. Re-run
     // the read-only probe after each WorkManager attempt and after restore completion.
@@ -71,14 +72,18 @@ fun BackupSettingsSection() {
         initialValue = true, context, recoveryProbeRevision, backupWorkActive, restoreInProgress
     ) {
         if (backupWorkActive) {
+            recoveryProbePending = false
             value = false
         } else if (restoreInProgress) {
+            recoveryProbePending = true
             value = true
         } else {
+            recoveryProbePending = true
             value = true
             value = withContext(Dispatchers.IO) {
                 GlafiraCoreBackupCoordinator.hasInterruptedRestore(context)
             }
+            recoveryProbePending = false
         }
     }
     var pendingRestoreUri by remember { mutableStateOf<Uri?>(null) }
@@ -365,7 +370,7 @@ fun BackupSettingsSection() {
                             }
                         }
                     }, enabled = !busy && passphrase.length >= 12, modifier = Modifier.fillMaxWidth()) {
-                        Text("Завершить прерванное восстановление")
+                        Text(if (recoveryProbePending) "Проверка состояния восстановления…" else "Завершить прерванное восстановление")
                     }
                 }
 
