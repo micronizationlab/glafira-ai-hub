@@ -379,3 +379,18 @@ A false-green check is never re-labelled PASS. A one-time exception may be used 
 - **Acceptance:** complete state/screen/control inventory; no trust based on device name or arbitrary LAN endpoint; SAS comparison and ephemeral QR/manual-code proof are displayed only in the controlled owner-approved enrollment flow; no reusable credentials or secrets are logged or persisted; distinct paired/connected/offline/pending/revoked states; independent review and owner approval. This design does not establish live LAN/two-PC acceptance.
 - **Out of scope:** TLS, cryptography, protocol, permissions, runtime, database/schema, Android HTTPS server, Hub authority and security-policy changes.
 - **Lifecycle:** PR #801 merged successfully at `995c143c252fc93454c45c646af18a0657c9235e`; W08 READY → RESERVED is now recorded against that exact merge SHA. Design-file editing remains blocked until a separate exact post-merge Main/path pin authorizes the exclusive future deliverable.
+
+
+### Multi-AI runtime — explicit provider-refusal attribution — issue #858
+
+- `1.10.2` — Provider response integrity and attribution.
+- `1.10.2.1` — Preserve GLAFIRA identity when a language provider refuses a request.
+- `1.10.2.1.1` — Structured refusal classification and user-visible attribution.
+- `1.10.2.1.1.1` — Conservative English/Russian explicit-refusal recognition and regression coverage.
+- `1.10.2.1.1.1.1` — Provider-boundary refusal attribution; Work Item `GLAFIRA-S000-W13`; issue #858.
+- **Exclusive implementation paths:** `app/src/main/java/com/micronizationlab/glafira/AiProviderResult.kt`; `app/src/main/java/com/micronizationlab/glafira/AiProviderClient.kt`; focused provider-result/refusal unit tests to be added under `app/src/test/java/com/micronizationlab/glafira/` after exact test-layout pin.
+- **Boundaries:** no provider fallback, retry, paid call, key access, billing, routing policy, or safety-policy changes. The refusing provider ID and bounded reason are metadata; a refusal is a rejected provider result, not a GLAFIRA Core policy decision.
+- **Procedure:** (1) classify only explicit first-person refusal language at the beginning of the provider response; (2) keep ordinary negative answers and quoted refusal text as successful model content; (3) preserve provider identity and a bounded refusal reason; (4) render a Russian attribution distinguishing provider restrictions from Core policy; (5) do not retry or switch providers; (6) add English/Russian positive and negative regression cases, including false positives and ordinary errors; (7) inspect exact-head JVM, Security Scan and Dispatcher evidence when checks are authorized.
+- **Owner authorization:** one-time owner authorization on 2026-12-01 permits this scoped WBS and implementation branch without creating a new PR. This authorization does not permit merge, provider fallback, spending, or tests/CI while checks remain paused.
+- **Status:** implementation started on branch `fix/provider-refusal-attribution-20261201`; exact current Main SHA and test path pin must be recorded before review. Source commits are unvalidated.
+- **Acceptance:** GigaChat/provider refusal is attributed to its provider; ordinary negative answers are not misclassified; no unapproved alternate provider is called; no paid usage is triggered; metadata contains no credentials; English/Russian regression cases pass on exact head.
