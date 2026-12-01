@@ -927,26 +927,29 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     @Test
     fun restoreDoesNotReportCommitWhenInvalidMarkerAppearsAfterPreflight() = runBlocking {
         val passphrase = "invalid-commit-marker-race".toCharArray()
-        withOwnedRollbackKey {
-            val coordinator = isolatedCoordinator()
-            val archive = coordinator.create(passphrase)
-            val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
-            val invalidMarker = File(journal, "restore.committed")
-            try {
-                fixtureRuntimeHooks.publishInvalidCommittedMarkerOnce = true
-                assertThrows(IllegalArgumentException::class.java) {
-                    runBlocking { coordinator.restore(archive, passphrase) }
+        try {
+            withOwnedRollbackKey {
+                val coordinator = isolatedCoordinator()
+                val archive = coordinator.create(passphrase)
+                val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
+                val invalidMarker = File(journal, "restore.committed")
+                try {
+                    fixtureRuntimeHooks.publishInvalidCommittedMarkerOnce = true
+                    assertThrows(IllegalArgumentException::class.java) {
+                        runBlocking { coordinator.restore(archive, passphrase) }
+                    }
+                    assertTrue("Invalid marker is preserved for owner recovery", invalidMarker.isFile)
+                    assertEquals("INVALID_COMMIT_MARKER", invalidMarker.readText())
+                    assertTrue("Invalid marker keeps Core recovery-blocked",
+                        GlafiraBackupRecoveryStatus.hasInterruptedRestore(context))
+                    File(journal, "test-owner").writeText(testRunId, Charsets.UTF_8)
+                } finally {
+                    archive.delete()
                 }
-                assertTrue("Invalid marker is preserved for owner recovery", invalidMarker.isFile)
-                assertEquals("INVALID_COMMIT_MARKER", invalidMarker.readText())
-                assertTrue("Invalid marker keeps Core recovery-blocked",
-                    GlafiraBackupRecoveryStatus.hasInterruptedRestore(context))
-                File(journal, "test-owner").writeText(testRunId, Charsets.UTF_8)
-            } finally {
-                archive.delete()
             }
+        } finally {
+            passphrase.fill(0.toChar())
         }
-        passphrase.fill(0.toChar())
     }
 
     @Test
