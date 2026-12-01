@@ -1535,14 +1535,13 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                     run {
                         if (owner.exists()) {
                             val previous = owner.readText(Charsets.UTF_8)
-                            if (journal.exists()) {
-                                val ownerMarker = rollbackOwnerMarker()
-                                check(ownerMarker.isFile && ownerMarker.readText(Charsets.UTF_8) == previous)
-                                check(!Files.isSymbolicLink(journal.toPath()) && journal.isDirectory)
-                                check(journal.deleteRecursively())
-                                if (rollbackKeyExists()) deleteFixtureRollbackKey()
-                            } else check(!rollbackKeyExists()) {
-                                "Refusing to delete a rollback key without its owned journal."
+                            // A crash-left recovery journal is preserved for explicit recovery;
+                            // test setup must not recursively erase it by pathname.
+                            check(!journal.exists()) {
+                                "A previous V3 fixture left recovery evidence; preserving its journal and key."
+                            }
+                            check(!rollbackKeyExists()) {
+                                "Refusing to delete a rollback key without its completed journal cleanup."
                             }
                             check(!knownGood.exists() || knownGood.delete())
                             check(!createdAfterMarker.exists() || createdAfterMarker.delete())
@@ -1616,14 +1615,11 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                         "Preserving V3 fixture journal and key after a failed recovery assertion."
                                     )
                                 }
-                                if (journal.exists()) {
-                                    val ownerMarker = rollbackOwnerMarker()
-                                    check(ownerMarker.isFile && ownerMarker.readText(Charsets.UTF_8) == runId)
-                                    check(!Files.isSymbolicLink(journal.toPath()) && journal.isDirectory)
-                                    if (rollbackKeyExists()) deleteFixtureRollbackKey()
-                                    check(journal.deleteRecursively())
-                                } else check(!rollbackKeyExists()) {
-                                    "Refusing to delete an installation rollback key without its owned journal."
+                                check(!journal.exists()) {
+                                    "Preserving unexpected V3 recovery journal instead of deleting it by pathname."
+                                }
+                                check(!rollbackKeyExists()) {
+                                    "Refusing to delete an installation rollback key without completed journal cleanup."
                                 }
                                 clearRollbackOwnerMarker(runId)
                                 check(!knownGood.exists() || knownGood.delete())
