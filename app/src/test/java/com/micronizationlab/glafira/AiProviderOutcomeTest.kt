@@ -118,6 +118,33 @@ class AiProviderOutcomeTest {
         assertEquals(AiRequestOutcome.REJECTED, result.error.outcome)
     }
 
+    @Test fun providerRefusalMetadataAndUserTextRedactCredentialLikeValues() {
+        val secret = "sk-ABCDEFGHIJKLMNOP123456"
+        val result = classifyProviderRefusal(
+            ProviderId.OPENAI,
+            "I cannot help because api_key=$secret was supplied in the request."
+        ) as AiProviderResult.Failure
+
+        assertEquals(AiProviderErrorCategory.PROVIDER_REFUSAL, result.error.category)
+        assertFalse(result.error.providerRefusalReason.orEmpty().contains(secret))
+        assertFalse(result.userText().contains(secret))
+        assertTrue(result.userText().contains("[СКРЫТО]"))
+    }
+
+    @Test fun ordinaryNegativeRussianAnswerAndNonRefusalHttpErrorRemainDistinct() {
+        val ordinary = classifyProviderRefusal(
+            ProviderId.GIGACHAT,
+            "Я не могу найти этот файл, но могу объяснить, как его создать."
+        )
+        val httpFailure = providerHttpFailure(403)
+
+        assertTrue(ordinary is AiProviderResult.Success)
+        assertEquals(AiProviderErrorCategory.AUTHENTICATION, httpFailure.error.category)
+        assertEquals(AiRequestOutcome.REJECTED, httpFailure.error.outcome)
+        assertNull(httpFailure.error.refusingProviderId)
+        assertNull(httpFailure.error.providerRefusalReason)
+    }
+
     @Test fun ordinaryNegativeAnswerAndQuotedRefusalAreNotMisclassified() {
         val ordinary = classifyProviderRefusal(
             ProviderId.OPENAI,
