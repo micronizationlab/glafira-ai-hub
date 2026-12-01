@@ -355,7 +355,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     private fun rollbackOwnerMarker(): File =
-        File(context.noBackupFilesDir, "glafira-backup-instrumentation-owner")
+        File(appContext.noBackupFilesDir, "glafira-backup-instrumentation-owner")
 
     private fun hasAppOwnedRollbackArtifactsReadOnly(): Boolean {
         val journal = File(appContext.noBackupFilesDir, "glafira-restore-journal")
@@ -408,13 +408,11 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     private fun cleanupUnclaimedFixtureRoot(root: File?, createdByThisSetup: Boolean, runId: String?) {
-        // The caller must prove it won the exclusive mkdir or staging-directory creation.
-        // A fixture-looking path or absent marker is never ownership evidence.
+        // Exclusive directory creation proves ownership of this directory only.
+        // It does not prove ownership of a Keystore alias that may predate this setup.
         if (!createdByThisSetup || root == null || runId == null) return
         check(root.isDirectory && !Files.isSymbolicLink(root.toPath()))
         deleteTreeWithoutFollowingLinks(root.toPath())
-        if (::rollbackCipher.isInitialized && rollbackCipher.keyExists()) rollbackCipher.deleteKey()
-        if (::rollbackCipher.isInitialized) clearFixtureKeyAliasOwner(rollbackCipher.keyAlias, runId)
         syncMarkerDirectory(appContext.cacheDir)
     }
 
@@ -483,7 +481,11 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             "Only this run's uniquely scoped fixture aliases may be registered."
         }
         val marker = fixtureKeyOwnerMarker(alias, runId)
-        check(!marker.exists()) { "Fixture key ownership marker already exists." }
+        val cipher = GlafiraRollbackSnapshotCipher(alias)
+        check(!cipher.keyExists()) { "Refusing to claim an already occupied Keystore alias." }
+        check(Files.notExists(marker.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+            "Fixture key ownership marker already exists or cannot be inspected safely."
+        }
         val temporary = File(
             checkNotNull(marker.parentFile),
             ".${marker.name}.${UUID.randomUUID()}.tmp"
