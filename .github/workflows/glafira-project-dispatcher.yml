@@ -696,10 +696,10 @@ jobs:
           echo "validated sanitized GraphQL outage diagnostic: $(cat "$tmp/graphql-outage.err")"
 
           cat > "$tmp/graphql-cursor-page-one.json" <<'JSON'
-          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"cursor-one\\n"},"nodes":[{"number":11,"state":"OPEN","title":"first cursor page","headRefName":"one","headRefOid":"head-one","baseRefOid":"base-one","isDraft":false,"url":"https://example.test/11","statusCheckRollup":null}]}}}}
+          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"cursor-one\n"},"nodes":[{"number":11,"state":"OPEN","title":"first cursor page","headRefName":"one","headRefOid":"head-one","baseRefOid":"base-one","isDraft":false,"url":"https://example.test/11","statusCheckRollup":null}]}}}}
           JSON
           cat > "$tmp/graphql-cursor-page-two.json" <<'JSON'
-          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"cursor-one\\n"},"nodes":[{"number":12,"state":"OPEN","title":"second cursor page","headRefName":"two","headRefOid":"head-two","baseRefOid":"base-two","isDraft":false,"url":"https://example.test/12","statusCheckRollup":null}]}}}}
+          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"cursor-one\n"},"nodes":[{"number":12,"state":"OPEN","title":"second cursor page","headRefName":"two","headRefOid":"head-two","baseRefOid":"base-two","isDraft":false,"url":"https://example.test/12","statusCheckRollup":null}]}}}}
           JSON
           cat > "$tmp/fake-bin/gh" <<'GH'
           #!/usr/bin/env bash
@@ -709,7 +709,7 @@ jobs:
             requested_cursor=""
             for argument in "$@"; do
               case "$argument" in
-                endCursor=*) requested_cursor="\${argument#endCursor=}" ;;
+                endCursor=*) requested_cursor="${argument#endCursor=}" ;;
               esac
             done
             if [[ "$requested_cursor" == $'cursor-one\n' ]]; then
@@ -1104,7 +1104,7 @@ graphql\ngraphql' ]]
             requested_cursor=""
             for argument in "$@"; do
               case "$argument" in
-                endCursor=*) requested_cursor="\${argument#endCursor=}" ;;
+                endCursor=*) requested_cursor="${argument#endCursor=}" ;;
               esac
             done
             if [[ "$requested_cursor" == $'cursor-one\n' ]]; then
