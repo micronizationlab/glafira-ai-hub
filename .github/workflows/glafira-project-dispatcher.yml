@@ -329,7 +329,9 @@ jobs:
           trap 'rm -f "$tmp" "$fetch_error" "$tmp.missing-prs"' EXIT
           : > "$tmp"
           project_runs() {
-            jq -c '.workflow_runs[]? | {
+            jq -c '.workflow_runs[]?
+              | (if type == "string" then (try fromjson catch null) else . end)
+              | {
               headSha: .head_sha,
               workflowName: .name,
               workflowPath: .path,
@@ -381,8 +383,14 @@ jobs:
           # 1,000-run history is decoded once, not once per open PR.
           missing_prs="$tmp.missing-prs"
           jq -n -c --slurpfile runs "$tmp" --slurpfile prs "$prs_file" '
+            def decode_run:
+              if type == "string" then
+                (try fromjson catch null) as $decoded
+                | if ($decoded | type) == "string" then (try ($decoded | fromjson) catch null) else $decoded end
+              else .
+              end;
             def all_runs:
-              [$runs[]? | if type == "string" then (try fromjson catch null) else . end]
+              [$runs[]? | decode_run]
               | flatten
               | map(select(type == "object"));
             def eligible($run):
