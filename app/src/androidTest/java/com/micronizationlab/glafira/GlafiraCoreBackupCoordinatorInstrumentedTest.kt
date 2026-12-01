@@ -2422,8 +2422,9 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             assertFalse(rollbackCipher.keyExists())
         } finally {
             passphrase.fill(0.toChar())
-            // If recovery did not remove the committed marker, retain the complete fixture evidence.
-            if (!committed.exists() && journal.exists()) check(journal.deleteRecursively())
+            // Never path-recursively delete a recovery journal from test cleanup.
+            // If recovery leaves the directory behind, preserve it as evidence; the
+            // assertions above already fail when the committed cleanup is incomplete.
         }
     }
 
