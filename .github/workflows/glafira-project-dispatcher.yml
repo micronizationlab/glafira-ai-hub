@@ -336,12 +336,30 @@ jobs:
           fetch_script="$3"
           comparator="$4"
           repo="$5"
-          [[ -f "$comparator" && -r "$comparator" ]] && bash -n "$comparator" || { echo "UNKNOWN: comparator is missing, unreadable or invalid." >&2; exit 1; }
-          : > "$latest_file" || { echo "UNKNOWN: cannot open second PR snapshot '$latest_file'." >&2; exit 1; }
-          if ! bash "$fetch_script" "$repo" > "$latest_file"; then
+          [[ "$comparator" != "-" && "$comparator" != -* && -f "$comparator" && -r "$comparator" ]] &&
+            bash -n -- "$comparator" || { echo "UNKNOWN: comparator is missing, unreadable or invalid." >&2; exit 1; }
+          [[ "$fetch_script" != "-" && "$fetch_script" != -* && -f "$fetch_script" && -r "$fetch_script" ]] ||
+            { echo "UNKNOWN: PR inventory fetch script is missing or unreadable." >&2; exit 1; }
+          [[ "$latest_file" != "-" && -n "$latest_file" ]] ||
+            { echo "UNKNOWN: second PR snapshot destination must be a file path." >&2; exit 1; }
+          latest_dir="$(dirname -- "$latest_file")"
+          [[ -d "$latest_dir" && ! -L "$latest_dir" ]] ||
+            { echo "UNKNOWN: second PR snapshot parent is not a safe directory." >&2; exit 1; }
+          [[ ! -e "$latest_file" && ! -L "$latest_file" ]] ||
+            { echo "UNKNOWN: cannot create second PR snapshot '$latest_file'; destination already exists or is not a regular new path." >&2; exit 1; }
+          latest_tmp="$(mktemp -- "$latest_file.tmp.XXXXXX")" ||
+            { echo "UNKNOWN: cannot allocate second PR snapshot staging file." >&2; exit 1; }
+          trap 'rm -f -- "$latest_tmp"' EXIT
+          if ! bash "$fetch_script" "$repo" > "$latest_tmp"; then
             echo "UNKNOWN: second PR inventory fetch failed." >&2
             exit 1
           fi
+          [[ -f "$latest_tmp" && ! -L "$latest_tmp" ]] ||
+            { echo "UNKNOWN: second PR snapshot staging output is not a regular file." >&2; exit 1; }
+          mv -n -- "$latest_tmp" "$latest_file" ||
+            { echo "UNKNOWN: could not atomically publish the second PR snapshot." >&2; exit 1; }
+          [[ ! -e "$latest_tmp" && -f "$latest_file" && ! -L "$latest_file" ]] ||
+            { echo "UNKNOWN: second PR snapshot destination changed during publication." >&2; exit 1; }
           set +e
           bash "$comparator" "$previous_file" "$latest_file"
           comparison_status=$?
