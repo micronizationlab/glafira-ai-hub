@@ -603,7 +603,7 @@ internal fun collectHomeScreenDiagnostics(
     val hierarchy = runCatching(captureHierarchy)
         .getOrElse { "<hierarchy unavailable: ${it.javaClass.simpleName}>" }
         .replace(
-            Regex("""(?i)\\b(text|contentDescription)\\s*=\\s*(?:"[^"]*"|'[^']*'|[^\\s]+)"""),
+            Regex("""(?i)\b(text|contentDescription)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s]+)"""),
             "$1=[REDACTED]"
         )
     val recoveryState = runCatching { recoveryPendingForDiagnostics(context).toString() }
