@@ -863,7 +863,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 ) return@forEach
             }
             val journal = File(root, "no-backup/glafira-restore-journal")
-            if (rollbackJournalPathPresent(journal)) return@forEach
+            if (rollbackJournalDirectoryPresent(journal)) return@forEach
             GlafiraRollbackSnapshotCipher(alias).deleteKey()
             if (root.exists()) {
                 deleteTreeWithoutFollowingLinks(root.toPath())
@@ -893,7 +893,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             if (!owner.isFile || Files.isSymbolicLink(owner.toPath()) ||
                 owner.readText(Charsets.UTF_8) != "$runId\n$alias"
             ) return@forEach
-            if (rollbackJournalPathPresent(File(root, "no-backup/glafira-restore-journal"))) return@forEach
+            if (rollbackJournalDirectoryPresent(File(root, "no-backup/glafira-restore-journal"))) return@forEach
             GlafiraRollbackSnapshotCipher(alias).deleteKey()
             deleteTreeWithoutFollowingLinks(root.toPath())
             syncMarkerDirectory(appContext.cacheDir)
@@ -906,13 +906,17 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val movedRoot = File(context.cacheDir, "glafira-fixture-original-$testRunId")
         val source = File(context.cacheDir, "rollback-fixture-root-race-source-$testRunId").apply { writeText("source") }
         val encrypted = File(context.cacheDir, "rollback-fixture-root-race-encrypted-$testRunId")
+        var originalRootMoved = false
+        var replacementRootCreated = false
         try {
             val failure = assertThrows(IOException::class.java) {
                 runBlocking {
                     withOwnedRollbackKey(
                         beforeFixtureHandleValidation = {
                             check(testRoot.renameTo(movedRoot))
+                            originalRootMoved = true
                             check(testRoot.mkdir())
+                            replacementRootCreated = true
                             File(testRoot, "replacement-canary").writeText("must-survive")
                         }
                     ) {
@@ -927,12 +931,13 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             assertTrue("Rollback key is preserved after fixture-root replacement", rollbackKeyExists())
             assertTrue("Original fixture owner proof remains in the moved root", File(movedRoot, "no-backup").isDirectory)
         } finally {
-            if (testRoot.exists() && !Files.isSymbolicLink(testRoot.toPath())) {
-                deleteTreeWithoutFollowingLinks(testRoot.toPath())
-            }
-            if (movedRoot.exists()) {
-                check(!testRoot.exists())
-                Files.move(movedRoot.toPath(), testRoot.toPath(), StandardCopyOption.ATOMIC_MOVE)
+            if (originalRootMoved) {
+                if (replacementRootCreated && testRoot.exists() && !Files.isSymbolicLink(testRoot.toPath())) {
+                    deleteTreeWithoutFollowingLinks(testRoot.toPath())
+                }
+                if (movedRoot.exists() && !testRoot.exists()) {
+                    Files.move(movedRoot.toPath(), testRoot.toPath(), StandardCopyOption.ATOMIC_MOVE)
+                }
             }
             withOwnedRollbackKey { }
             source.delete()
@@ -947,13 +952,17 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val movedOriginal = File(noBackup.parentFile, "no-backup-original-$testRunId")
         val source = File(context.cacheDir, "rollback-parent-race-source-$testRunId").apply { writeText("source") }
         val encrypted = File(context.cacheDir, "rollback-parent-race-encrypted-$testRunId")
+        var originalNoBackupMoved = false
+        var replacementNoBackupCreated = false
         try {
             val failure = assertThrows(IllegalStateException::class.java) {
                 runBlocking {
                     withOwnedRollbackKey(
                         beforeJournalPathValidation = {
                             check(noBackup.renameTo(movedOriginal))
+                            originalNoBackupMoved = true
                             check(noBackup.mkdir())
+                            replacementNoBackupCreated = true
                             val replacementJournal = File(noBackup, "glafira-restore-journal").apply { check(mkdir()) }
                             File(replacementJournal, "restore.pending").writeText("replacement-canary")
                             syncMarkerDirectory(replacementJournal)
@@ -970,12 +979,13 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             assertTrue("Rollback key is preserved after parent replacement", rollbackKeyExists())
             assertTrue("Owner proof remains in the moved original parent", File(movedOriginal, rollbackOwnerMarker().name).isFile)
         } finally {
-            if (noBackup.exists() && !Files.isSymbolicLink(noBackup.toPath())) {
-                deleteTreeWithoutFollowingLinks(noBackup.toPath())
-            }
-            if (movedOriginal.exists()) {
-                check(!noBackup.exists())
-                Files.move(movedOriginal.toPath(), noBackup.toPath(), StandardCopyOption.ATOMIC_MOVE)
+            if (originalNoBackupMoved) {
+                if (replacementNoBackupCreated && noBackup.exists() && !Files.isSymbolicLink(noBackup.toPath())) {
+                    deleteTreeWithoutFollowingLinks(noBackup.toPath())
+                }
+                if (movedOriginal.exists() && !noBackup.exists()) {
+                    Files.move(movedOriginal.toPath(), noBackup.toPath(), StandardCopyOption.ATOMIC_MOVE)
+                }
             }
             withOwnedRollbackKey { }
             if (movedOriginal.exists()) deleteTreeWithoutFollowingLinks(movedOriginal.toPath())
@@ -990,13 +1000,17 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val movedOriginal = File(context.noBackupFilesDir, "glafira-restore-journal-original-$testRunId")
         val source = File(context.cacheDir, "rollback-replaced-journal-source-$testRunId").apply { writeText("source") }
         val encrypted = File(context.cacheDir, "rollback-replaced-journal-encrypted-$testRunId")
+        var originalJournalMoved = false
+        var replacementJournalCreated = false
         try {
             val failure = assertThrows(IllegalStateException::class.java) {
                 runBlocking {
                     withOwnedRollbackKey(
                         beforeJournalDelete = {
                             check(journal.renameTo(movedOriginal))
+                            originalJournalMoved = true
                             check(journal.mkdir())
+                            replacementJournalCreated = true
                             File(journal, "restore.pending").writeText("replacement-canary")
                         }
                     ) {
@@ -1011,12 +1025,13 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             assertTrue("Rollback key remains available after replacement detection", rollbackKeyExists())
             assertTrue("Owner proof remains available after replacement detection", rollbackOwnerMarker().isFile)
         } finally {
-            if (journal.exists() && !Files.isSymbolicLink(journal.toPath())) {
-                deleteTreeWithoutFollowingLinks(journal.toPath())
-            }
-            if (movedOriginal.exists()) {
-                check(!journal.exists())
-                Files.move(movedOriginal.toPath(), journal.toPath(), StandardCopyOption.ATOMIC_MOVE)
+            if (originalJournalMoved) {
+                if (replacementJournalCreated && journal.exists() && !Files.isSymbolicLink(journal.toPath())) {
+                    deleteTreeWithoutFollowingLinks(journal.toPath())
+                }
+                if (movedOriginal.exists() && !journal.exists()) {
+                    Files.move(movedOriginal.toPath(), journal.toPath(), StandardCopyOption.ATOMIC_MOVE)
+                }
             }
             withOwnedRollbackKey { }
             if (movedOriginal.exists()) deleteTreeWithoutFollowingLinks(movedOriginal.toPath())
