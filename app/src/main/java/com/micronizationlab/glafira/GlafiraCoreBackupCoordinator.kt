@@ -398,7 +398,7 @@ class GlafiraCoreBackupCoordinator internal constructor(
                 entries.iterator().hasNext()
             }
             if (hasUnexpectedEntries) {
-                throw IOException("Маркерless-журнал содержит неизвестные данные; Core заблокирован.")
+                throw IOException("Журнал без маркера содержит неизвестные данные; Core заблокирован.")
             }
             check(Files.deleteIfExists(journalPath)) {
                 "Не удалось удалить пустой каталог незавершённого журнала восстановления."
