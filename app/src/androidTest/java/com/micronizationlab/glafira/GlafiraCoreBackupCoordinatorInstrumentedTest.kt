@@ -477,6 +477,17 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         }
     }
 
+    private fun checkDirectoryDescriptorIdentity(path: Path, descriptor: java.io.FileDescriptor, expectedKey: Any) {
+        val pathKey = Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS).fileKey()
+            ?: throw IOException("Directory identity is unavailable while validating its fsync descriptor.")
+        if (pathKey != expectedKey) throw IOException("Directory path identity changed while validating its fsync descriptor.")
+        val descriptorStat = Os.fstat(descriptor)
+        val pathStat = Os.lstat(path.toString())
+        if (descriptorStat.st_dev != pathStat.st_dev || descriptorStat.st_ino != pathStat.st_ino) {
+            throw IOException("Fsync descriptor does not refer to the validated directory inode.")
+        }
+    }
+
     private fun syncDirectoryWithoutFollowingLinks(directory: File) {
         val path = directory.toPath()
         val before = Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS).fileKey()
@@ -487,11 +498,9 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             0
         )
         try {
-            val afterOpen = Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS).fileKey()
-            check(afterOpen == before) { "Directory path was replaced while opening its fsync handle." }
+            checkDirectoryDescriptorIdentity(path, descriptor, before)
             Os.fsync(descriptor)
-            val afterSync = Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS).fileKey()
-            check(afterSync == before) { "Directory path was replaced during fsync." }
+            checkDirectoryDescriptorIdentity(path, descriptor, before)
         } finally {
             Os.close(descriptor)
         }
@@ -615,12 +624,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             0
         )
         try {
-            val noBackupPathAfterOpen = Files.readAttributes(
-                expectedNoBackupRoot, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS
-            ).fileKey()
-            check(noBackupPathAfterOpen == expectedNoBackupKey) {
-                "No-backup path changed while its sync handle was opened."
-            }
+            checkDirectoryDescriptorIdentity(expectedNoBackupRoot, noBackupDirectoryFd, expectedNoBackupKey)
         } catch (error: Throwable) {
             runCatching { Os.close(noBackupDirectoryFd) }
             throw error
@@ -636,12 +640,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             throw error
         }
         try {
-            val journalPathAfterOpen = Files.readAttributes(
-                expectedJournal, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS
-            ).fileKey()
-            check(journalPathAfterOpen == expectedJournalKey) {
-                "Rollback journal path changed while its sync handle was opened."
-            }
+            checkDirectoryDescriptorIdentity(expectedJournal, journalDirectoryFd, expectedJournalKey)
         } catch (error: Throwable) {
             runCatching { Os.close(journalDirectoryFd) }
             runCatching { Os.close(noBackupDirectoryFd) }
@@ -750,10 +749,20 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                 "Rollback journal path was replaced before sync."
                             }
                             try {
-                                Os.fsync(journalDirectoryFd)
+                                checkDirectoryDescriptorIdentity(expectedJournal, journalDirectoryFd, expectedJournalKey)
+                                checkDirectoryDescriptorIdentity(expectedJournal, journalDirectoryFd, expectedJournalKey)
+                Os.fsync(journalDirectoryFd)
+                checkDirectoryDescriptorIdentity(expectedJournal, journalDirectoryFd, expectedJournalKey)
+                                checkDirectoryDescriptorIdentity(expectedJournal, journalDirectoryFd, expectedJournalKey)
                                 // Persist the directory entry state through the pinned parent
                                 // descriptor, never by reopening expectedNoBackupRoot by path.
-                                Os.fsync(noBackupDirectoryFd)
+                                checkDirectoryDescriptorIdentity(expectedNoBackupRoot, noBackupDirectoryFd, expectedNoBackupKey)
+                                checkDirectoryDescriptorIdentity(expectedNoBackupRoot, noBackupDirectoryFd, expectedNoBackupKey)
+                checkDirectoryDescriptorIdentity(expectedNoBackupRoot, noBackupDirectoryFd, expectedNoBackupKey)
+            Os.fsync(noBackupDirectoryFd)
+            checkDirectoryDescriptorIdentity(expectedNoBackupRoot, noBackupDirectoryFd, expectedNoBackupKey)
+                checkDirectoryDescriptorIdentity(expectedNoBackupRoot, noBackupDirectoryFd, expectedNoBackupKey)
+                                checkDirectoryDescriptorIdentity(expectedNoBackupRoot, noBackupDirectoryFd, expectedNoBackupKey)
                             } catch (error: Exception) {
                                 throw IOException("Could not fsync the opened rollback journal and parent directories.", error)
                             }
@@ -823,8 +832,14 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 val recorded = Channels.newInputStream(channel).bufferedReader(Charsets.UTF_8).use { it.readText() }
                 check(recorded == runId) { "Rollback journal retry record belongs to another test run." }
                 journalDirectory.deleteFile(markerName)
+                checkDirectoryDescriptorIdentity(expectedJournal, journalDirectoryFd, expectedJournalKey)
                 Os.fsync(journalDirectoryFd)
-                Os.fsync(noBackupDirectoryFd)
+                checkDirectoryDescriptorIdentity(expectedJournal, journalDirectoryFd, expectedJournalKey)
+                checkDirectoryDescriptorIdentity(expectedNoBackupRoot, noBackupDirectoryFd, expectedNoBackupKey)
+                checkDirectoryDescriptorIdentity(expectedNoBackupRoot, noBackupDirectoryFd, expectedNoBackupKey)
+            Os.fsync(noBackupDirectoryFd)
+            checkDirectoryDescriptorIdentity(expectedNoBackupRoot, noBackupDirectoryFd, expectedNoBackupKey)
+                checkDirectoryDescriptorIdentity(expectedNoBackupRoot, noBackupDirectoryFd, expectedNoBackupKey)
             }
         }
         openSecureDirectory(expectedNoBackupRoot).use { parent ->
@@ -842,7 +857,9 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 check(!emptyJournal.iterator().hasNext()) { "Rollback journal is not empty after key cleanup." }
             }
             parent.deleteDirectory(journalName)
+            checkDirectoryDescriptorIdentity(expectedNoBackupRoot, noBackupDirectoryFd, expectedNoBackupKey)
             Os.fsync(noBackupDirectoryFd)
+            checkDirectoryDescriptorIdentity(expectedNoBackupRoot, noBackupDirectoryFd, expectedNoBackupKey)
         }
         } finally {
             try {
