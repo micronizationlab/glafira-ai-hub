@@ -269,7 +269,8 @@ internal object GlafiraBackupRecoveryStatus {
             val unownedSnapshotExists = synchronized(snapshotOwnershipLock) {
                 val activeFileKey = activePortableSnapshotFileKeys[snapshotKey]
                 if (activeFileKey == null) {
-                    recoveryPathExistsNoFollow(portableSnapshot)
+                    val snapshotExists = recoveryPathExistsNoFollow(portableSnapshot)
+                    snapshotExists || isSnapshotParentDirectorySyncPending(app)
                 } else if (activePortableSnapshotCleanupKeys.contains(snapshotKey) &&
                     !recoveryPathExistsNoFollow(portableSnapshot)
                 ) {
