@@ -43,6 +43,44 @@ class GlafiraCorePersistenceTest {
     }
 
     @Test
+    fun memorySearchSqlFiltersProjectAndConversationScopesBeforeReadingRows() {
+        val access = MemoryAccessContext(
+            actorId = "owner-1",
+            projectId = ProjectIdentifier("project-a"),
+            agentRoleId = null,
+            allowedScopes = setOf(MemoryScopeType.PROJECT, MemoryScopeType.CONVERSATION),
+            maximumClassification = CoreDataClassification.INTERNAL,
+            actorType = CoreActorType.OWNER
+        )
+        val selection = requireNotNull(
+            MemoryScopeSqlSelectionBuilder.build(access, access.allowedScopes)
+        )
+
+        assertTrue(selection.clause.contains("scope_type = ? AND scope_id = ?"))
+        assertTrue(selection.clause.contains("scope_id GLOB ?"))
+        assertEquals(listOf("PROJECT", "project-a", "CONVERSATION", "project-a", "project-a:*"), selection.args)
+        assertFalse(selection.args.contains("project-b"))
+    }
+
+    @Test
+    fun agentMemorySearchSqlIsBoundToTrustedAgentRole() {
+        val access = MemoryAccessContext(
+            actorId = "agent-1",
+            projectId = ProjectIdentifier("project-a"),
+            agentRoleId = AgentRoleIdentifier("researcher"),
+            allowedScopes = setOf(MemoryScopeType.AGENT),
+            maximumClassification = CoreDataClassification.INTERNAL,
+            actorType = CoreActorType.AGENT
+        )
+        val selection = requireNotNull(
+            MemoryScopeSqlSelectionBuilder.build(access, access.allowedScopes)
+        )
+
+        assertEquals("(scope_type = ? AND scope_id = ?)", selection.clause)
+        assertEquals(listOf("AGENT", "researcher"), selection.args)
+    }
+
+    @Test
     fun agentCannotObtainOwnerMemoryScope() = runBlocking {
         val factory = CoreAccessContextFactory(
             identityProvider = object : CoreIdentityProvider {

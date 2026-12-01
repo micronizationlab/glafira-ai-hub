@@ -13,6 +13,58 @@ import java.time.Instant
  * SQLite-backed governed memory. Content, provenance and tags are encrypted as one
  * payload; searchable metadata is limited to scope/type/status/classification/times.
  */
+internal data class MemoryScopeSqlSelection(val clause: String, val args: List<String>)
+
+/**
+ * Pushes actor/project scope boundaries into SQLite before rows are paged or decrypted.
+ * In-memory filtering after a global 500-row window can starve a project and needlessly
+ * decrypt records belonging to other projects.
+ */
+internal object MemoryScopeSqlSelectionBuilder {
+    fun build(
+        access: MemoryAccessContext,
+        scopes: Set<MemoryScopeType>
+    ): MemoryScopeSqlSelection? {
+        val clauses = mutableListOf<String>()
+        val args = mutableListOf<String>()
+        scopes.forEach { scope ->
+            when (scope) {
+                MemoryScopeType.OWNER -> if (access.actorType == CoreActorType.OWNER) {
+                    clauses += "(scope_type = ? AND scope_id = ?)"
+                    args += scope.name
+                    args += access.actorId
+                }
+                MemoryScopeType.PROJECT -> access.projectId?.value?.let { projectId ->
+                    clauses += "(scope_type = ? AND scope_id = ?)"
+                    args += scope.name
+                    args += projectId
+                }
+                MemoryScopeType.AGENT -> {
+                    if (access.actorType == CoreActorType.OWNER || access.actorType == CoreActorType.SYSTEM) {
+                        clauses += "(scope_type = ?)"
+                        args += scope.name
+                    } else {
+                        access.agentRoleId?.value?.let { roleId ->
+                            clauses += "(scope_type = ? AND scope_id = ?)"
+                            args += scope.name
+                            args += roleId
+                        }
+                    }
+                }
+                MemoryScopeType.CONVERSATION, MemoryScopeType.WORKING ->
+                    access.projectId?.value?.let { projectId ->
+                        clauses += "(scope_type = ? AND (scope_id = ? OR scope_id GLOB ?))"
+                        args += scope.name
+                        args += projectId
+                        args += "$projectId:*"
+                    }
+            }
+        }
+        if (clauses.isEmpty()) return null
+        return MemoryScopeSqlSelection(clauses.joinToString(" OR "), args)
+    }
+}
+
 internal class GlafiraSqliteMemoryRepository(
     private val database: GlafiraCoreDatabase,
     private val crypto: GlafiraMemoryCrypto,
@@ -104,14 +156,13 @@ internal class GlafiraSqliteMemoryRepository(
         withContext(Dispatchers.IO) {
             val scopes = query.scopes.ifEmpty { access.allowedScopes } intersect access.allowedScopes
             if (scopes.isEmpty()) return@withContext emptyList()
-            val scopeNames = scopes.map { it.name }
-            val scopePlaceholders = scopeNames.joinToString(",") { "?" }
+            val scopeSelection = MemoryScopeSqlSelectionBuilder.build(access, scopes)
+                ?: return@withContext emptyList()
             val statusValues = query.statuses.filter { it != MemoryStatus.DELETED }
             if (query.statuses.isNotEmpty() && statusValues.isEmpty()) return@withContext emptyList()
             val statusClause = if (statusValues.isEmpty()) "status != ?" else
                 "status IN (${statusValues.joinToString(",") { "?" }})"
-            val args = mutableListOf<String>().apply {
-                addAll(scopeNames)
+            val args = scopeSelection.args.toMutableList().apply {
                 if (statusValues.isEmpty()) add(MemoryStatus.DELETED.name) else addAll(statusValues.map { it.name })
             }
             val db = database.readableDatabase
@@ -119,8 +170,8 @@ internal class GlafiraSqliteMemoryRepository(
             val now = Instant.now()
             db.query(
                 TABLE, null,
-                "scope_type IN ($scopePlaceholders) AND $statusClause",
-                args.toTypedArray(), null, null, "updated_at DESC", "500"
+                "(${scopeSelection.clause}) AND $statusClause",
+                args.toTypedArray(), null, null, "updated_at DESC", null
             ).use { cursor ->
                 while (cursor.moveToNext() && records.size < query.limit) {
                     val metadata = cursor.toMetadata()
