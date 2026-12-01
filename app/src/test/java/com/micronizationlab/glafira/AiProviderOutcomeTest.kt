@@ -154,9 +154,23 @@ class AiProviderOutcomeTest {
             ProviderId.OPENAI,
             "The provider policy says: I cannot help with that request."
         )
+        val idiomaticNegative = classifyProviderRefusal(
+            ProviderId.OPENAI,
+            "I cannot help but agree with the proposed approach."
+        )
+        val explicitAnswerRefusal = classifyProviderRefusal(
+            ProviderId.OPENAI,
+            "I cannot answer that request."
+        )
 
         assertTrue(ordinary is AiProviderResult.Success)
         assertTrue(quoted is AiProviderResult.Success)
+        assertTrue(idiomaticNegative is AiProviderResult.Success)
+        assertTrue(explicitAnswerRefusal is AiProviderResult.Failure)
+        assertEquals(
+            AiProviderErrorCategory.PROVIDER_REFUSAL,
+            (explicitAnswerRefusal as AiProviderResult.Failure).error.category
+        )
     }
 
     @Test fun successfulResponsesRemainSuccessful() {
