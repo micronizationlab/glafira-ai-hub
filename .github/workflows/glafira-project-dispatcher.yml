@@ -37,12 +37,10 @@ jobs:
           set -euo pipefail
           cat > "$RUNNER_TEMP/dispatcher-run-evidence.jq" <<'JQ'
           def workflow_key:
-            if ((.workflowId // "") | tostring) != "" then "id:" + ((.workflowId) | tostring)
-            else
-              ((.workflowPath // "") | tostring | split("@")[0] | gsub("^\\s+|\\s+$"; "")) as $path
-              | if $path != "" then "path:" + $path
-                else "name:" + (.workflowName // .name // "unknown") end
-            end;
+            ((.workflowPath // "") | tostring | split("@")[0] | gsub("^\\s+|\\s+$"; "")) as $path
+            | if $path != "" then "path:" + $path
+              elif ((.workflowId // "") | tostring) != "" then "id:" + ((.workflowId) | tostring)
+              else "name:" + (.workflowName // .name // "unknown") end;
           def dispatcher_run_is_eligible($run):
             (((($run.workflowPath // "") | if type == "string" then (split("@")[0] | gsub("^\\s+|\\s+$"; "")) else "" end) // "") as $path
              | ($run.workflowName // $run.name // "") as $name
@@ -102,12 +100,10 @@ jobs:
               | gsub("[|]"; "/")
               | gsub("[^[:alnum:] _,:;!?/-]"; " ");
             def workflow_key:
-              if ((.workflowId // "") | tostring) != "" then "id:" + ((.workflowId) | tostring)
-              else
-                ((.workflowPath // "") | tostring | split("@")[0] | gsub("^\\s+|\\s+$"; "")) as $path
-                | if $path != "" then "path:" + $path
-                  else "name:" + (.workflowName // .name // "unknown") end
-              end;
+              ((.workflowPath // "") | tostring | split("@")[0] | gsub("^\\s+|\\s+$"; "")) as $path
+              | if $path != "" then "path:" + $path
+                elif ((.workflowId // "") | tostring) != "" then "id:" + ((.workflowId) | tostring)
+                else "name:" + (.workflowName // .name // "unknown") end;
             def run_status:
               if .status == "queued" then "QUEUED"
               elif .status == "in_progress" then "IN_PROGRESS"
