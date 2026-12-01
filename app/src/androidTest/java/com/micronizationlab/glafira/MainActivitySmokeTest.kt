@@ -604,8 +604,8 @@ class MainActivitySmokeTest {
                 restoreBiometricPreferenceAndRelock(
                     isolated,
                     preferences,
-                    present = true,
-                    value = true,
+                    originalPresent = true,
+                    originalValue = true,
                     commitPreference = { false },
                     shutdownActivities = { shutdownAttempted = true }
                 )
