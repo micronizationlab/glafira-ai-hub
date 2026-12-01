@@ -60,6 +60,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         var injectUnexpectedStagingFileOnBackupFinalization = false
         var requirePlaintextExportAbsentAtSnapshotSync = false
         var plaintextExportAbsentAtSnapshotSync = false
+        var failStagingDirectorySyncOnce = false
         var partialCommittedMarkerTempDeleted = 0
         var completeCommittedMarkerTempSynced = 0
         var committedMarkerDirectorySyncCompleted = false
@@ -110,6 +111,10 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                     injectUnexpectedStagingFileOnBackupFinalization = false
                     File(directory, "unexpected-during-backup-finalization.tmp")
                         .writeText("preserve-owner-data")
+                }
+                if (failStagingDirectorySyncOnce) {
+                    failStagingDirectorySyncOnce = false
+                    throw IOException("injected staging directory fsync failure")
                 }
             }
             if (directory.absoluteFile == context.noBackupFilesDir.absoluteFile &&
@@ -2106,14 +2111,19 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         }
         val passphrase = "GLAFIRA-rejected-restore-cleanup".toCharArray()
         try {
+            fixtureRuntimeHooks.failStagingDirectorySyncOnce = true
             val failure = assertThrows(Exception::class.java) {
                 runBlocking { isolatedCoordinator().restore(invalidArchive, passphrase) }
             }
-            assertFalse("Rejected restore removes the known stale plaintext export", export.exists())
+            assertTrue("Rejected restore removes the known stale plaintext export", !export.exists())
             assertTrue("Rejected restore preserves unrelated staging data", unexpected.isFile)
             assertTrue("The original archive rejection remains the primary failure",
-                failure.message.orEmpty().isNotBlank())
+                failure.message.orEmpty().contains("GLAFIRA"))
+            assertEquals("Exactly one cleanup failure is suppressed", 1, failure.suppressed.size)
+            assertTrue("Cleanup fsync failure is preserved as suppressed evidence",
+                failure.suppressed.single().message.orEmpty().contains("injected staging directory fsync failure"))
         } finally {
+            fixtureRuntimeHooks.failStagingDirectorySyncOnce = false
             invalidArchive.delete()
             unexpected.delete()
             directory.delete()
