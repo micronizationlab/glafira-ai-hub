@@ -71,7 +71,10 @@ internal fun classifyProviderRefusal(providerId: ProviderId, text: String): AiPr
     val refusal = Regex("(?is)^(?:(?:i(?:'m| am) sorry[,! ]*)?i (?:cannot|can't|am unable to|won't) (?:help|assist|comply|provide|generate|create)\\b|(?:извините[,! ]*)?(?:я не могу|не могу) (?:помочь|содействовать|выполнить|предоставить|создать|сгенерировать)\\b)")
     if (!refusal.containsMatchIn(normalized)) return AiProviderResult.Success(text)
     val sentenceEnd = Regex("[.!?\\n]").find(normalized)?.range?.first
-    val reason = normalized.substring(0, sentenceEnd ?: normalized.length).trim().take(240)
+    val reason = normalized.substring(0, sentenceEnd ?: normalized.length)
+        .trim()
+        .let(GlafiraSecretRedactor::redact)
+        .take(240)
     return AiProviderResult.Failure(AiProviderError(
         category = AiProviderErrorCategory.PROVIDER_REFUSAL,
         message = "Provider refusal",
