@@ -7,7 +7,6 @@ import java.io.IOException
 import java.nio.file.DirectoryIteratorException
 import java.nio.file.Files
 import java.nio.file.LinkOption
-import java.nio.file.StandardCopyOption
 import java.util.UUID
 
 /** Runtime boundary used by backup maintenance. The production implementation pauses pending delivery and the Core runtime. Only tests that explicitly inject fixture-local hooks bypass those production side effects; tests using the public two-argument constructor still exercise the real pause behavior. */
@@ -212,10 +211,18 @@ class GlafiraCoreBackupCoordinator internal constructor(
             }
             check(pendingMarker.renameTo(stagedMarker))
             syncDirectory(staging)
-            // The complete, durable rollback journal becomes visible in one same-filesystem rename.
-            // A process death before this point leaves only a disposable staging directory; live
-            // application data is not modified until the published journal is present.
-            Files.move(staging.toPath(), journalPath, StandardCopyOption.ATOMIC_MOVE)
+            // Reserve the active journal path with an exclusive mkdir. Unlike ATOMIC_MOVE,
+            // createDirectory is guaranteed not to replace a concurrently-created empty directory.
+            // If a crash occurs during publication, the markerless partial journal is preserved
+            // and offered to the owner for explicit quarantine rather than silently discarded.
+            Files.createDirectory(journalPath)
+            Files.move(stagedDatabase.toPath(), safetyDatabase.toPath())
+            Files.move(stagedArchive.toPath(), safetyArchive.toPath())
+            Files.move(stagedMarker.toPath(), marker.toPath())
+            syncDirectory(journal)
+            check(Files.deleteIfExists(staging.toPath())) {
+                "Could not remove the empty rollback staging directory after publication."
+            }
             syncDirectory(app.noBackupFilesDir)
         } catch (error: Exception) {
             if (Files.exists(staging.toPath(), LinkOption.NOFOLLOW_LINKS) &&
