@@ -1152,8 +1152,12 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 }
             }
             assertTrue("Injected key deletion failure is preserved", failure === injected)
-            assertFalse("Journal entries were removed before key deletion", rollbackJournalPathPresent(journal))
-            assertTrue("The empty journal directory remains as the retry anchor", rollbackJournalDirectoryPresent(journal))
+            assertEquals(
+                "Only the validated retry record remains until Keystore deletion succeeds",
+                setOf("test-owner"),
+                journal.list().orEmpty().toSet()
+            )
+            assertTrue("The journal directory remains as the retry anchor", rollbackJournalDirectoryPresent(journal))
             assertTrue("Rollback key remains available after the failed deletion", rollbackKeyExists())
             assertTrue("External owner proof remains available for retry", rollbackOwnerMarker().isFile)
 
@@ -1162,17 +1166,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             assertFalse("Retry removes the rollback key", rollbackKeyExists())
             assertFalse("Owner proof is cleared only after successful key deletion", rollbackOwnerMarker().exists())
         } finally {
-            if (rollbackJournalDirectoryPresent(journal)) {
-                deleteOwnedRollbackJournalWithoutFollowingLinks(
-                    journal,
-                    testRunId,
-                    afterJournalDeletion = { if (rollbackKeyExists()) deleteFixtureRollbackKey() }
-                )
-            }
-            if (rollbackKeyExists()) deleteFixtureRollbackKey()
-            if (rollbackOwnerMarker().isFile && rollbackOwnerMarker().readText(Charsets.UTF_8) == testRunId) {
-                clearRollbackOwnerMarker(testRunId)
-            }
+            // If retry cleanup fails, retain the journal retry record and Keystore key
+            // for diagnosis and the next owner-validated recovery attempt.
             source.delete()
             encrypted.delete()
         }
