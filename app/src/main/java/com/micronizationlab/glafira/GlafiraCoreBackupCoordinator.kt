@@ -581,16 +581,10 @@ class GlafiraCoreBackupCoordinator internal constructor(
                 if (!Files.isDirectory(journalPath, LinkOption.NOFOLLOW_LINKS) ||
                     Files.isSymbolicLink(journalPath)
                 ) return true
-                // An empty journal contains no rollback evidence and must not force an owner
-                // password prompt. Recovery/create can safely remove this empty directory.
-                val hasEntries = try {
-                    Files.newDirectoryStream(journalPath).use { entries -> entries.iterator().hasNext() }
-                } catch (_: IOException) {
-                    return true
-                } catch (_: DirectoryIteratorException) {
-                    return true
-                }
-                if (hasEntries) return true
+                // Any surviving journal directory is pending recovery evidence, including an
+                // empty directory left after marker deletion but before the final parent fsync.
+                // The recovery action removes a verified empty directory without applying rollback.
+                return true
             }
             val stale = app.cacheDir.listFiles { file ->
                 file.name.startsWith("glafira-rollback-recovery-") && file.name.endsWith(".tmp")
