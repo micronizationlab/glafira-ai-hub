@@ -4,7 +4,7 @@ At the start of every session, follow `docs/engineering/ELEVENTH_WORKSTREAM_PR_I
 
 # GitHub Copilot collaboration rules for GLAFIRA
 
-**Mandatory repair rule:** all Copilot agents and other helpers with write authority must follow [`docs/GLAFIRA_CODEX.md`](docs/GLAFIRA_CODEX.md). When a defect is found, batch related defects, fix them immediately in the same cycle, run only the necessary regression/acceptance checks, and leave one repair report. Do not submit finding-only reviews or repeat cosmetic fixes. Read-only reviewers hand one deduplicated repair register to the named implementer.
+**Mandatory repair rule:** all Copilot agents and other helpers with write authority must follow [`docs/GLAFIRA_CODEX.md`](docs/GLAFIRA_CODEX.md). When a defect is found, batch related defects, fix them immediately in the same cycle, add regression coverage, and leave one repair report. Respect an explicit owner instruction to pause checks: continue source/test corrections without running tests or CI until checks are re-authorized, and label validation PENDING rather than implying success. Do not submit finding-only reviews or repeat cosmetic fixes. Read-only reviewers hand one deduplicated repair register to the named implementer.
 
 ## Mandatory first-session startup — read before accepting any assignment
 
