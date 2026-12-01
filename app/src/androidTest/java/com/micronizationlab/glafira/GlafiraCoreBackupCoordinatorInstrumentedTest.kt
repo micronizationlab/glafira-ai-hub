@@ -187,16 +187,36 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                     check(!Files.isSymbolicLink(testRoot.toPath())) {
                         "Preserving fixture root because it was replaced by a symbolic link."
                     }
-                    val installationMarker = rollbackOwnerMarker()
-                    val fixtureJournal = File(testRoot, "no-backup/glafira-restore-journal")
-                    check(!installationMarker.exists() && !fixtureJournal.exists()) {
+                    check(!installationRollbackMarkerIsPresentOrUnsafe() &&
+                        !fixtureRecoveryJournalIsPresentOrUnsafe(testRoot)
+                    ) {
                         "Preserving fixture root because rollback ownership/recovery evidence remains."
                     }
                     checkFixtureRootOwnership(testRunId, testRoot)
-                    rollbackCipher.deleteKey()
+                    val aliasOwner = fixtureKeyOwnerMarker(rollbackCipher.keyAlias, testRunId)
+                    val aliasOwnerPath = aliasOwner.toPath()
+                    val aliasOwnerExists = Files.exists(aliasOwnerPath, LinkOption.NOFOLLOW_LINKS)
+                    val aliasOwnerAbsent = Files.notExists(aliasOwnerPath, LinkOption.NOFOLLOW_LINKS)
+                    check(aliasOwnerExists || aliasOwnerAbsent) {
+                        "Preserving fixture root because Keystore alias ownership is indeterminate."
+                    }
+                    val ownsAlias = if (aliasOwnerExists) {
+                        check(Files.isRegularFile(aliasOwnerPath, LinkOption.NOFOLLOW_LINKS) &&
+                            !Files.isSymbolicLink(aliasOwnerPath) &&
+                            aliasOwner.readText(Charsets.UTF_8) == rollbackCipher.keyAlias
+                        ) { "Preserving fixture root because its Keystore ownership marker is invalid." }
+                        true
+                    } else false
+                    if (ownsAlias) {
+                        if (rollbackCipher.keyExists()) rollbackCipher.deleteKey()
+                    } else {
+                        check(!rollbackCipher.keyExists()) {
+                            "Preserving fixture root and key because no durable alias ownership record exists."
+                        }
+                    }
                     deleteTreeWithoutFollowingLinks(testRoot.toPath())
                     syncMarkerDirectory(checkNotNull(testRoot.parentFile))
-                    clearFixtureKeyAliasOwner(rollbackCipher.keyAlias, testRunId)
+                    if (ownsAlias) clearFixtureKeyAliasOwner(rollbackCipher.keyAlias, testRunId)
                 }
             } catch (cleanup: Throwable) {
                 if (failure != null) failure!!.addSuppressed(cleanup) else failure = cleanup
@@ -357,6 +377,25 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     private fun rollbackOwnerMarker(): File =
         File(appContext.noBackupFilesDir, "glafira-backup-instrumentation-owner")
 
+    private fun installationRollbackMarkerIsPresentOrUnsafe(): Boolean {
+        val path = rollbackOwnerMarker().toPath()
+        return Files.exists(path, LinkOption.NOFOLLOW_LINKS) ||
+            !Files.notExists(path, LinkOption.NOFOLLOW_LINKS)
+    }
+
+    private fun fixtureRecoveryJournalIsPresentOrUnsafe(root: File): Boolean {
+        val parent = File(root, "no-backup").toPath()
+        val parentExists = Files.exists(parent, LinkOption.NOFOLLOW_LINKS)
+        val parentAbsent = Files.notExists(parent, LinkOption.NOFOLLOW_LINKS)
+        if (!parentExists && parentAbsent) return false
+        if (!parentExists || Files.isSymbolicLink(parent) ||
+            !Files.isDirectory(parent, LinkOption.NOFOLLOW_LINKS)
+        ) return true
+        val journal = parent.resolve("glafira-restore-journal")
+        return Files.exists(journal, LinkOption.NOFOLLOW_LINKS) ||
+            !Files.notExists(journal, LinkOption.NOFOLLOW_LINKS)
+    }
+
     private fun hasAppOwnedRollbackArtifactsReadOnly(): Boolean {
         val journal = File(appContext.noBackupFilesDir, "glafira-restore-journal")
         if (journal.exists()) return true
@@ -507,11 +546,18 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
 
     private fun clearFixtureKeyAliasOwner(alias: String, runId: String) {
         val marker = fixtureKeyOwnerMarker(alias, runId)
-        if (marker.exists()) {
-            check(marker.readText(Charsets.UTF_8) == alias) {
-                "Refusing to clear a fixture-key owner marker for another alias."
+        val path = marker.toPath()
+        val exists = Files.exists(path, LinkOption.NOFOLLOW_LINKS)
+        val absent = Files.notExists(path, LinkOption.NOFOLLOW_LINKS)
+        check(exists || absent) { "Cannot determine fixture-key owner marker state." }
+        if (exists) {
+            check(Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) &&
+                !Files.isSymbolicLink(path) &&
+                marker.readText(Charsets.UTF_8) == alias
+            ) {
+                "Refusing to clear an unsafe or foreign fixture-key owner marker."
             }
-            check(marker.delete()) { "Could not remove fixture-key owner marker." }
+            check(Files.deleteIfExists(path)) { "Could not remove fixture-key owner marker." }
             syncMarkerDirectory(checkNotNull(marker.parentFile))
         }
     }
