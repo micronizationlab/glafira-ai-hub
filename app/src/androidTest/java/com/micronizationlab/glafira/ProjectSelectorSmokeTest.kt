@@ -8,6 +8,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -15,6 +17,33 @@ import java.io.File
 
 @RunWith(AndroidJUnit4::class)
 class ProjectSelectorSmokeTest {
+    @Test
+    fun interruptedProjectFileRecoveryRestoresOriginalsAndRemovesNewFiles() = withUiSmokePreferenceLock {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val fixture = File(context.cacheDir, "project-restore-recovery-" + System.nanoTime()).apply {
+            check(mkdirs())
+        }
+        try {
+            stageProjectFileRestores(fixture, mapOf("projects.json" to "original".toByteArray(Charsets.UTF_8)))
+            File(fixture, "projects.json").writeText("replacement", Charsets.UTF_8)
+            File(fixture, "deleted_projects.json").writeText("created-by-interrupted-test", Charsets.UTF_8)
+            recoverInterruptedProjectFileRestores(fixture)
+            assertEquals("original", File(fixture, "projects.json").readText(Charsets.UTF_8))
+            assertFalse(File(fixture, "deleted_projects.json").exists())
+            assertFalse(File(fixture, ".android-ui-smoke-restore-manifest").exists())
+
+            // An unpublished manifest by itself is safe to retire; it contains no live-file backup.
+            val unpublished = File(fixture, ".android-ui-smoke-restore-manifest.tmp")
+            unpublished.writeText("")
+            recoverInterruptedProjectFileRestores(fixture)
+            assertFalse(unpublished.exists())
+        } finally {
+            check(!fixture.exists() || fixture.deleteRecursively()) {
+                "Could not remove the isolated project-file recovery fixture."
+            }
+        }
+    }
+
     @Test
     fun homeProjectPickerShowsReadableNamesAndSwitchesBuiltInWorkspaces() = withUiSmokePreferenceLock {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -112,7 +141,7 @@ class ProjectSelectorSmokeTest {
                         originalProjectFiles.forEach { (name, bytes) ->
                             restoreProjectFileAtomically(context.filesDir, name, bytes)
                         }
-                        completeProjectFileRestores(context.filesDir)
+                        if (restored) completeProjectFileRestores(context.filesDir)
                         restored
                     }.onFailure { fileRestoreFailure = it }.getOrDefault(false)
                     // Restore the security preference even if project-file enumeration or
