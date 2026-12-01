@@ -569,6 +569,9 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             "Orphan fixture reclamation requires the lifetime lock held from setup through teardown."
         }
         val ownerDirectory = appContext.noBackupFilesDir
+        // An active, dangling or otherwise indeterminate installation rollback marker
+        // means the fixture journal may still be needed; do not sweep any orphan.
+        if (installationRollbackMarkerIsPresentOrUnsafe()) return
         val temporaryMarkerPattern = Regex(
             """\.glafira-test-key-owner-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})-(primary|second|third)\.([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.tmp"""
         )
@@ -616,8 +619,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                     rootOwner.readText(Charsets.UTF_8) != "$runId\n$expectedAlias"
                 ) return@forEach
             }
-            val journal = File(root, "no-backup/glafira-restore-journal")
-            if (journal.exists()) return@forEach
+            if (fixtureRecoveryJournalIsPresentOrUnsafe(root)) return@forEach
             GlafiraRollbackSnapshotCipher(alias).deleteKey()
             if (root.exists()) {
                 deleteTreeWithoutFollowingLinks(root.toPath())
@@ -644,11 +646,17 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             if (::testRunId.isInitialized && runId == testRunId) return@forEach
             val owner = fixtureRootOwnerMarker(root)
             val alias = "glafira_test_rollback_" + runId.replace("-", "")
-            if (!owner.isFile || Files.isSymbolicLink(owner.toPath()) ||
+            if (!Files.isRegularFile(owner.toPath(), LinkOption.NOFOLLOW_LINKS) ||
+                Files.isSymbolicLink(owner.toPath()) ||
                 owner.readText(Charsets.UTF_8) != "$runId\n$alias"
             ) return@forEach
-            if (File(root, "no-backup/glafira-restore-journal").exists()) return@forEach
-            GlafiraRollbackSnapshotCipher(alias).deleteKey()
+            if (fixtureRecoveryJournalIsPresentOrUnsafe(root)) return@forEach
+            // A root marker proves directory ownership only. Key deletion is reserved for
+            // the separate alias-owner marker sweep above.
+            val aliasOwnerPath = fixtureKeyOwnerMarker(alias, runId).toPath()
+            if (Files.exists(aliasOwnerPath, LinkOption.NOFOLLOW_LINKS) ||
+                !Files.notExists(aliasOwnerPath, LinkOption.NOFOLLOW_LINKS)
+            ) return@forEach
             deleteTreeWithoutFollowingLinks(root.toPath())
             syncMarkerDirectory(appContext.cacheDir)
         }
