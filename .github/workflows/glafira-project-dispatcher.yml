@@ -382,6 +382,35 @@ jobs:
           [[ ! -s "$tmp/object-nodes.stdout" ]]
           grep -Fq "GraphQL response validation failed" "$tmp/object-nodes.err"
 
+          # Unreadable diagnostic paths must not suppress the fail-closed UNKNOWN report.
+          mkdir -p "$tmp/unreadable-runner-temp/glafira-open-prs-graphql-error.log"
+          cat > "$tmp/fake-bin/gh" <<'GH_UNREADABLE_TRANSPORT'
+          #!/usr/bin/env bash
+          exit 23
+          GH_UNREADABLE_TRANSPORT
+          chmod +x "$tmp/fake-bin/gh"
+          if RUNNER_TEMP="$tmp/unreadable-runner-temp" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/unreadable-transport.stdout" 2>"$tmp/unreadable-transport.err"; then
+            echo "unreadable transport diagnostic was incorrectly accepted" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          grep -Fq "Unable to read GraphQL transport diagnostic." "$tmp/unreadable-transport.err"
+          grep -Fq "UNKNOWN: GraphQL cursor-based open-PR inventory unavailable (gh exit 1);" "$tmp/unreadable-transport.err"
+
+          mkdir -p "$tmp/unreadable-runner-temp/glafira-open-prs-graphql-validation-error.log"
+          cat > "$tmp/fake-bin/gh" <<'GH_UNREADABLE_VALIDATION'
+          #!/usr/bin/env bash
+          printf '%s\\n' '{"data":{"repository":{"pullRequests":{"nodes":{}}}}}'
+          GH_UNREADABLE_VALIDATION
+          chmod +x "$tmp/fake-bin/gh"
+          if RUNNER_TEMP="$tmp/unreadable-runner-temp" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/unreadable-validation.stdout" 2>"$tmp/unreadable-validation.err"; then
+            echo "unreadable validation diagnostic was incorrectly accepted" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          grep -Fq "Unable to read GraphQL validation diagnostic." "$tmp/unreadable-validation.err"
+          grep -Fq "UNKNOWN: GraphQL response validation failed (jq exit 1);" "$tmp/unreadable-validation.err"
+
           # A later-page GraphQL failure must discard partial stdout and never call REST.
           cat > "$tmp/fake-bin/gh" <<'GH'
           #!/usr/bin/env bash
