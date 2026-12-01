@@ -1022,15 +1022,15 @@ jobs:
           #!/usr/bin/env bash
           set -euo pipefail
           if [[ "$1" == "api" && "$2" == *"head_sha=old-head"* ]]; then
-            printf '%s\n' '{"workflow_runs":[{"head_sha":"old-head","name":"Security Scan","path":".github/workflows/security-scan.yml","workflow_id":11,"display_title":"Security Scan","status":"completed","conclusion":"success","created_at":"2026-11-27T03:00:00Z","html_url":"https://example.test/run/old","pull_requests":[{"number":778,"base":{"sha":"old-base"}}]},{"head_sha":"old-head","name":"stale base association","path":".github/workflows/security-scan.yml","workflow_id":15,"status":"completed","conclusion":"success","html_url":"https://example.test/run/stale-base","pull_requests":[{"number":778,"base":{"sha":"stale-base"}}]},{"head_sha":"old-head","name":"wrong association","path":".github/workflows/check.yml","workflow_id":12,"status":"completed","conclusion":"success","pull_requests":[{"number":779,"base":{"sha":"old-base"}}]}]}'
+            printf '%s\n' '{"total_count":3,"workflow_runs":[{"head_sha":"old-head","name":"Security Scan","path":".github/workflows/security-scan.yml","workflow_id":11,"display_title":"Security Scan","status":"completed","conclusion":"success","created_at":"2026-11-27T03:00:00Z","html_url":"https://example.test/run/old","pull_requests":[{"number":778,"base":{"sha":"old-base"}}]},{"head_sha":"old-head","name":"stale base association","path":".github/workflows/security-scan.yml","workflow_id":15,"status":"completed","conclusion":"success","html_url":"https://example.test/run/stale-base","pull_requests":[{"number":778,"base":{"sha":"stale-base"}}]},{"head_sha":"old-head","name":"wrong association","path":".github/workflows/check.yml","workflow_id":12,"status":"completed","conclusion":"success","pull_requests":[{"number":779,"base":{"sha":"old-base"}}]}]}'
             exit 0
           fi
           if [[ "$1" == "api" && "$2" == *"head_sha=older-head"* ]]; then
-            printf '%s\n' '{"workflow_runs":[{"head_sha":"older-head","name":"Security Scan","path":".github/workflows/security-scan.yml","workflow_id":14,"display_title":"Security Scan","status":"completed","conclusion":"success","created_at":"2026-11-27T04:00:00Z","html_url":"https://example.test/run/older","pull_requests":[{"number":800,"base":{"sha":"older-base"}}]}]}'
+            printf '%s\n' '{"total_count":1,"workflow_runs":[{"head_sha":"older-head","name":"Security Scan","path":".github/workflows/security-scan.yml","workflow_id":14,"display_title":"Security Scan","status":"completed","conclusion":"success","created_at":"2026-11-27T04:00:00Z","html_url":"https://example.test/run/older","pull_requests":[{"number":800,"base":{"sha":"older-base"}}]}]}'
             exit 0
           fi
           if [[ "$1" == "api" && "$2" == *"actions/runs?per_page=100"* ]]; then
-            printf '%s\n' '{"workflow_runs":[{"head_sha":"recent-head","name":"CI","path":".github/workflows/ci.yml","workflow_id":13,"status":"completed","conclusion":"success","pull_requests":[{"number":777,"base":{"sha":"recent-base"}}]}]}'
+            printf '%s\n' '{"total_count":1,"workflow_runs":[{"head_sha":"recent-head","name":"CI","path":".github/workflows/ci.yml","workflow_id":13,"status":"completed","conclusion":"success","pull_requests":[{"number":777,"base":{"sha":"recent-base"}}]}]}'
             exit 0
           fi
           echo "unexpected gh request: $*" >&2
