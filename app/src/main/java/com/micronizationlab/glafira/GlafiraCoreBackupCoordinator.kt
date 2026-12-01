@@ -410,17 +410,13 @@ class GlafiraCoreBackupCoordinator internal constructor(
 
         fun hasInterruptedRestore(context: Context): Boolean {
             val app = context.applicationContext
-            val marker = File(File(app.noBackupFilesDir, JOURNAL_DIRECTORY), JOURNAL_MARKER)
-            val committed = File(File(app.noBackupFilesDir, JOURNAL_DIRECTORY), COMMITTED_MARKER)
-            val markerPath = marker.toPath()
-            val committedPath = committed.toPath()
-            // NOFOLLOW_LINKS makes dangling symlinks visible; an indeterminate filesystem
-            // result is treated as occupied recovery state rather than hiding the action.
-            if (Files.exists(markerPath, LinkOption.NOFOLLOW_LINKS) ||
-                !Files.notExists(markerPath, LinkOption.NOFOLLOW_LINKS) ||
-                Files.exists(committedPath, LinkOption.NOFOLLOW_LINKS) ||
-                !Files.notExists(committedPath, LinkOption.NOFOLLOW_LINKS)
-            ) return true
+            val journalPath = File(app.noBackupFilesDir, JOURNAL_DIRECTORY).toPath()
+            val journalExists = Files.exists(journalPath, LinkOption.NOFOLLOW_LINKS)
+            val journalAbsent = Files.notExists(journalPath, LinkOption.NOFOLLOW_LINKS)
+            // Any journal directory must expose recovery: it may contain a dangling marker,
+            // an unsupported marker, or unrecognized staging data that recovery must preserve.
+            // Indeterminate filesystem state is also treated as occupied.
+            if (journalExists || !journalAbsent) return true
             val stale = app.cacheDir.listFiles { file ->
                 file.name.startsWith("glafira-rollback-recovery-") && file.name.endsWith(".tmp")
             }.orEmpty()
