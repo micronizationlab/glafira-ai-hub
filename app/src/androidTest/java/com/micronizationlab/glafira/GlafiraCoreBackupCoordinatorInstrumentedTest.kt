@@ -457,7 +457,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
 
     private fun checkFixtureRootOwnership(runId: String, root: File) {
         val marker = fixtureRootOwnerMarker(root)
-        val expectedAlias = "glafira_test_rollback_" + fixtureOwnerRunId.replace("-", "")
+        val expectedAlias = "glafira_test_rollback_" + runId.replace("-", "")
         check(marker.isFile && !Files.isSymbolicLink(marker.toPath()) &&
             marker.readText(Charsets.UTF_8) == "$runId\n$expectedAlias"
         ) {
@@ -1062,9 +1062,11 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             assertFalse("Owner proof is cleared only after successful key deletion", rollbackOwnerMarker().exists())
         } finally {
             if (rollbackJournalDirectoryPresent(journal)) {
-                deleteOwnedRollbackJournalWithoutFollowingLinks(journal, testRunId) {
-                    if (rollbackKeyExists()) deleteFixtureRollbackKey()
-                }
+                deleteOwnedRollbackJournalWithoutFollowingLinks(
+                    journal,
+                    testRunId,
+                    afterJournalDeletion = { if (rollbackKeyExists()) deleteFixtureRollbackKey() }
+                )
             }
             if (rollbackKeyExists()) deleteFixtureRollbackKey()
             if (rollbackOwnerMarker().isFile && rollbackOwnerMarker().readText(Charsets.UTF_8) == testRunId) {
@@ -1253,7 +1255,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         archive: File,
         passphrase: CharArray
     ): BackupVerification = withOwnedRollbackKey { coordinator.restore(archive, passphrase) }
-    private suspend fun <T> withOwnedRestoreJournal(block: suspend () -> T): T = withOwnedRollbackKey(block)
+    private suspend fun <T> withOwnedRestoreJournal(block: suspend () -> T): T = withOwnedRollbackKey(block = block)
     private fun deleteFixtureRollbackKey() {
         rollbackCipher.deleteKey()
     }
