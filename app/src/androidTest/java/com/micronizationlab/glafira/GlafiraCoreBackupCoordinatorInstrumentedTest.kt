@@ -57,6 +57,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         var stagingDirectorySyncCompletedCalls = 0
         var failNoBackupParentSyncCount = 0
         var injectUnexpectedStagingFileOnCleanup = false
+        var injectUnexpectedStagingFileOnBackupFinalization = false
         var partialCommittedMarkerTempDeleted = 0
         var completeCommittedMarkerTempSynced = 0
         var committedMarkerDirectorySyncCompleted = false
@@ -98,6 +99,11 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         override fun beforeDirectorySync(directory: File) {
             if (directory.absoluteFile == File(context.filesDir, ".glafira-core-snapshot").absoluteFile) {
                 stagingDirectorySyncCalls++
+                if (injectUnexpectedStagingFileOnBackupFinalization) {
+                    injectUnexpectedStagingFileOnBackupFinalization = false
+                    File(directory, "unexpected-during-backup-finalization.tmp")
+                        .writeText("preserve-owner-data")
+                }
             }
             if (directory.absoluteFile == context.noBackupFilesDir.absoluteFile &&
                 committedMarkerDirectorySyncCompleted &&
@@ -2013,6 +2019,30 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         } finally {
             unexpected.delete()
             directory.delete()
+            passphrase.fill(0.toChar())
+        }
+    }
+
+    @Test
+    fun backupCreationFailsIfUnexpectedStagingAppearsDuringFinalization() = runBlocking {
+        val directory = File(context.filesDir, ".glafira-core-snapshot")
+        val unexpected = File(directory, "unexpected-during-backup-finalization.tmp")
+        val passphrase = "GLAFIRA-unexpected-finalization-data".toCharArray()
+        try {
+            assertFalse("Backup fixture starts without a staging directory", directory.exists())
+            fixtureRuntimeHooks.injectUnexpectedStagingFileOnBackupFinalization = true
+            val failure = assertThrows(IOException::class.java) {
+                runBlocking { isolatedCoordinator().create(passphrase) }
+            }
+            assertTrue("Finalization reports unexpected staging data",
+                failure.message.orEmpty().contains("посторонние данные"))
+            assertTrue("Unrelated staging data is preserved for owner inspection", unexpected.isFile)
+            assertFalse("Known plaintext export is removed even when finalization fails",
+                File(context.filesDir, GlafiraPortableCoreSnapshot.PATH).exists())
+        } finally {
+            fixtureRuntimeHooks.injectUnexpectedStagingFileOnBackupFinalization = false
+            if (unexpected.exists()) unexpected.delete()
+            if (directory.exists()) directory.delete()
             passphrase.fill(0.toChar())
         }
     }
