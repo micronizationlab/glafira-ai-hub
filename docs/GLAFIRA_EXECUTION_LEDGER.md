@@ -1073,3 +1073,11 @@ This is a W08-only registration. PR #801 registers Bridge pairing UX only; it do
 - **Procedure and acceptance:** conservative English/Russian refusal patterns; ordinary negative answers and quoted refusals remain normal content; structured `PROVIDER_REFUSAL` failure with `REJECTED` outcome; Russian provider attribution; regression tests for true positives, false positives and non-refusal errors; exact-head review and validation only when owner reauthorizes checks.
 - **Current implementation evidence:** commits `3800ede39111f5437fa73e629de46a1d9e0179ea` (structured refusal metadata and conservative classifier), `90a581c75b6acf7c986c815c9cd3db89f0ef7a22` (provider boundary uses classifier), and `9fc60c29a77a84fbb204a916581548d0eae82322` (corrected regex word-boundary and sentence extraction).
 - **Status:** IN_PROGRESS, unvalidated. No PR created, no tests/build/CI run, no merge. A reviewable PR and exact-head validation remain future gates; the one-time authorization does not waive them.
+### W13 lifecycle events — one-time owner authorization — 2026-12-01
+
+| Sequence | Unique event ID | Transition | Actor | Reason / evidence |
+|---|---|---|---|---|
+| 0001 | `WBS-2026-12-01-GLAFIRA-S000-W13-PROPOSED-READY-001` | PROPOSED → READY | Owner / GLAFIRA | Owner explicitly approved the one-time provider-refusal attribution runtime WBS; no retry/fallback/billing scope. |
+| 0002 | `WBS-2026-12-01-GLAFIRA-S000-W13-READY-RESERVED-002` | READY → RESERVED | GLAFIRA | Exact current Main `70879b2e5063e44930152b2c1ebb4d91553b4c7`, owner authorization, branch and two exclusive Kotlin paths recorded. |
+| 0003 | `WBS-2026-12-01-GLAFIRA-S000-W13-RESERVED-IN_PROGRESS-003` | RESERVED → IN_PROGRESS | GLAFIRA | First authorized W13 source commit `3800ede39111f5437fa73e629de46a1d9e0179ea` to reserved implementation path. |
+
