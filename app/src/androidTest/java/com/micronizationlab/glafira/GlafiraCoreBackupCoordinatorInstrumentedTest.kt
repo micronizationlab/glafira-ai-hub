@@ -1808,7 +1808,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     @Test
     fun pendingDeliveryRemainsBlockedBySnapshotStagingUntilMaintenanceRecovery() {
         val snapshotDirectory = File(context.filesDir, ".glafira-core-snapshot").apply { check(mkdir()) }
-        val staging = File(snapshotDirectory, "unknown.restore-tmp").apply {
+        val staging = File(snapshotDirectory, "unknown-staging.bin").apply {
             writeText("staging evidence")
         }
         try {

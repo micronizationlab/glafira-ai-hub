@@ -285,6 +285,11 @@ class GlafiraCoreBackupCoordinator internal constructor(
         cleanupStaleDecryptedRollbackSnapshots()
         BackupArchive.cleanupRestoreReplacementTemps(app)
         if (Files.exists(committedMarker.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+            // Never report a committed restore or begin destructive cleanup based only on
+            // the marker's presence: its exact contents are the commit record.
+            require(committedMarker.readText(Charsets.UTF_8) == COMMITTED_VALUE) {
+                "Некорректная отметка завершения восстановления; журнал сохранён."
+            }
             // Re-sync this exact journal before deleting rollback evidence, including
             // when recovery runs through a newly constructed coordinator.
             syncDirectory(journal)
@@ -383,6 +388,9 @@ class GlafiraCoreBackupCoordinator internal constructor(
         val temporary = File(journal, "$COMMITTED_MARKER.tmp")
         requireSafeJournalEntry(temporary)
         if (Files.exists(committedMarker.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+            require(committedMarker.readText(Charsets.UTF_8) == COMMITTED_VALUE) {
+                "Некорректная отметка завершения восстановления; журнал сохранён."
+            }
             syncDirectory(journal)
             onCommitted()
             return
