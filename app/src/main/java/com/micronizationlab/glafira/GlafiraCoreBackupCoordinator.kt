@@ -581,8 +581,15 @@ class GlafiraCoreBackupCoordinator internal constructor(
         // Resolve the journal-owned key before deleting any evidence. For V3 journals
         // without an alias record, use the historical coordinator alias; V2 plaintext
         // snapshots do not authorize deletion of a Keystore key.
-        val aliasPath = File(journal, ROLLBACK_KEY_ALIAS_FILE).toPath()
-        val aliasPresence = pathPresenceNoFollow(aliasPath)
+        val aliasFile = File(journal, ROLLBACK_KEY_ALIAS_FILE)
+        val legacyAliasFile = File(journal, LEGACY_ROLLBACK_KEY_ALIAS_FILE)
+        val aliasPresences = listOf(aliasFile, legacyAliasFile).map { pathPresenceNoFollow(it.toPath()) }
+        if (aliasPresences.any { it == PathPresence.UNKNOWN }) {
+            throw IOException("Не удалось определить alias ключа отката; журнал сохранён.")
+        }
+        val aliasPresence = if (aliasPresences.any { it == PathPresence.PRESENT }) {
+            PathPresence.PRESENT
+        } else PathPresence.ABSENT
         val pendingPresence = pathPresenceNoFollow(marker.toPath())
         val pendingMarkerVersion = when (pendingPresence) {
             PathPresence.ABSENT -> null // A prior cleanup pass may already have removed this marker.
@@ -643,6 +650,7 @@ class GlafiraCoreBackupCoordinator internal constructor(
         syncDirectory(journal)
         deleteKnownJournalFile(marker)
         deleteKnownJournalFile(File(journal, ROLLBACK_KEY_ALIAS_FILE))
+        deleteKnownJournalFile(File(journal, LEGACY_ROLLBACK_KEY_ALIAS_FILE))
         deleteKnownJournalFile(File(journal, PREPARATION_OWNER_MARKER))
         val committedPath = committedMarker.toPath()
         val hasUnexpectedJournalEntries = Files.newDirectoryStream(journal.toPath()).use { entries ->
@@ -714,17 +722,27 @@ class GlafiraCoreBackupCoordinator internal constructor(
     }
 
     private fun rollbackCipherForJournal(): GlafiraRollbackSnapshotCipher {
-        val aliasFile = File(journal, ROLLBACK_KEY_ALIAS_FILE)
-        when (pathPresenceNoFollow(aliasFile.toPath())) {
-            PathPresence.ABSENT -> return rollbackCipher
-            PathPresence.UNKNOWN -> throw IOException("Не удалось определить alias ключа отката; Core заблокирован.")
-            PathPresence.PRESENT -> Unit
+        val aliasFiles = listOf(
+            File(journal, ROLLBACK_KEY_ALIAS_FILE),
+            File(journal, LEGACY_ROLLBACK_KEY_ALIAS_FILE)
+        )
+        val presences = aliasFiles.map { pathPresenceNoFollow(it.toPath()) }
+        if (presences.any { it == PathPresence.UNKNOWN }) {
+            throw IOException("Не удалось определить alias ключа отката; Core заблокирован.")
         }
-        if (Files.isSymbolicLink(aliasFile.toPath()) ||
-            !Files.isRegularFile(aliasFile.toPath(), LinkOption.NOFOLLOW_LINKS)
-        ) throw IOException("Запись alias ключа отката небезопасна.")
-        val alias = readBoundedMarker(aliasFile, 180)?.trim()
-            ?: throw IOException("Запись alias ключа отката повреждена.")
+        val aliases = aliasFiles.zip(presences)
+            .filter { (_, presence) -> presence == PathPresence.PRESENT }
+            .map { (file, _) ->
+                if (Files.isSymbolicLink(file.toPath()) ||
+                    !Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS)
+                ) throw IOException("Запись alias ключа отката небезопасна.")
+                readBoundedMarker(file, 180)?.trim()
+                    ?: throw IOException("Запись alias ключа отката повреждена.")
+            }
+        if (aliases.distinct().size > 1) {
+            throw IOException("Записи alias ключа отката противоречат друг другу; Core заблокирован.")
+        }
+        val alias = aliases.firstOrNull() ?: return rollbackCipher
         val allowedAlias = alias == GlafiraRollbackSnapshotCipher.PRODUCTION_KEY_ALIAS ||
             alias.matches(Regex("glafira_test_rollback_[a-f0-9]{32}(?:_(?:second|third))?")) ||
             alias.matches(Regex("glafira_test_portable_rollback_[a-f0-9]{32}"))
@@ -949,6 +967,7 @@ class GlafiraCoreBackupCoordinator internal constructor(
         private const val CLEANUP_PENDING_MARKER = ".glafira-restore-cleanup.pending"
         private const val CLEANUP_PENDING_VALUE = "GLAFIRA_RESTORE_CLEANUP_PENDING_V1"
         private const val ROLLBACK_KEY_ALIAS_FILE = "rollback-key.alias"
+        private const val LEGACY_ROLLBACK_KEY_ALIAS_FILE = "rollback-key-alias"
         private const val PREPARATION_OWNER_MARKER = ".preparation-owner"
         private const val PREPARATION_OWNER_VALUE = "GLAFIRA_RESTORE_JOURNAL_PREPARATION_V1"
         // Marker durability is re-confirmed by fsyncing its exact journal directory
