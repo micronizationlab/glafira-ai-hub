@@ -793,7 +793,7 @@ jobs:
           else
             [[ "$?" -eq 1 ]]
           fi
-          jq '.[0].number = 6000' "$tmp/large-prs.json" > "$tmp/large-prs-number-delta.json"
+          jq '.[4999].number = 6000' "$tmp/large-prs.json" > "$tmp/large-prs-number-delta.json"
           if bash "$comparator" "$tmp/large-prs.json" "$tmp/large-prs-number-delta.json"; then
             echo "changed PR number was incorrectly ignored" >&2; exit 1
           else
@@ -808,6 +808,12 @@ jobs:
           printf '%s\n' '[{"number":1,"headRefOid":"head"}]' > "$tmp/missing-identity-prs.json"
           if bash "$comparator" "$tmp/missing-identity-prs.json" "$tmp/large-prs.json"; then
             echo "incomplete PR identity was incorrectly accepted" >&2; exit 1
+          else
+            [[ "$?" -eq 2 ]]
+          fi
+          printf '%s\n' '[{"number":1,"headRefOid":"head"}]' > "$tmp/missing-latest-identity-prs.json"
+          if bash "$comparator" "$tmp/large-prs.json" "$tmp/missing-latest-identity-prs.json"; then
+            echo "incomplete latest PR identity was incorrectly accepted" >&2; exit 1
           else
             [[ "$?" -eq 2 ]]
           fi
