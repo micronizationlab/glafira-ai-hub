@@ -252,7 +252,10 @@ internal object BackupFixtureDirectoryOwnership {
  * Fixture-local SharedPreferences for instrumentation contexts. The backing file lives under
  * the fixture root, never in the installed application's shared_prefs directory.
  */
-internal class FixtureSharedPreferences(private val file: File) : SharedPreferences {
+internal class FixtureSharedPreferences(
+    private val file: File,
+    private val syncDirectoryOverride: ((File) -> Unit)? = null
+) : SharedPreferences {
     private val lock = Any()
     private val values = linkedMapOf<String, Any>()
     private val listeners = linkedSetOf<SharedPreferences.OnSharedPreferenceChangeListener>()
@@ -274,6 +277,14 @@ internal class FixtureSharedPreferences(private val file: File) : SharedPreferen
     }
 
     private fun syncDirectory(directory: File) {
+        syncDirectoryOverride?.let {
+            it(directory)
+            return
+        }
+        syncDirectoryOnDisk(directory)
+    }
+
+    private fun syncDirectoryOnDisk(directory: File) {
         val descriptor = Os.open(directory.absolutePath, OsConstants.O_RDONLY or OsConstants.O_DIRECTORY, 0)
         try {
             Os.fsync(descriptor)
@@ -365,6 +376,19 @@ internal class FixtureSharedPreferences(private val file: File) : SharedPreferen
         ) return false
         val parent = file.parentFile ?: return false
         val temporary = File(parent, ".${file.name}.${UUID.randomUUID()}.tmp")
+        val previousSnapshot = try {
+            if (Files.exists(file.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                check(Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+                    !Files.isSymbolicLink(file.toPath())
+                ) { "Fixture preferences snapshot is not a regular file." }
+                Files.readAllBytes(file.toPath())
+            } else {
+                null
+            }
+        } catch (_: Exception) {
+            return false
+        }
+        var replacementPublished = false
         return try {
             verifyFixturePathAncestors(file.toPath())
             check(!Files.exists(temporary.toPath(), LinkOption.NOFOLLOW_LINKS))
@@ -401,17 +425,46 @@ internal class FixtureSharedPreferences(private val file: File) : SharedPreferen
                 StandardCopyOption.ATOMIC_MOVE,
                 StandardCopyOption.REPLACE_EXISTING
             )
+            replacementPublished = true
             syncDirectory(parent)
             true
         } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
             try {
                 Files.move(temporary.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                replacementPublished = true
                 syncDirectory(parent)
                 true
             } catch (_: Exception) {
                 false
             }
         } catch (_: Exception) {
+            if (replacementPublished) {
+                // A directory-sync failure happens after the rename. Restore the exact
+                // previous snapshot before reporting failure, so a reopened reader cannot
+                // observe values that commit() rejected.
+                runCatching {
+                    if (previousSnapshot == null) {
+                        Files.deleteIfExists(file.toPath())
+                    } else {
+                        val rollback = File(parent, ".${file.name}.${UUID.randomUUID()}.rollback")
+                        try {
+                            FileOutputStream(rollback, false).use { output ->
+                                output.write(previousSnapshot)
+                                output.fd.sync()
+                            }
+                            Files.move(
+                                rollback.toPath(),
+                                file.toPath(),
+                                StandardCopyOption.ATOMIC_MOVE,
+                                StandardCopyOption.REPLACE_EXISTING
+                            )
+                        } finally {
+                            Files.deleteIfExists(rollback.toPath())
+                        }
+                    }
+                    syncDirectoryOnDisk(parent)
+                }
+            }
             false
         } finally {
             runCatching { Files.deleteIfExists(temporary.toPath()) }
