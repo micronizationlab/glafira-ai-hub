@@ -561,12 +561,35 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             ?: throw IOException("No-backup directory identity is unavailable before opening.")
         val expectedJournalKey = Files.readAttributes(expectedJournal, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS).fileKey()
             ?: throw IOException("Rollback journal identity is unavailable before opening.")
-        // Pin the journal directory inode before any injected race can replace its pathname.
-        val journalDirectoryFd = Os.open(
-            expectedJournal.toString(),
+        // Pin both directory identities before any injected race can replace their paths.
+        // The parent descriptor is used for its own durability barrier; syncing a later
+        // pathname lookup could otherwise fsync a replacement directory.
+        val noBackupDirectoryFd = Os.open(
+            expectedNoBackupRoot.toString(),
             OsConstants.O_RDONLY or OsConstants.O_DIRECTORY or OsConstants.O_NOFOLLOW,
             0
         )
+        try {
+            val noBackupPathAfterOpen = Files.readAttributes(
+                expectedNoBackupRoot, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS
+            ).fileKey()
+            check(noBackupPathAfterOpen == expectedNoBackupKey) {
+                "No-backup path changed while its sync handle was opened."
+            }
+        } catch (error: Throwable) {
+            runCatching { Os.close(noBackupDirectoryFd) }
+            throw error
+        }
+        val journalDirectoryFd = try {
+            Os.open(
+                expectedJournal.toString(),
+                OsConstants.O_RDONLY or OsConstants.O_DIRECTORY or OsConstants.O_NOFOLLOW,
+                0
+            )
+        } catch (error: Throwable) {
+            runCatching { Os.close(noBackupDirectoryFd) }
+            throw error
+        }
         try {
             val journalPathAfterOpen = Files.readAttributes(
                 expectedJournal, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS
@@ -576,6 +599,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             }
         } catch (error: Throwable) {
             runCatching { Os.close(journalDirectoryFd) }
+            runCatching { Os.close(noBackupDirectoryFd) }
             throw error
         }
         try {
@@ -660,8 +684,11 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                             }
                             try {
                                 Os.fsync(journalDirectoryFd)
+                                // Persist the directory entry state through the pinned parent
+                                // descriptor, never by reopening expectedNoBackupRoot by path.
+                                Os.fsync(noBackupDirectoryFd)
                             } catch (error: Exception) {
-                                throw IOException("Could not fsync the opened rollback journal directory.", error)
+                                throw IOException("Could not fsync the opened rollback journal and parent directories.", error)
                             }
                             val afterSync = noBackup.getFileAttributeView(
                                 journalName, BasicFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS
@@ -697,9 +724,22 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 }
             }
         }
+        // Reconfirm that the pathname still names the validated journal after all
+        // secure child handles have closed and before the key callback can run.
+        val journalImmediatelyBeforeKeyCleanup = Files.readAttributes(
+            expectedJournal, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS
+        )
+        check(journalImmediatelyBeforeKeyCleanup.isDirectory &&
+            !journalImmediatelyBeforeKeyCleanup.isSymbolicLink &&
+            journalImmediatelyBeforeKeyCleanup.fileKey() == expectedJournalKey
+        ) { "Rollback journal was replaced before key cleanup." }
         afterJournalDeletion()
         } finally {
-            Os.close(journalDirectoryFd)
+            try {
+                Os.close(journalDirectoryFd)
+            } finally {
+                Os.close(noBackupDirectoryFd)
+            }
         }
     }
 
@@ -1011,7 +1051,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 }
             }
             assertTrue("Injected key deletion failure is preserved", failure === injected)
-            assertFalse("Journal deletion was durably completed before key deletion", rollbackJournalPathPresent(journal))
+            assertFalse("Journal entries were removed before key deletion", rollbackJournalPathPresent(journal))
+            assertTrue("The empty journal directory remains as the retry anchor", rollbackJournalDirectoryPresent(journal))
             assertTrue("Rollback key remains available after the failed deletion", rollbackKeyExists())
             assertTrue("External owner proof remains available for retry", rollbackOwnerMarker().isFile)
 
