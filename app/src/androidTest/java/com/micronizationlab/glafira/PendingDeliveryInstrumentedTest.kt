@@ -63,6 +63,7 @@ class PendingDeliveryInstrumentedTest {
         val store = PendingMessageStore(files).apply { add(pending) }
         val filesBefore = files.listFiles().orEmpty().associate { it.name to it.readBytes() }
         var claimCalls = 0
+        var providerCalls = 0
 
         executePendingMessage(
             context = context,
@@ -72,10 +73,15 @@ class PendingDeliveryInstrumentedTest {
             claimPending = { queue, id ->
                 claimCalls++
                 queue.claim(id)
+            },
+            providerCall = { _, _, _, _, _ ->
+                providerCalls++
+                AiProviderResult.Success("must-not-be-produced")
             }
         )
 
         assertEquals("recovery guard must stop before queue claim/provider dispatch", 0, claimCalls)
+        assertEquals("provider must not be called for unsafe recovery", 0, providerCalls)
         assertEquals(PendingDeliveryState.QUEUED, store.all().single().state)
         assertEquals("blocked dispatch must not create history/result files", filesBefore.keys, files.listFiles().orEmpty().map { it.name }.toSet())
         filesBefore.forEach { (name, bytes) -> assertArrayEquals(bytes, File(files, name).readBytes()) }
@@ -92,21 +98,23 @@ class PendingDeliveryInstrumentedTest {
             time = "12:01"
         )
         val store = PendingMessageStore(files).apply { add(pending) }
-        var claimCalls = 0
+        var providerCalls = 0
 
         executePendingMessage(
             context = context,
             pending = pending,
             prompt = "test",
             networkCheckPassed = true,
-            claimPending = { _, _ ->
-                claimCalls++
-                null
+            providerCall = { _, _, _, _, _ ->
+                providerCalls++
+                AiProviderResult.Success("deterministic provider result")
             }
         )
 
-        assertEquals(1, claimCalls)
-        assertEquals(PendingDeliveryState.QUEUED, store.all().single().state)
+        assertEquals("normal dispatch reaches the provider exactly once", 1, providerCalls)
+        val completed = store.all().single()
+        assertEquals(PendingDeliveryState.COMPLETED, completed.state)
+        assertEquals("deterministic provider result", completed.result)
     }
 
     @Test
@@ -122,6 +130,7 @@ class PendingDeliveryInstrumentedTest {
         val store = PendingMessageStore(files).apply { add(pending) }
         val filesBefore = files.listFiles().orEmpty().associate { it.name to it.readBytes() }
         var claimCalls = 0
+        var providerCalls = 0
 
         executePendingMessage(
             context = context,
@@ -131,10 +140,15 @@ class PendingDeliveryInstrumentedTest {
             claimPending = { queue, id ->
                 claimCalls++
                 queue.claim(id)
+            },
+            providerCall = { _, _, _, _, _ ->
+                providerCalls++
+                AiProviderResult.Success("must-not-be-produced")
             }
         )
 
         assertEquals(0, claimCalls)
+        assertEquals(0, providerCalls)
         assertEquals(PendingDeliveryState.QUEUED, store.all().single().state)
         assertEquals(filesBefore.keys, files.listFiles().orEmpty().map { it.name }.toSet())
         filesBefore.forEach { (name, bytes) -> assertArrayEquals(bytes, File(files, name).readBytes()) }
