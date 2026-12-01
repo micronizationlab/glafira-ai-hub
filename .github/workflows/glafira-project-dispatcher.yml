@@ -119,7 +119,10 @@ jobs:
           normalized_prs_file=""
           contexts_file=""
           pr_rows_file=""
-          trap 'rm -f "$graphql_error" "$graphql_validation_error" "$graphql_check_error" "$graphql_check_validation_error" "$normalized_prs_file" "$contexts_file" "$pr_rows_file"' EXIT
+          seen_pr_cursors_file=""
+          seen_pr_numbers_file=""
+          seen_check_cursors_file=""
+          trap 'rm -f "$graphql_error" "$graphql_validation_error" "$graphql_check_error" "$graphql_check_validation_error" "$normalized_prs_file" "$contexts_file" "$pr_rows_file" "$seen_pr_cursors_file" "$seen_pr_numbers_file" "$seen_check_cursors_file"' EXIT
           redact_detail() {
             local limit="${2:-2000}"
             printf '%s' "$1" | tr '\n' ' ' | sed -E 's/(gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_-]{20,}|[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+[^[:space:]]+)/[REDACTED]/g; s/[[:space:]]+$//' | cut -c1-"$limit" || true
@@ -134,8 +137,10 @@ jobs:
           has_next="true"
           cursor=""
           first_pr_page="true"
-          seen_pr_cursors="{}"
-          seen_pr_numbers="{}"
+          seen_pr_cursors_file="$(mktemp "$RUNNER_TEMP/glafira-seen-pr-cursors.XXXXXX")"
+          seen_pr_numbers_file="$(mktemp "$RUNNER_TEMP/glafira-seen-pr-numbers.XXXXXX")"
+          printf '{}\\n' > "$seen_pr_cursors_file"
+          printf '{}\\n' > "$seen_pr_numbers_file"
           total_page_bytes=0
           max_inventory_bytes=20971520
           while [[ "$has_next" == "true" ]]; do
@@ -151,11 +156,12 @@ jobs:
                 exit 1
               fi
             else
-              if [[ -z "$cursor" ]] || jq -e --arg cursor "$cursor" 'has($cursor)' <<< "$seen_pr_cursors" >/dev/null; then
+              if [[ -z "$cursor" ]] || jq -e --slurpfile seen "$seen_pr_cursors_file" --arg cursor "$cursor" '$seen[0] | has($cursor)' >/dev/null; then
                 echo "UNKNOWN: PR pagination has a missing or repeated cursor." >&2
                 exit 1
               fi
-              seen_pr_cursors="$(jq -cn --argjson seen "$seen_pr_cursors" --arg cursor "$cursor" '$seen + {($cursor): true}')"
+              jq -cn --slurpfile seen "$seen_pr_cursors_file" --arg cursor "$cursor" '$seen[0] + {($cursor): true}' > "$seen_pr_cursors_file.next"
+              mv -- "$seen_pr_cursors_file.next" "$seen_pr_cursors_file"
               if pr_page="$(gh api graphql -f query="$query" -f endCursor="$cursor" 2>"$graphql_error")"; then
                 :
               else
@@ -204,16 +210,17 @@ jobs:
               exit 1
             fi
             incoming_numbers="$(jq -c '[.data.repository.pullRequests.nodes[].number]' <<< "$pr_page")"
-            if ! jq -e --argjson incoming "$incoming_numbers" '
-              . as $seen |
+            if ! jq -e --slurpfile seen "$seen_pr_numbers_file" --argjson incoming "$incoming_numbers" '
+              $seen[0] as $known |
               all($incoming[];
-                (. | tostring) as $number | ($seen | has($number) | not)
+                (. | tostring) as $number | ($known | has($number) | not)
               )
-            ' <<< "$seen_pr_numbers" >/dev/null; then
+            ' >/dev/null; then
               echo "UNKNOWN: duplicate PR number detected across GraphQL pages." >&2
               exit 1
             fi
-            seen_pr_numbers="$(jq -cn --argjson seen "$seen_pr_numbers" --argjson incoming "$incoming_numbers" 'reduce $incoming[] as $number ($seen; .[($number | tostring)] = true)')"
+            jq -cn --slurpfile seen "$seen_pr_numbers_file" --argjson incoming "$incoming_numbers" 'reduce $incoming[] as $number ($seen[0]; .[($number | tostring)] = true)' > "$seen_pr_numbers_file.next"
+            mv -- "$seen_pr_numbers_file.next" "$seen_pr_numbers_file"
             if ! jq -c '.data.repository.pullRequests.nodes[]' <<< "$pr_page" >> "$pr_rows_file"; then
               echo "UNKNOWN: validated PR rows could not be staged; refusing partial inventory." >&2
               exit 1
@@ -236,7 +243,8 @@ jobs:
                 has_next="true"
                 cursor=""
                 first_check_page="true"
-                seen_cursors="{}"
+                seen_check_cursors_file="$(mktemp "$RUNNER_TEMP/glafira-seen-check-cursors.XXXXXX")"
+                printf '{}\\n' > "$seen_check_cursors_file"
                 while [[ "$has_next" == "true" ]]; do
                   check_page_is_initial="$first_check_page"
                   if [[ "$first_check_page" == "true" ]]; then
@@ -251,11 +259,12 @@ jobs:
                       exit 1
                     fi
                   else
-                    if [[ -z "$cursor" ]] || jq -e --arg cursor "$cursor" 'has($cursor)' <<< "$seen_cursors" >/dev/null; then
+                    if [[ -z "$cursor" ]] || jq -e --slurpfile seen "$seen_check_cursors_file" --arg cursor "$cursor" '$seen[0] | has($cursor)' >/dev/null; then
                       echo "UNKNOWN: nested status-check pagination has a missing or repeated cursor for PR #$number." >&2
                       exit 1
                     fi
-                    seen_cursors="$(jq -cn --argjson seen "$seen_cursors" --arg cursor "$cursor" '$seen + {($cursor): true}')"
+                    jq -cn --slurpfile seen "$seen_check_cursors_file" --arg cursor "$cursor" '$seen[0] + {($cursor): true}' > "$seen_check_cursors_file.next"
+                    mv -- "$seen_check_cursors_file.next" "$seen_check_cursors_file"
                     if check_page="$(gh api graphql -f query="$check_query" -f headOid="$sha" -f cursor="$cursor" 2>"$graphql_check_error")"; then
                       :
                     else
@@ -325,6 +334,8 @@ jobs:
                     exit 1
                   fi
                 done
+                rm -f -- "$seen_check_cursors_file"
+                seen_check_cursors_file=""
                 if ! jq -s -e '
                   (map(
                     if .__typename == "CheckRun" then
