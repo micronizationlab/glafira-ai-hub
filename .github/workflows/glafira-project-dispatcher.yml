@@ -241,7 +241,15 @@ jobs:
                       response_safe="$(redact_detail "$response_detail" 500)"
                       validation_safe="$(redact_detail "$validation_detail" 500)"
                       if [[ -z "$response_safe$validation_safe" ]]; then
-                        validation_safe="No GraphQL or jq validation detail was captured."
+                        shape_detail="$(jq -c '{
+                          number: .data.repository.pullRequest.number,
+                          headRefOid: .data.repository.pullRequest.headRefOid,
+                          contextsType: (.data.repository.pullRequest.statusCheckRollup.contexts.nodes | type),
+                          contextsCount: (.data.repository.pullRequest.statusCheckRollup.contexts.nodes | length),
+                          hasNextPage: .data.repository.pullRequest.statusCheckRollup.contexts.pageInfo.hasNextPage
+                        }' <<< "$check_page" 2>/dev/null || true)"
+                        validation_safe="$(redact_detail "$shape_detail" 500)"
+                        [[ -n "$validation_safe" ]] || validation_safe="No GraphQL or jq validation detail was captured."
                       fi
                       echo "UNKNOWN: nested status-check page rejected for PR #$number; jq exit $jq_status. GraphQL: $response_safe; validator: $validation_safe" >&2
                       exit 1
