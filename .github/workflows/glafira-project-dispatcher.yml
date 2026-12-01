@@ -504,6 +504,24 @@ jobs:
           chmod +x "$tmp/fake-bin/gh"
           gql_prs="$(PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub)"
           jq -e 'length == 2 and .[0].baseRefOid == "b1" and .[0].statusCheckRollup[0].name == "Android CI" and .[1].number == 2' <<< "$gql_prs" >/dev/null
+
+          # Nested check-rollup contexts are paginated independently of the PR connection.
+          cat > "$tmp/fake-bin/gh" <<'GH'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          if [[ "$1" == "api" && "$2" == "graphql" ]]; then
+            if [[ "$*" == *"pullRequest(number:"* ]]; then
+              printf '%s\\n' '{"data":{"repository":{"pullRequest":{"number":11,"statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false,"endCursor":"checks-end"},"nodes":[{"__typename":"CheckRun","name":"Second check","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check-two"}]}}}}}}'
+              exit 0
+            fi
+            printf '%s\\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":"prs-end"},"nodes":[{"number":11,"state":"OPEN","title":"many checks","headRefName":"many","headRefOid":"hm","baseRefOid":"bm","isDraft":false,"url":"https://example.test/11","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":true,"endCursor":"checks-cursor-one"},"nodes":[{"__typename":"CheckRun","name":"First check","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check-one"}]}}}]}}}}'
+            exit 0
+          fi
+          exit 2
+          GH
+          chmod +x "$tmp/fake-bin/gh"
+          paginated_checks="$(PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub)"
+          jq -e 'length == 1 and .[0].number == 11 and (. [0].statusCheckRollup | length == 2) and .[0].statusCheckRollup[0].name == "First check" and .[0].statusCheckRollup[1].name == "Second check"' <<< "$paginated_checks" >/dev/null
           # A successful, empty terminal page is a valid empty inventory.
           cat > "$tmp/fake-bin/gh" <<'GH'
           #!/usr/bin/env bash
