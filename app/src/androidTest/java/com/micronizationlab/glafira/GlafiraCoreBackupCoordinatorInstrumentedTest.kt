@@ -2024,6 +2024,48 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
+    fun restoreRejectsSymlinkDestinationThatResolvesIntoPortableSnapshotStaging() {
+        val staging = File(context.filesDir, ".glafira-core-snapshot").apply { check(mkdirs()) }
+        val protected = File(staging, "owner-data.txt").apply { writeText("must-survive") }
+        val redirect = File(context.filesDir, "restore-staging-redirect")
+        val source = File(context.cacheDir, "restore-staging-payload-$testRunId").apply {
+            writeText("archive-payload-must-not-overwrite-owner-data")
+        }
+        try {
+            Files.createSymbolicLink(redirect.toPath(), staging.toPath())
+            val stagedClass = Class.forName("com.micronizationlab.glafira.BackupArchive\$StagedFile")
+            val stagedConstructor = stagedClass
+                .getDeclaredConstructor(String::class.java, File::class.java)
+                .apply { isAccessible = true }
+            val staged = stagedConstructor.newInstance("restore-staging-redirect/owner-data.txt", source)
+            val applyStaged = BackupArchive::class.java.getDeclaredMethod(
+                "applyStaged",
+                Context::class.java,
+                List::class.java,
+                org.json.JSONObject::class.java,
+                File::class.java
+            ).apply { isAccessible = true }
+            val invocation = assertThrows(java.lang.reflect.InvocationTargetException::class.java) {
+                applyStaged.invoke(
+                    BackupArchive,
+                    context,
+                    listOf(staged),
+                    org.json.JSONObject(),
+                    File(context.applicationInfo.dataDir, "shared_prefs/glafira_prefs.xml")
+                )
+            }
+            assertTrue("Symlinked restore destination is rejected before any write",
+                invocation.targetException is IOException)
+            assertEquals("must-survive", protected.readText())
+        } finally {
+            if (Files.isSymbolicLink(redirect.toPath())) Files.delete(redirect.toPath())
+            protected.delete()
+            staging.delete()
+            source.delete()
+        }
+    }
+
+    @Test
     fun backupCreationFailsIfUnexpectedStagingAppearsDuringFinalization() = runBlocking {
         val directory = File(context.filesDir, ".glafira-core-snapshot")
         val unexpected = File(directory, "unexpected-during-backup-finalization.tmp")
