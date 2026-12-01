@@ -50,14 +50,23 @@ jobs:
             echo "cannot allocate temporary pull request rows file" >&2
             exit 2
           }
-          trap 'rm -f -- "$prs_rows_file"' EXIT
+          prs_rows_copy_file="$(mktemp "$RUNNER_TEMP/dispatcher-pr-rows-copy.XXXXXX")" || {
+            rm -f -- "$prs_rows_file"
+            echo "cannot allocate verified pull request rows copy" >&2
+            exit 2
+          }
+          trap 'rm -f -- "$prs_rows_file" "$prs_rows_copy_file"' EXIT
           if ! jq -c '.[]' <<< "$prs" > "$prs_rows_file"; then
             echo "pull request inventory iterator failed; refusing partial rendering" >&2
             exit 2
           fi
           expected_rows="$(jq 'length' <<< "$prs")"
-          if ! mapfile -t prs_rows < "$prs_rows_file"; then
+          if ! cat "$prs_rows_file" > "$prs_rows_copy_file"; then
             echo "pull request inventory staged rows could not be read completely" >&2
+            exit 2
+          fi
+          if ! mapfile -t prs_rows < "$prs_rows_copy_file"; then
+            echo "pull request inventory staged rows copy could not be read completely" >&2
             exit 2
           fi
           if [[ "${#prs_rows[@]}" -ne "$expected_rows" ]]; then
@@ -124,7 +133,7 @@ jobs:
           seen_check_cursors_file=""
           pr_page_file=""
           check_page_file=""
-          trap 'rm -f "$graphql_error" "$graphql_validation_error" "$graphql_check_error" "$graphql_check_validation_error" "$normalized_prs_file" "$contexts_file" "$pr_rows_file" "$seen_pr_cursors_file" "$seen_pr_numbers_file" "$seen_check_cursors_file" "$pr_page_file" "$check_page_file" "$seen_pr_cursors_file.next" "$seen_pr_numbers_file.next" "$seen_check_cursors_file.next"' EXIT
+          trap 'rm -f -- "$graphql_error" "$graphql_validation_error" "$graphql_check_error" "$graphql_check_validation_error" "$normalized_prs_file" "$contexts_file" "$pr_rows_file" "$seen_pr_cursors_file" "$seen_pr_numbers_file" "$seen_check_cursors_file" "$pr_page_file" "$check_page_file" "${seen_pr_cursors_file:+$seen_pr_cursors_file.next}" "${seen_pr_numbers_file:+$seen_pr_numbers_file.next}" "${seen_check_cursors_file:+$seen_check_cursors_file.next}"' EXIT
           redact_detail() {
             local limit="${2:-2000}"
             printf '%s' "$1" | tr '\n' ' ' | sed -E 's/(gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_-]{20,}|[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+[^[:space:]]+)/[REDACTED]/g; s/[[:space:]]+$//' | cut -c1-"$limit" || true
@@ -677,11 +686,19 @@ jobs:
           if [[ "$1" == "api" && "$2" == "graphql" ]]; then
             if [[ "$*" == *"object(oid:"* ]]; then
               [[ "$*" == *"databaseId"* ]] || { echo "check query omitted stable CheckRun identity" >&2; exit 24; }
-              if [[ "$*" == *"headOid=h1"* ]]; then
-                printf '%s\n' '{"data":{"repository":{"object":{"oid":"h1","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"__typename":"CheckRun","databaseId":101,"name":"Android CI","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check"}]}}}}}}'
-              else
-                printf '%s\n' '{"data":{"repository":{"object":{"oid":"h2","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}}}}'
-              fi
+              requested_head=""
+              for argument in "$@"; do
+                case "$argument" in headOid=*) requested_head="${argument#headOid=}" ;; esac
+              done
+              case "$requested_head" in
+                h1)
+                  printf '%s\n' '{"data":{"repository":{"object":{"oid":"h1","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"__typename":"CheckRun","databaseId":101,"name":"Android CI","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check"}]}}}}}}'
+                  ;;
+                h2)
+                  printf '%s\n' '{"data":{"repository":{"object":{"oid":"h2","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}}}}'
+                  ;;
+                *) echo "missing or unexpected exact headOid argument: $requested_head" >&2; exit 25 ;;
+              esac
               exit 0
             fi
             if [[ "$*" != *"nodes {"* || "$*" != *"number state title headRefName"* || "$*" == *"contexts(first: 100)"* ]]; then
