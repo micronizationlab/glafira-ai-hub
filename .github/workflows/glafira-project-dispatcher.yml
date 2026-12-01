@@ -121,14 +121,18 @@ jobs:
               exit 0
             else
               validation_status=$?
-              validation_detail="$(tail -n 3 "$graphql_validation_error" 2>/dev/null | tr '\n' ' ' | sed -E 's/(gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_-]{20,}|[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+[^[:space:]]+)/[REDACTED]/g')"
+              if ! validation_detail="$(tail -n 3 "$graphql_validation_error" 2>/dev/null | tr '\n' ' ' | sed -E 's/(gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_-]{20,}|[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+[^[:space:]]+)/[REDACTED]/g' | sed -E 's/[[:space:]]+$//')"; then
+                validation_detail="Unable to read GraphQL validation diagnostic."
+              fi
               printf 'UNKNOWN: GraphQL response validation failed (jq exit %s); REST offset fallback is disabled. %s\n' \
                 "$validation_status" "${validation_detail:-No jq validation diagnostic was captured.}" >&2
               exit 1
             fi
           else
             graphql_status=$?
-            graphql_detail="$(tail -n 3 "$graphql_error" 2>/dev/null | tr '\n' ' ' | sed -E 's/(gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_-]{20,}|[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+[^[:space:]]+)/[REDACTED]/g')"
+            if ! graphql_detail="$(tail -n 3 "$graphql_error" 2>/dev/null | tr '\n' ' ' | sed -E 's/(gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_-]{20,}|[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+[^[:space:]]+)/[REDACTED]/g' | sed -E 's/[[:space:]]+$//')"; then
+              graphql_detail="Unable to read GraphQL transport diagnostic."
+            fi
             printf 'UNKNOWN: GraphQL cursor-based open-PR inventory unavailable (gh exit %s); REST offset fallback is disabled. %s\n' \
               "$graphql_status" "${graphql_detail:-No GraphQL stderr was captured.}" >&2
             exit 1
@@ -353,6 +357,30 @@ jobs:
           if grep -Fq "unexpected-rest" "$tmp/empty-graphql.calls"; then
             echo "empty-response fixture unexpectedly called REST" >&2; exit 1
           fi
+
+          # Valid empty inventories are accepted; malformed nodes shapes are rejected.
+          cat > "$tmp/fake-bin/gh" <<'GH_EMPTY_NODES'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          printf '%s\\n' '{"data":{"repository":{"pullRequests":{"nodes":[]}}}}'
+          GH_EMPTY_NODES
+          chmod +x "$tmp/fake-bin/gh"
+          empty_nodes="$(PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub)"
+          [[ "$empty_nodes" == "[]" ]]
+
+          cat > "$tmp/fake-bin/gh" <<'GH_OBJECT_NODES'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          printf '%s\\n' '{"data":{"repository":{"pullRequests":{"nodes":{}}}}}'
+          GH_OBJECT_NODES
+          chmod +x "$tmp/fake-bin/gh"
+          if PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/object-nodes.stdout" 2>"$tmp/object-nodes.err"; then
+            echo "non-array GraphQL nodes were incorrectly accepted" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          [[ ! -s "$tmp/object-nodes.stdout" ]]
+          grep -Fq "GraphQL response validation failed" "$tmp/object-nodes.err"
 
           # A later-page GraphQL failure must discard partial stdout and never call REST.
           cat > "$tmp/fake-bin/gh" <<'GH'
