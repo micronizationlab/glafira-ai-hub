@@ -79,6 +79,59 @@ class MainActivitySmokeTest {
             failure.cause?.suppressed?.any { it.message == "injected biometric recovery failure" } == true)
     }
 
+    @Test
+    fun backupTreeRecoveryRejectsInvalidUtf8AndOversizedSnapshotsWithoutChangingPreference() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val preferences = context.getSharedPreferences(GlafiraBackupWorker.BACKUP_PREFS, Context.MODE_PRIVATE)
+        val originalPresent = preferences.contains(GlafiraBackupWorker.KEY_TREE_URI)
+        val originalValue = preferences.getString(GlafiraBackupWorker.KEY_TREE_URI, null)
+        val snapshot = File(context.noBackupFilesDir, "android-ui-smoke-backup-tree.snapshot")
+        val temporary = File(snapshot.path + ".tmp")
+        try {
+            check(preferences.edit().putString(GlafiraBackupWorker.KEY_TREE_URI, "content://test.invalid/unchanged").commit())
+            snapshot.writeBytes(byteArrayOf(0xC3.toByte(), 0x28))
+            assertThrows(IOException::class.java) { recoverInterruptedBackupTreePreference(context) }
+            assertEquals("content://test.invalid/unchanged", preferences.getString(GlafiraBackupWorker.KEY_TREE_URI, null))
+            assertTrue("Malformed snapshot must remain available for diagnosis/retry", snapshot.isFile)
+
+            snapshot.writeBytes(ByteArray(16 * 1024 + 1) { 0x41 })
+            assertThrows(IOException::class.java) { recoverInterruptedBackupTreePreference(context) }
+            assertEquals("Oversized snapshot must not change the preference", "content://test.invalid/unchanged",
+                preferences.getString(GlafiraBackupWorker.KEY_TREE_URI, null))
+            assertTrue("Oversized snapshot must remain available for diagnosis/retry", snapshot.isFile)
+        } finally {
+            if (originalPresent) preferences.edit().putString(GlafiraBackupWorker.KEY_TREE_URI, originalValue).commit()
+            else preferences.edit().remove(GlafiraBackupWorker.KEY_TREE_URI).commit()
+            if (temporary.exists()) temporary.deleteRecursively()
+            if (snapshot.exists()) check(snapshot.delete())
+        }
+    }
+
+    @Test
+    fun biometricRecoveryRejectsInvalidUtf8BeforeChangingPreference() {
+        val base = InstrumentationRegistry.getInstrumentation().targetContext
+        val root = File(base.cacheDir, "biometric-recovery-utf8-" + System.nanoTime()).apply { check(mkdirs()) }
+        val context = IsolatedSmokeContext(base, root)
+        val preferences = context.getSharedPreferences("glafira_prefs", Context.MODE_PRIVATE)
+        val originalPresent = preferences.contains("biometric_enabled")
+        val originalValue = preferences.getBoolean("biometric_enabled", false)
+        val snapshot = File(context.noBackupFilesDir, "android-ui-smoke-biometric.snapshot")
+        try {
+            persistBiometricPreferenceSnapshot(context, present = true, value = true)
+            snapshot.writeBytes(byteArrayOf(0xC3.toByte(), 0x28))
+            check(preferences.edit().putBoolean("biometric_enabled", false).commit())
+            assertThrows(IOException::class.java) { recoverInterruptedBiometricPreference(context) }
+            assertFalse("Invalid UTF-8 must not mutate the biometric preference",
+                preferences.getBoolean("biometric_enabled", true))
+            assertTrue("Invalid snapshot must remain available for retry", snapshot.isFile)
+        } finally {
+            val editor = preferences.edit()
+            if (originalPresent) editor.putBoolean("biometric_enabled", originalValue) else editor.remove("biometric_enabled")
+            check(editor.commit())
+            if (snapshot.exists()) check(snapshot.delete())
+            check(root.deleteRecursively())
+        }
+    }
     @After
     fun restoreBiometricPreference() {
         val scenarioCloseFailure = runCatching { activeScenario?.close() }.exceptionOrNull()
