@@ -750,18 +750,12 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                             }
                             try {
                                 checkDirectoryDescriptorIdentity(expectedJournal, journalDirectoryFd, expectedJournalKey)
-                                checkDirectoryDescriptorIdentity(expectedJournal, journalDirectoryFd, expectedJournalKey)
-                Os.fsync(journalDirectoryFd)
-                checkDirectoryDescriptorIdentity(expectedJournal, journalDirectoryFd, expectedJournalKey)
+                                Os.fsync(journalDirectoryFd)
                                 checkDirectoryDescriptorIdentity(expectedJournal, journalDirectoryFd, expectedJournalKey)
                                 // Persist the directory entry state through the pinned parent
                                 // descriptor, never by reopening expectedNoBackupRoot by path.
                                 checkDirectoryDescriptorIdentity(expectedNoBackupRoot, noBackupDirectoryFd, expectedNoBackupKey)
-                                checkDirectoryDescriptorIdentity(expectedNoBackupRoot, noBackupDirectoryFd, expectedNoBackupKey)
-                checkDirectoryDescriptorIdentity(expectedNoBackupRoot, noBackupDirectoryFd, expectedNoBackupKey)
-            Os.fsync(noBackupDirectoryFd)
-            checkDirectoryDescriptorIdentity(expectedNoBackupRoot, noBackupDirectoryFd, expectedNoBackupKey)
-                checkDirectoryDescriptorIdentity(expectedNoBackupRoot, noBackupDirectoryFd, expectedNoBackupKey)
+                                Os.fsync(noBackupDirectoryFd)
                                 checkDirectoryDescriptorIdentity(expectedNoBackupRoot, noBackupDirectoryFd, expectedNoBackupKey)
                             } catch (error: Exception) {
                                 throw IOException("Could not fsync the opened rollback journal and parent directories.", error)
@@ -836,9 +830,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 Os.fsync(journalDirectoryFd)
                 checkDirectoryDescriptorIdentity(expectedJournal, journalDirectoryFd, expectedJournalKey)
                 checkDirectoryDescriptorIdentity(expectedNoBackupRoot, noBackupDirectoryFd, expectedNoBackupKey)
-                checkDirectoryDescriptorIdentity(expectedNoBackupRoot, noBackupDirectoryFd, expectedNoBackupKey)
-            Os.fsync(noBackupDirectoryFd)
-            checkDirectoryDescriptorIdentity(expectedNoBackupRoot, noBackupDirectoryFd, expectedNoBackupKey)
+                Os.fsync(noBackupDirectoryFd)
                 checkDirectoryDescriptorIdentity(expectedNoBackupRoot, noBackupDirectoryFd, expectedNoBackupKey)
             }
         }
