@@ -623,6 +623,30 @@ class GlafiraPortableSnapshotInstrumentedTest {
         )
     }
 
+    @Test fun fixturePreferenceCleanupSyncFailureKeepsDurablyCommittedSnapshot() {
+        val file = (context as IsolatedSnapshotContext).fixturePreferenceFile("cleanup-sync-commit")
+        val initial = FixtureSharedPreferences(file)
+        assertTrue(initial.edit().putString("state", "before").commit())
+
+        var directorySyncCount = 0
+        val preferences = FixtureSharedPreferences(file) {
+            directorySyncCount += 1
+            if (directorySyncCount == 2) {
+                throw java.io.IOException("injected post-commit cleanup directory fsync failure")
+            }
+        }
+        assertTrue(
+            "Once PUBLISHED is durable, cleanup fsync failure must not report a failed commit",
+            preferences.edit().putString("state", "committed").commit()
+        )
+        assertEquals("committed", preferences.getString("state", null))
+        assertEquals(
+            "Reopened readers must observe the durably committed snapshot",
+            "committed",
+            FixtureSharedPreferences(file).getString("state", null)
+        )
+    }
+
     @Test fun fixturePreferencesRecoverPreparedSnapshotPublicationBeforeLoading() {
         val file = (context as IsolatedSnapshotContext).fixturePreferenceFile("interrupted-transaction")
         assertTrue(FixtureSharedPreferences(file).edit().putString("state", "committed").commit())
