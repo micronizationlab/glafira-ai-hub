@@ -377,7 +377,7 @@ internal class FixtureSharedPreferences(
         val journal = transactionFile(parent)
         val temporary = File(parent, ".${journal.name}.${UUID.randomUUID()}.tmp")
         FileOutputStream(temporary, false).use { output ->
-            output.write("$state\\n${if (previousExists) "PRESENT" else "ABSENT"}".toByteArray(Charsets.UTF_8))
+            output.write("$state\n${if (previousExists) "PRESENT" else "ABSENT"}".toByteArray(Charsets.UTF_8))
             output.fd.sync()
         }
         try {
