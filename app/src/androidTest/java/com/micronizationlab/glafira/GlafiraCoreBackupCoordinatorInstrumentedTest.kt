@@ -1984,6 +1984,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                         ownsFixture = true
                         try {
                             isolatedCoordinator().prepareRollback(passphrase)
+                            // Simulate a legacy V3 journal that records a non-default Keystore alias.
+                            File(journal, "rollback-key-alias").writeText(rollbackCipher.keyAlias, Charsets.UTF_8)
                         } catch (error: Exception) {
                             // A partial prepareRollback is not proof that this fixture owns
                             // the installation-wide key. Leave ambiguous recovery state intact.
@@ -2018,6 +2020,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 assertFalse("Successful recovery must clear the pending marker", marker.exists())
                 assertFalse("Successful recovery must remove the rollback journal", journal.exists())
                 assertFalse("Successful recovery must delete only this fixture's key", rollbackKeyExists())
+                assertFalse("Legacy rollback alias metadata must be removed after committed cleanup",
+                    File(journal, "rollback-key-alias").exists())
                 val remainingTemps = checkNotNull(context.cacheDir.listFiles { file ->
                     file.name.startsWith("glafira-rollback-recovery-") && file.name.endsWith(".tmp")
                 })
@@ -2206,4 +2210,191 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         private const val MAINTENANCE_TIMEOUT_MILLIS = 10_000L
         private val FIXTURE_LIFETIME_PROCESS_LOCK = java.util.concurrent.locks.ReentrantLock(true)
     }
+
+    @Test
+    fun backupArchiveExcludesAndPreservesLocalPasswordVault() = runBlocking {
+        val passphrase = "GLAFIRA-local-vault-backup-2026".toCharArray()
+        val vault = File(context.filesDir, "password_vault.enc")
+        val vaultBytes = "device-local-secret-vault".toByteArray(Charsets.UTF_8)
+        val before = File(context.filesDir, "before-backup.txt").apply { writeText("preserve") }
+        val after = File(context.filesDir, "after-backup.txt")
+        val archive = BackupArchive.create(context, passphrase)
+        try {
+            vault.writeBytes(vaultBytes)
+            // Re-create the archive with the vault present: it must still be excluded.
+            archive.delete()
+            val protectedArchive = BackupArchive.create(context, passphrase)
+            try {
+                val missingVault = runCatching {
+                    BackupArchive.verifyContains(context, protectedArchive, passphrase, "password_vault.enc")
+                }.exceptionOrNull()
+                assertTrue("The local-only vault must not be exported", missingVault is IllegalArgumentException)
+                after.writeText("created after selected backup")
+                BackupArchive.restore(context, protectedArchive, passphrase)
+                assertArrayEquals("Restore must preserve the device-local vault byte-for-byte", vaultBytes, vault.readBytes())
+                assertTrue(before.isFile)
+                assertFalse("Ordinary files absent from the selected backup are removed", after.exists())
+            } finally {
+                protectedArchive.delete()
+            }
+        } finally {
+            archive.delete()
+            vault.delete()
+            before.delete()
+            after.delete()
+            passphrase.fill('\u0000')
+        }
+    }
+
+    @Test
+    fun restoreReplacementRegistryDeletesOnlyRegisteredFilesAndFailsClosed() {
+        val owned = File(context.filesDir, "owned.restore-tmp").apply { writeText("owned-cleartext") }
+        val unowned = File(context.filesDir, "unowned.restore-tmp").apply { writeText("must-remain") }
+        val registry = File(context.noBackupFilesDir, ".glafira-restore-temp-registry.json")
+        try {
+            BackupArchive.registerRestoreReplacementTemp(context, "owned.restore-tmp")
+            assertTrue(BackupArchive.hasRestoreReplacementTemps(context))
+            BackupArchive.cleanupRestoreReplacementTemps(context)
+            assertFalse("Only the registered replacement is deleted", owned.exists())
+            assertTrue("Unknown similarly named files are preserved", unowned.isFile)
+            assertFalse(BackupArchive.hasRestoreReplacementTemps(context))
+            registry.writeText("{corrupt")
+            assertTrue("A corrupt ownership registry is recovery evidence, never a clean state",
+                BackupArchive.hasRestoreReplacementTemps(context))
+        } finally {
+            owned.delete()
+            unowned.delete()
+            registry.delete()
+        }
+    }
+
+    @Test
+    fun legacyRollbackVerificationTempsKeepDispatchBlocked() {
+        val legacyCommitted = File(context.cacheDir, "glafira-committed-rollback-verify-$testRunId.tmp")
+        val legacyUncommitted = File(context.cacheDir, "glafira-uncommitted-rollback-verify-$testRunId.tmp")
+        try {
+            legacyCommitted.writeText("temporary plaintext")
+            assertTrue("Legacy committed verification temp blocks dispatch",
+                GlafiraBackupRecoveryStatus.hasInterruptedRestore(context))
+            legacyCommitted.delete()
+            legacyUncommitted.writeText("temporary plaintext")
+            assertTrue("Legacy uncommitted verification temp blocks dispatch",
+                GlafiraBackupRecoveryStatus.hasInterruptedRestore(context))
+        } finally {
+            legacyCommitted.delete()
+            legacyUncommitted.delete()
+        }
+        assertFalse("Removing all legacy verification temps releases the gate",
+            GlafiraBackupRecoveryStatus.hasInterruptedRestore(context))
+    }
+
+    @Test
+    fun executePendingMessageRechecksNetworkBeforeEachClaim() = runBlocking {
+        val pending = PendingMessage(
+            projectId = "network-recheck",
+            agentName = "ГЛАФИРА",
+            text = "must not be claimed after connectivity disappears",
+            time = "12:00"
+        )
+        val online = android.net.NetworkCapabilities()
+            .addCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .addCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        var networkChecks = 0
+        var claims = 0
+        val provider: (Context) -> android.net.NetworkCapabilities? = {
+            networkChecks++
+            if (networkChecks == 1) online else null
+        }
+        val claim: suspend (PendingMessageStore, String) -> PendingMessage? = { _, _ ->
+            claims++
+            null
+        }
+        repeat(2) {
+            executePendingMessage(
+                context,
+                pending,
+                "network test",
+                networkCapabilitiesProvider = provider,
+                claimPending = claim
+            )
+        }
+        assertEquals("Each queued message attempt must re-check validated connectivity", 2, networkChecks)
+        assertEquals("The second message is not claimed after connectivity drops", 1, claims)
+    }
+
+    @Test
+    fun committedCleanupFailureSurfacesTypedPendingException() = runBlocking {
+        val passphrase = "GLAFIRA-committed-cleanup-pending-2026".toCharArray()
+        val archive = isolatedCoordinator().create(passphrase)
+        try {
+            fixtureRuntimeHooks.failCommittedCleanupCount = 2
+            val failure = runCatching { isolatedCoordinator().restore(archive, passphrase) }.exceptionOrNull()
+            assertTrue("Committed cleanup must use its typed recovery exception: $failure",
+                failure is CommittedRestoreCleanupPendingException)
+            assertNotNull((failure as CommittedRestoreCleanupPendingException).verification)
+            assertTrue("The durable committed journal remains a recovery gate",
+                GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
+            fixtureRuntimeHooks.failCommittedCleanupCount = 0
+            isolatedCoordinator().recover(passphrase)
+            assertFalse(GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
+        } finally {
+            fixtureRuntimeHooks.failCommittedCleanupCount = 0
+            archive.delete()
+            passphrase.fill('\u0000')
+        }
+    }
+
+    @Test
+    fun v2RecoveryDoesNotDeleteAnUnrelatedRollbackKeystoreKey() = runBlocking {
+        val passphrase = "GLAFIRA-v2-key-preservation-2026".toCharArray()
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
+        val owner = File(context.noBackupFilesDir, "glafira-v2-recovery-owner")
+        val runId = testRunId
+        val seed = File(context.cacheDir, "v2-key-seed-$runId").apply { writeText("seed") }
+        val encryptedSeed = File(context.cacheDir, "v2-key-seed-$runId.enc")
+        var source: File? = null
+        var archive: File? = null
+        var ownsFixture = false
+        try {
+            withFixtureLocks {
+                assertFalse(journal.exists())
+                assertFalse(rollbackCipher.keyExists())
+                writeRollbackOwnerMarker(runId)
+                owner.writeText(runId, Charsets.UTF_8)
+                ownsFixture = true
+                rollbackCipher.encrypt(seed, encryptedSeed)
+                check(rollbackCipher.keyExists())
+                source = store.prepareConsistentSnapshotSource()
+                archive = BackupArchive.create(context, passphrase)
+                check(journal.mkdir())
+                check(checkNotNull(source).copyTo(File(journal, "database.db"), overwrite = false).isFile)
+                check(checkNotNull(archive).copyTo(File(journal, "files.glb"), overwrite = false).isFile)
+                File(journal, "restore.pending").writeText("GLAFIRA_RESTORE_ROLLBACK_V2", Charsets.UTF_8)
+            }
+            isolatedCoordinator().recover(passphrase)
+            assertFalse("V2 recovery must finish and remove its journal", journal.exists())
+            assertTrue("V2 never owned the installation rollback alias", rollbackCipher.keyExists())
+        } finally {
+            withFixtureLocks {
+                if (ownsFixture && owner.isFile && owner.readText(Charsets.UTF_8) == runId) {
+                    if (journal.exists()) {
+                        val allowed = setOf("database.db", "files.glb", "restore.pending", "restore.committed")
+                        val entries = journal.list()!!.toSet()
+                        check(entries.all { it in allowed }) { "Preserving unexpected V2 journal entries: $entries" }
+                        entries.forEach { name -> check(File(journal, name).delete()) }
+                        check(journal.delete())
+                    }
+                    if (rollbackCipher.keyExists()) deleteFixtureRollbackKey()
+                    clearRollbackOwnerMarker(runId)
+                    check(owner.delete())
+                }
+            }
+            source?.delete()
+            archive?.delete()
+            seed.delete()
+            encryptedSeed.delete()
+            passphrase.fill('\u0000')
+        }
+    }
+
 }
