@@ -599,6 +599,30 @@ class GlafiraPortableSnapshotInstrumentedTest {
         assertNull(preferences.getString("uncommitted", null))
     }
 
+    @Test fun fixturePreferenceDirectorySyncFailureRestoresPreviousSnapshot() {
+        val file = (context as IsolatedSnapshotContext).fixturePreferenceFile("sync-rollback")
+        val initial = FixtureSharedPreferences(file)
+        assertTrue(initial.edit().putString("state", "committed").commit())
+
+        var failNextDirectorySync = true
+        val failing = FixtureSharedPreferences(file) { directory ->
+            if (failNextDirectorySync) {
+                failNextDirectorySync = false
+                throw java.io.IOException("injected directory fsync failure")
+            }
+            // The rollback path uses the real directory fsync, not this fault injector.
+        }
+        assertFalse(
+            "A commit whose post-replacement directory sync fails must be rejected",
+            failing.edit().putString("state", "uncommitted").commit()
+        )
+        assertEquals(
+            "Reopening preferences must retain the last committed snapshot",
+            "committed",
+            FixtureSharedPreferences(file).getString("state", null)
+        )
+    }
+
     @Test fun missingTablesAreRejectedBeforeAnyReplacement() {
         store.enqueue(task("unchanged"))
         val portable = GlafiraPortableCoreSnapshot(store)
