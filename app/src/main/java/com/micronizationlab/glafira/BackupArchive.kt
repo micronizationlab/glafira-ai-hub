@@ -12,6 +12,9 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
 import java.io.OutputStream
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.zip.ZipEntry
@@ -241,32 +244,93 @@ object BackupArchive {
             path.parentFile?.let(changedPaths::add)
         }
         val targetRoot = context.filesDir.canonicalFile
+        val targetRootPath = targetRoot.toPath().toAbsolutePath().normalize()
         val portableSnapshotPrefix = ".glafira-core-snapshot"
         fun isPortableSnapshotPath(relativePath: String): Boolean =
             relativePath == portableSnapshotPrefix || relativePath.startsWith("$portableSnapshotPrefix/")
+
+        fun resolveSafeTarget(relativePath: String): File {
+            val relative = File(relativePath).toPath()
+            require(!relative.isAbsolute) { "Недопустимый абсолютный путь в архиве." }
+            val unresolved = targetRootPath.resolve(relative).normalize()
+            require(unresolved.startsWith(targetRootPath) && unresolved != targetRootPath) {
+                "Недопустимый путь в архиве."
+            }
+            var current = targetRootPath
+            for (component in targetRootPath.relativize(unresolved)) {
+                current = current.resolve(component)
+                if (Files.isSymbolicLink(current)) {
+                    throw IOException("Восстановление через символическую ссылку запрещено: $relativePath")
+                }
+            }
+            val resolved = unresolved.toFile().canonicalFile
+            require(resolved.toPath().startsWith(targetRootPath)) { "Недопустимый путь в архиве." }
+            val resolvedRelative = resolved.relativeTo(targetRoot).invariantSeparatorsPath
+            require(!isPortableSnapshotPath(resolvedRelative)) {
+                "Архив не может перезаписывать служебный каталог переносимого снимка Core."
+            }
+            return unresolved.toFile()
+        }
 
         val restoredPaths = files.map { it.relativePath }.filterNot(::isPortableSnapshotPath).toSet()
 
         // Portable recovery staging has its own owner and lifecycle; never replace or sweep it.
         files.filterNot { isPortableSnapshotPath(it.relativePath) }.forEach { staged ->
-            val target = File(targetRoot, staged.relativePath).canonicalFile
-            require(target.path.startsWith(targetRoot.path + File.separator)) { "Недопустимый путь в архиве." }
-            target.parentFile?.mkdirs()
+            val target = resolveSafeTarget(staged.relativePath)
+            val targetPath = target.toPath()
+            val parentPath = checkNotNull(targetPath.parent)
+            val parentRelative = targetRootPath.relativize(parentPath)
+            var currentParent = targetRootPath
+            for (component in parentRelative) {
+                currentParent = currentParent.resolve(component)
+                if (!Files.exists(currentParent, LinkOption.NOFOLLOW_LINKS)) {
+                    try {
+                        Files.createDirectory(currentParent)
+                    } catch (alreadyCreated: java.nio.file.FileAlreadyExistsException) {
+                        // Revalidate the component below without following a replacement link.
+                    }
+                }
+                if (Files.isSymbolicLink(currentParent) ||
+                    !Files.isDirectory(currentParent, LinkOption.NOFOLLOW_LINKS)
+                ) throw IOException("Каталог назначения небезопасен: ${staged.relativePath}")
+            }
+            // Recheck after directory creation and reject a canonical destination inside staging.
+            require(resolveSafeTarget(staged.relativePath).toPath() == targetPath) {
+                "Путь восстановления изменился во время подготовки."
+            }
+            if (Files.exists(targetPath, LinkOption.NOFOLLOW_LINKS) &&
+                (Files.isSymbolicLink(targetPath) || !Files.isRegularFile(targetPath, LinkOption.NOFOLLOW_LINKS))
+            ) throw IOException("Файл назначения небезопасен: ${staged.relativePath}")
+
             val replacement = File(target.parentFile, target.name + ".restore-tmp")
-            staged.file.copyTo(replacement, overwrite = true)
-            if (target.exists() && !target.delete()) {
-                replacement.delete()
+            val replacementPath = replacement.toPath()
+            if (Files.exists(replacementPath, LinkOption.NOFOLLOW_LINKS)) {
+                if (Files.isSymbolicLink(replacementPath) ||
+                    !Files.isRegularFile(replacementPath, LinkOption.NOFOLLOW_LINKS)
+                ) throw IOException("Временный файл восстановления небезопасен: ${staged.relativePath}")
+                Files.delete(replacementPath)
+            }
+            staged.file.copyTo(replacement, overwrite = false)
+            if (!Files.isRegularFile(replacementPath, LinkOption.NOFOLLOW_LINKS) ||
+                Files.isSymbolicLink(replacementPath)
+            ) {
+                Files.deleteIfExists(replacementPath)
+                throw IOException("Не удалось безопасно подготовить файл восстановления: ${staged.relativePath}")
+            }
+            if (Files.exists(targetPath, LinkOption.NOFOLLOW_LINKS) && !Files.deleteIfExists(targetPath)) {
+                Files.deleteIfExists(replacementPath)
                 throw IllegalStateException("Не удалось заменить файл ${staged.relativePath}")
             }
-            if (!replacement.renameTo(target)) {
-                replacement.delete()
-                throw IllegalStateException("Не удалось восстановить файл ${staged.relativePath}")
+            try {
+                Files.move(replacementPath, targetPath, StandardCopyOption.ATOMIC_MOVE)
+            } catch (error: Exception) {
+                Files.deleteIfExists(replacementPath)
+                throw IllegalStateException("Не удалось восстановить файл ${staged.relativePath}", error)
             }
             // Keep the original app-relative path (not canonicalFile): the durability
             // guard must still be able to detect symlinked components during fsync.
             recordChanged(File(context.filesDir, staged.relativePath))
         }
-
         context.filesDir.walkTopDown()
             .filter { it.isFile && !it.name.endsWith(".restore-tmp") && !it.name.endsWith(".tmp") }
             .forEach { existing ->
