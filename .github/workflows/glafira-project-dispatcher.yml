@@ -174,7 +174,7 @@ jobs:
                       exit 1
                     fi
                     seen_cursors="$(jq -cn --argjson seen "$seen_cursors" --arg cursor "$cursor" '$seen + [$cursor]')"
-                    if check_page="$(gh api graphql -f query="$check_query" -F number="$number" -f expectedHead="$head_sha" -f cursor="$cursor" 2>"$graphql_validation_error")"; then
+                    if check_page="$(gh api graphql -f query="$check_query" -F number="$number" -f expectedHead="$sha" -f cursor="$cursor" 2>"$graphql_validation_error")"; then
                       :
                     else
                       gh_status=$?
@@ -184,7 +184,7 @@ jobs:
                       echo "UNKNOWN: nested status-check page fetch failed for PR #$number; gh exit $gh_status. $transport_safe" >&2
                       exit 1
                     fi
-                    if ! jq -e --argjson number "$number" --arg expected_head "$head_sha" '
+                    if ! jq -e --argjson number "$number" --arg expected_head "$sha" '
                       ((.errors // []) | length) == 0
                       and .data.repository.pullRequest.number == $number
                       and .data.repository.pullRequest.headRefOid == $expected_head
@@ -192,8 +192,8 @@ jobs:
                       and all(.data.repository.pullRequest.statusCheckRollup.contexts.nodes[];
                         type == "object"
                         and (
-                          (. __typename == "CheckRun" and (.name | type) == "string" and .name != "" and (.status | type) == "string")
-                          or (. __typename == "StatusContext" and (.context | type) == "string" and .context != "" and (.state | type) == "string")
+                          ( .__typename == "CheckRun" and (.name | type) == "string" and .name != "" and (.status | type) == "string")
+                          or ( .__typename == "StatusContext" and (.context | type) == "string" and .context != "" and (.state | type) == "string")
                         )
                       )
                       and (.data.repository.pullRequest.statusCheckRollup.contexts.pageInfo.hasNextPage | type) == "boolean"
