@@ -1088,7 +1088,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         archive: File,
         passphrase: CharArray
     ): BackupVerification = withOwnedRollbackKey { coordinator.restore(archive, passphrase) }
-    private suspend fun <T> withOwnedRestoreJournal(block: suspend () -> T): T = withOwnedRollbackKey(block)
+    private suspend fun <T> withOwnedRestoreJournal(block: suspend () -> T): T =
+        withOwnedRollbackKey(block = block)
     private fun deleteFixtureRollbackKey() {
         rollbackCipher.deleteKey()
     }
