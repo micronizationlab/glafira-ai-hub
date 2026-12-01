@@ -536,6 +536,12 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             "Refusing to delete a missing or linked rollback journal."
         }
         checkFixtureRootOwnership(fixtureOwnerRunId, testRoot)
+        val expectedFixtureKey = Files.readAttributes(fixtureRoot, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS).fileKey()
+            ?: throw IOException("Fixture root identity is unavailable before opening.")
+        val expectedNoBackupKey = Files.readAttributes(expectedNoBackupRoot, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS).fileKey()
+            ?: throw IOException("No-backup directory identity is unavailable before opening.")
+        val expectedJournalKey = Files.readAttributes(expectedJournal, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS).fileKey()
+            ?: throw IOException("Rollback journal identity is unavailable before opening.")
         beforeFixtureHandleValidation()
         val ownerMarker = rollbackOwnerMarker()
         check(Files.isRegularFile(ownerMarker.toPath(), LinkOption.NOFOLLOW_LINKS)) {
@@ -548,6 +554,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 cache.newDirectoryStream(fixtureRoot.fileName, LinkOption.NOFOLLOW_LINKS).use { fixture ->
                     val fixtureKey = fixture.getFileAttributeView(BasicFileAttributeView::class.java)
                         ?.readAttributes()?.fileKey() ?: throw IOException("Opened fixture directory identity is unavailable.")
+                    check(fixtureKey == expectedFixtureKey) { "Fixture root was replaced before its secure handle opened." }
                     val fixtureOwnerName = dataRoot.fileSystem.getPath("fixture.owner")
                     val fixtureOwnerAttributes = fixture.getFileAttributeView(
                         fixtureOwnerName, BasicFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS
@@ -560,13 +567,14 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                     )
                     val fixtureOwnerRecord = Channels.newInputStream(fixtureOwnerChannel)
                         .bufferedReader(Charsets.UTF_8).use { it.readText() }
-                    val expectedAlias = "glafira_test_rollback_" + runId.replace("-", "")
+                    val expectedAlias = "glafira_test_rollback_" + fixtureOwnerRunId.replace("-", "")
                     check(fixtureOwnerRecord == "$fixtureOwnerRunId\n$expectedAlias") {
                         "Opened fixture directory does not carry this run's owner proof."
                     }
                     fixture.newDirectoryStream(dataRoot.fileSystem.getPath("no-backup"), LinkOption.NOFOLLOW_LINKS).use { noBackup ->
                         val noBackupKey = noBackup.getFileAttributeView(BasicFileAttributeView::class.java)
                             ?.readAttributes()?.fileKey() ?: throw IOException("Opened no-backup identity is unavailable.")
+                        check(noBackupKey == expectedNoBackupKey) { "No-backup directory was replaced before its secure handle opened." }
                         val ownerName = dataRoot.fileSystem.getPath(ownerMarker.name)
                         val ownerAttributes = noBackup.getFileAttributeView(
                             ownerName, BasicFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS
@@ -585,6 +593,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                         noBackup.newDirectoryStream(journalName, LinkOption.NOFOLLOW_LINKS).use { journalDirectory ->
                             val journalKey = journalDirectory.getFileAttributeView(BasicFileAttributeView::class.java)
                                 ?.readAttributes()?.fileKey() ?: throw IOException("Opened journal identity is unavailable.")
+                            check(journalKey == expectedJournalKey) { "Rollback journal was replaced before its secure handle opened." }
                             val entries = journalDirectory.toList().sortedBy { it.fileName.toString() }
                             val allowedNames = setOf(
                                 "restore.pending", "restore.pending.tmp", "restore.committed",
