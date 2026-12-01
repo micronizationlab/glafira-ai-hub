@@ -100,17 +100,19 @@ jobs:
           }'
           graphql_error="$RUNNER_TEMP/glafira-open-prs-graphql-error.log"
           graphql_validation_error="$RUNNER_TEMP/glafira-open-prs-graphql-validation-error.log"
-          if ! : > "$graphql_error"; then
+          if ! exec {graphql_fd}>"$graphql_error"; then
             echo "UNKNOWN: cannot open GraphQL transport diagnostic log; request was not started." >&2
             exit 1
           fi
-          if pages="$(gh api graphql --paginate -f query="$query" 2>"$graphql_error")"; then
-            if ! : > "$graphql_validation_error"; then
+          if pages="$(gh api graphql --paginate -f query="$query" 2>&"$graphql_fd")"; then
+            exec {graphql_fd}>&-
+            if ! exec {graphql_validation_fd}>"$graphql_validation_error"; then
               echo "UNKNOWN: cannot open GraphQL validation diagnostic log; response cannot be validated." >&2
               exit 1
             fi
             if jq -s -e 'length > 0 and all(.[]; (.data.repository.pullRequests.nodes | type) == "array")' \
-              >/dev/null 2>"$graphql_validation_error" <<< "$pages"; then
+              >/dev/null 2>&"$graphql_validation_fd" <<< "$pages"; then
+              exec {graphql_validation_fd}>&-
               jq -s '[
                 .[].data.repository.pullRequests.nodes[] |
                 {
@@ -129,6 +131,7 @@ jobs:
               exit 0
             else
               validation_status=$?
+              exec {graphql_validation_fd}>&-
               if ! validation_detail="$(tail -n 3 "$graphql_validation_error" 2>/dev/null | tr '\n' ' ' | sed -E 's/(gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_-]{20,}|[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+[^[:space:]]+)/[REDACTED]/g' | sed -E 's/[[:space:]]+$//')"; then
                 validation_detail="Unable to read GraphQL validation diagnostic."
               fi
@@ -138,6 +141,7 @@ jobs:
             fi
           else
             graphql_status=$?
+            exec {graphql_fd}>&-
             if ! graphql_detail="$(tail -n 3 "$graphql_error" 2>/dev/null | tr '\n' ' ' | sed -E 's/(gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_-]{20,}|[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+[^[:space:]]+)/[REDACTED]/g' | sed -E 's/[[:space:]]+$//')"; then
               graphql_detail="Unable to read GraphQL transport diagnostic."
             fi
@@ -407,13 +411,14 @@ jobs:
             echo "transport log-open failure was misreported as a gh request failure" >&2; exit 1
           fi
 
-          mkdir -p "$tmp/unreadable-runner-temp/glafira-open-prs-graphql-validation-error.log"
+          validation_runner_temp="$tmp/unreadable-validation-runner-temp"
+          mkdir -p "$validation_runner_temp/glafira-open-prs-graphql-validation-error.log"
           cat > "$tmp/fake-bin/gh" <<'GH_UNREADABLE_VALIDATION'
           #!/usr/bin/env bash
           printf '%s\n' '{"data":{"repository":{"pullRequests":{"nodes":{}}}}}'
           GH_UNREADABLE_VALIDATION
           chmod +x "$tmp/fake-bin/gh"
-          if RUNNER_TEMP="$tmp/unreadable-runner-temp" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/unreadable-validation.stdout" 2>"$tmp/unreadable-validation.err"; then
+          if RUNNER_TEMP="$validation_runner_temp" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/unreadable-validation.stdout" 2>"$tmp/unreadable-validation.err"; then
             echo "unreadable validation diagnostic was incorrectly accepted" >&2; exit 1
           else
             [[ "$?" -eq 1 ]]
