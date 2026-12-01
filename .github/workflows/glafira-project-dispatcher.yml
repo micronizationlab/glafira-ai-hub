@@ -176,7 +176,7 @@ jobs:
               and all(.[0:-1][];
                 .data.repository.pullRequests.pageInfo.hasNextPage == true)
               and (.[-1].data.repository.pullRequests.pageInfo.hasNextPage == false)
-              and ((reduce (.[].data.repository.pullRequests.pageInfo.endCursor) as $cursor ({}; ($cursor | tostring) as $key | if has($key) then error("duplicate PR pagination cursor") else .[$key] = true end) | type) == "object")
+              and ((reduce (.[].data.repository.pullRequests.pageInfo | select(.hasNextPage) | .endCursor) as $cursor ({}; ($cursor | tostring) as $key | if has($key) then error("duplicate PR pagination cursor") else .[$key] = true end) | type) == "object")
             ' >/dev/null 2>"$graphql_validation_error" "$pages_file"; then
               check_query='query($number: Int!, $cursor: String!) { repository(owner: "micronizationlab", name: "glafira-ai-hub") { pullRequest(number: $number) { number headRefOid statusCheckRollup { contexts(first: 100, after: $cursor) { pageInfo { hasNextPage endCursor } nodes { __typename ... on CheckRun { name status conclusion detailsUrl } ... on StatusContext { context state targetUrl } } } } } } }'
               normalized_prs_file="$(mktemp "$RUNNER_TEMP/glafira-normalized-prs.XXXXXX")"
