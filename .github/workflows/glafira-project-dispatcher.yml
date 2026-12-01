@@ -165,14 +165,14 @@ jobs:
                   )
                 )
               )
-              and ([.[].data.repository.pullRequests.nodes[].number] as $numbers | (reduce $numbers[] as $number ({}; .[$number | tostring] = true) | length) == ($numbers | length))
+              and ((reduce (.[].data.repository.pullRequests.nodes[].number) as $number ({}; ($number | tostring) as $key | if has($key) then error("duplicate PR number") else .[$key] = true end) | type) == "object")
               and all(.[0:-1][];
                 .data.repository.pullRequests.pageInfo.hasNextPage == true)
               and (.[-1].data.repository.pullRequests.pageInfo.hasNextPage == false)
-              and ([.[].data.repository.pullRequests.pageInfo.endCursor] as $cursors | (reduce $cursors[] as $cursor ({}; .[$cursor | tostring] = true) | length) == ($cursors | length))
+              and ((reduce (.[].data.repository.pullRequests.pageInfo.endCursor) as $cursor ({}; ($cursor | tostring) as $key | if has($key) then error("duplicate PR pagination cursor") else .[$key] = true end) | type) == "object")
             ' >/dev/null 2>"$graphql_validation_error" <<< "$pages"; then
               pr_nodes="$(jq -s '[.[].data.repository.pullRequests.nodes[]]' <<< "$pages")"
-              check_query='query($number: Int!, $expectedHead: GitObjectID!, $cursor: String!) { repository(owner: "micronizationlab", name: "glafira-ai-hub") { pullRequest(number: $number) { number headRefOid statusCheckRollup { contexts(first: 100, after: $cursor) { pageInfo { hasNextPage endCursor } nodes { __typename ... on CheckRun { name status conclusion detailsUrl } ... on StatusContext { context state targetUrl } } } } } } }'
+              check_query='query($number: Int!, $cursor: String!) { repository(owner: "micronizationlab", name: "glafira-ai-hub") { pullRequest(number: $number) { number headRefOid statusCheckRollup { contexts(first: 100, after: $cursor) { pageInfo { hasNextPage endCursor } nodes { __typename ... on CheckRun { name status conclusion detailsUrl } ... on StatusContext { context state targetUrl } } } } } } }'
               normalized_prs_file="$(mktemp "$RUNNER_TEMP/glafira-normalized-prs.XXXXXX")"
               pr_rows_file="$(mktemp "$RUNNER_TEMP/glafira-pr-rows.XXXXXX")"
               : > "$normalized_prs_file"
@@ -197,7 +197,7 @@ jobs:
                       exit 1
                     fi
                     seen_cursors="$(jq -cn --argjson seen "$seen_cursors" --arg cursor "$cursor" '$seen + [$cursor]')"
-                    if check_page="$(gh api graphql -f query="$check_query" -F number="$number" -f expectedHead="$sha" -f cursor="$cursor" 2>"$graphql_validation_error")"; then
+                    if check_page="$(gh api graphql -f query="$check_query" -F number="$number" -f cursor="$cursor" 2>"$graphql_validation_error")"; then
                       :
                     else
                       gh_status=$?
@@ -594,7 +594,7 @@ jobs:
               [[ "$*" == *'pullRequest(number: $number)'* ]] || { echo "nested fixture omitted PR-number variable binding" >&2; exit 24; }
               [[ "$*" == *'after: $cursor'* ]] || { echo "nested fixture omitted cursor variable binding" >&2; exit 24; }
               [[ "$*" == *"number=11"* ]] || { echo "nested fixture omitted requested PR number" >&2; exit 24; }
-              [[ "$*" == *"expectedHead=hm"* ]] || { echo "nested fixture omitted expected head SHA" >&2; exit 24; }
+              [[ "$*" == *"headRefOid"* ]] || { echo "nested fixture omitted head SHA selection for local binding validation" >&2; exit 24; }
               [[ "$*" == *"cursor=checks-cursor-one"* ]] || { echo "nested fixture omitted cursor value" >&2; exit 24; }
               printf '%s\n' '{"data":{"repository":{"pullRequest":{"number":11,"headRefOid":"hm","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false,"endCursor":"checks-end"},"nodes":[{"__typename":"CheckRun","name":"Second check","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check-two"}]}}}}}}'
               exit 0
