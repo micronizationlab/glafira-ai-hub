@@ -680,7 +680,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                         val noBackupKey = noBackup.getFileAttributeView(BasicFileAttributeView::class.java)
                             ?.readAttributes()?.fileKey() ?: throw IOException("Opened no-backup identity is unavailable.")
                         check(noBackupKey == expectedNoBackupKey) { "No-backup directory was replaced before its secure handle opened." }
-                        val ownerName = dataRoot.fileSystem.getPath(ownerMarker.name)
+                        val ownerName = dataRoot.fileSystem.getPath(rollbackOwnerMarker().name)
                         val ownerAttributes = noBackup.getFileAttributeView(
                             ownerName, BasicFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS
                         )?.readAttributes() ?: throw IOException("Rollback owner marker attributes are unavailable.")
