@@ -498,7 +498,7 @@ internal class FixtureSharedPreferences(
             runCatching {
                 Files.deleteIfExists(backup.toPath())
                 Files.deleteIfExists(journal.toPath())
-                syncDirectoryOnDisk(parent)
+                syncDirectory(parent)
             }
             true
         } catch (_: Exception) {
