@@ -696,6 +696,73 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
+    fun aliasRegistrationRefusesPreexistingKeystoreKeyWithoutClaimingIt() {
+        val runId = UUID.randomUUID().toString()
+        val alias = "glafira_test_rollback_" + runId.replace("-", "")
+        val cipher = GlafiraRollbackSnapshotCipher(alias)
+        val source = File(appContext.cacheDir, "preexisting-alias-source-$runId").apply { writeText("preexisting-key") }
+        val encrypted = File(appContext.cacheDir, "preexisting-alias-encrypted-$runId")
+        val marker = fixtureKeyOwnerMarker(alias, runId)
+        try {
+            cipher.encrypt(source, encrypted)
+            assertTrue(cipher.keyExists())
+            assertThrows(IllegalStateException::class.java) {
+                registerFixtureKeyAlias(alias, runId)
+            }
+            assertTrue("A key not created by this fixture must survive", cipher.keyExists())
+            assertTrue("A rejected alias must not gain an ownership marker", Files.notExists(marker.toPath(), LinkOption.NOFOLLOW_LINKS))
+        } finally {
+            if (cipher.keyExists()) cipher.deleteKey()
+            source.delete()
+            encrypted.delete()
+            if (Files.exists(marker.toPath(), LinkOption.NOFOLLOW_LINKS)) marker.delete()
+        }
+    }
+
+    @Test
+    fun rootOwnerMarkerAloneNeverAuthorizesKeystoreKeyDeletion() {
+        val runId = UUID.randomUUID().toString()
+        val alias = "glafira_test_rollback_" + runId.replace("-", "")
+        val root = File(appContext.cacheDir, "glafira-backup-test-$runId").apply { check(mkdir()) }
+        val cipher = GlafiraRollbackSnapshotCipher(alias)
+        val source = File(appContext.cacheDir, "root-only-key-source-$runId").apply { writeText("keep-key") }
+        val encrypted = File(appContext.cacheDir, "root-only-key-encrypted-$runId")
+        try {
+            writeFixtureRootOwnerMarker(runId, root, alias)
+            cipher.encrypt(source, encrypted)
+            cleanupOwnedLeftoverRollbackFixture()
+            assertTrue("Orphan directory may be reclaimed from its own root marker", !root.exists())
+            assertTrue("Root ownership is not Keystore ownership", cipher.keyExists())
+        } finally {
+            if (cipher.keyExists()) cipher.deleteKey()
+            if (root.exists()) deleteTreeWithoutFollowingLinks(root.toPath())
+            source.delete()
+            encrypted.delete()
+        }
+    }
+
+    @Test
+    fun orphanCleanupPreservesFixtureWhenJournalPathIsDanglingSymlink() {
+        val runId = UUID.randomUUID().toString()
+        val alias = "glafira_test_rollback_" + runId.replace("-", "")
+        val root = File(appContext.cacheDir, "glafira-backup-test-$runId").apply { check(mkdir()) }
+        val noBackup = File(root, "no-backup").apply { check(mkdir()) }
+        val missingTarget = File(appContext.cacheDir, "missing-fixture-journal-$runId")
+        val journal = File(noBackup, "glafira-restore-journal")
+        try {
+            writeFixtureRootOwnerMarker(runId, root, alias)
+            Files.createSymbolicLink(journal.toPath(), missingTarget.toPath())
+            cleanupOwnedLeftoverRollbackFixture()
+            assertTrue("Dangling recovery journal remains occupied evidence", Files.isSymbolicLink(journal.toPath()))
+            assertTrue("Fixture root is preserved while recovery state is unsafe", root.isDirectory)
+            assertEquals("$runId\n$alias", fixtureRootOwnerMarker(root).readText(Charsets.UTF_8))
+        } finally {
+            if (Files.isSymbolicLink(journal.toPath())) Files.delete(journal.toPath())
+            if (root.exists()) deleteTreeWithoutFollowingLinks(root.toPath())
+        }
+    }
+
+    @Test
     fun orphanCleanupPreservesSymlinkRootsAndTheirTargets() {
         val runId = UUID.randomUUID().toString()
         val alias = "glafira_test_rollback_" + runId.replace("-", "")
