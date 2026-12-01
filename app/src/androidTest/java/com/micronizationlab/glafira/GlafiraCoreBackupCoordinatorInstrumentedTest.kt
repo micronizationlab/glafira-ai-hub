@@ -761,6 +761,33 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
+    fun fixtureRootOwnerMarkerSyncFailureRemovesPublishedAndTemporaryRecords() {
+        val runId = UUID.randomUUID().toString()
+        val alias = "glafira_test_rollback_" + runId.replace("-", "")
+        val root = File(appContext.cacheDir, "glafira-backup-test-$runId").apply { check(mkdir()) }
+        val marker = fixtureRootOwnerMarker(root)
+        val temporary = File(root, ".fixture.owner.$runId.tmp")
+        var syncCalls = 0
+        try {
+            val failure = assertThrows(IllegalStateException::class.java) {
+                writeFixtureRootOwnerMarker(runId, root, alias) { directory ->
+                    syncCalls++
+                    if (syncCalls == 1) throw IllegalStateException("injected fixture-root directory sync failure")
+                    syncMarkerDirectory(directory)
+                }
+            }
+            assertTrue(failure.message.orEmpty().contains("injected fixture-root"))
+            assertTrue("The published marker is removed after sync failure",
+                Files.notExists(marker.toPath(), LinkOption.NOFOLLOW_LINKS))
+            assertTrue("The temporary marker is removed after sync failure",
+                Files.notExists(temporary.toPath(), LinkOption.NOFOLLOW_LINKS))
+            assertTrue("Cleanup retries the directory sync", syncCalls >= 2)
+        } finally {
+            if (root.exists()) deleteTreeWithoutFollowingLinks(root.toPath())
+        }
+    }
+
+    @Test
     fun failedExclusiveMkdirNeverDeletesPreexistingFixtureLookingDirectory() {
         val runId = UUID.randomUUID().toString()
         val existing = File(appContext.cacheDir, "glafira-backup-test-" + runId)
