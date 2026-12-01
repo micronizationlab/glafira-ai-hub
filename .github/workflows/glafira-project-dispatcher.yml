@@ -166,6 +166,7 @@ jobs:
               fi
               while IFS= read -r pr; do
                 number="$(jq -r '.number' <<< "$pr")"
+                sha="$(jq -r '.headRefOid' <<< "$pr")"
                 contexts_file="$(mktemp "$RUNNER_TEMP/glafira-pr-contexts.XXXXXX")"
                 if [[ "$(jq -r '.statusCheckRollup == null' <<< "$pr")" == "true" ]]; then
                   : > "$contexts_file"
