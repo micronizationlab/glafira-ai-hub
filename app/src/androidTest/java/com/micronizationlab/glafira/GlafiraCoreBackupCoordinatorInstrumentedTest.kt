@@ -457,7 +457,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
 
     private fun checkFixtureRootOwnership(runId: String, root: File) {
         val marker = fixtureRootOwnerMarker(root)
-        val expectedAlias = "glafira_test_rollback_" + runId.replace("-", "")
+        val expectedAlias = "glafira_test_rollback_" + fixtureOwnerRunId.replace("-", "")
         check(marker.isFile && !Files.isSymbolicLink(marker.toPath()) &&
             marker.readText(Charsets.UTF_8) == "$runId\n$expectedAlias"
         ) {
