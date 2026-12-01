@@ -168,7 +168,7 @@ class GlafiraCoreBackupCoordinator internal constructor(
 
     private fun createArchive(passphrase: CharArray): File {
         val directory = File(app.filesDir, ".glafira-core-snapshot")
-        deleteCommittedPortableSnapshot()
+        deleteCommittedPortableSnapshot(rejectUnexpectedEntries = true)
         val stagingPath = directory.toPath()
         if (Files.exists(stagingPath, LinkOption.NOFOLLOW_LINKS)) {
             throw IOException("Каталог переносимого снимка содержит посторонние данные; резервное копирование остановлено.")
@@ -187,7 +187,7 @@ class GlafiraCoreBackupCoordinator internal constructor(
             throw error
         } finally {
             try {
-                deleteCommittedPortableSnapshot()
+                deleteCommittedPortableSnapshot(rejectUnexpectedEntries = true)
             } catch (cleanup: Throwable) {
                 if (creationFailure != null) creationFailure.addSuppressed(cleanup)
                 else {
@@ -798,7 +798,7 @@ class GlafiraCoreBackupCoordinator internal constructor(
     }
 
     /** Remove only the known plaintext portable export; preserve unexpected staging data. */
-    private fun deleteCommittedPortableSnapshot() {
+    private fun deleteCommittedPortableSnapshot(rejectUnexpectedEntries: Boolean = false) {
         val directory = File(app.filesDir, ".glafira-core-snapshot").toPath().toAbsolutePath().normalize()
         val export = File(app.filesDir, GlafiraPortableCoreSnapshot.PATH).toPath().toAbsolutePath().normalize()
         if (export.parent != directory) throw IOException("Некорректный путь переносимого снимка Core.")
@@ -828,9 +828,11 @@ class GlafiraCoreBackupCoordinator internal constructor(
                 }
             }
             if (unexpectedEntry) {
-                // The known plaintext export is durably gone. Preserve unrelated owner data,
-                // but do not keep a committed restore journal solely because the staging
-                // directory contains entries that this cleanup routine does not own.
+                // Restore cleanup preserves unrelated owner data. Backup creation, however,
+                // must not report success while unexpected staging data blocks the next backup.
+                if (rejectUnexpectedEntries) {
+                    throw IOException("В каталоге резервного снимка остались посторонние данные; создание архива отменено.")
+                }
                 return
             }
             Files.delete(directory)
