@@ -138,8 +138,6 @@ jobs:
                 aggregation_detail="$(redacted_detail "$aggregation_error")"
                 printf 'UNKNOWN: GraphQL response aggregation failed (jq exit %s); REST offset fallback is disabled. %s\n' \
                   "$aggregation_status" "${aggregation_detail:-jq aggregation failed without stderr.}" >&2
-          grep -Fq "partial-tail-output" "$tmp/graphql-aggregation-tail.err"
-          [[ "$(cat "$tmp/aggregation-tail-calls.log")" == "called" ]]
                 exit 1
               fi
             else
@@ -147,8 +145,6 @@ jobs:
               graphql_detail="$(redacted_detail "$validation_error")"
               printf 'UNKNOWN: GraphQL response validation failed (jq exit %s); REST offset fallback is disabled. %s\n' \
                 "$jq_status" "${graphql_detail:-jq rejected the GraphQL response without stderr.}" >&2
-          grep -Fq "partial-tail-output" "$tmp/graphql-validation-tail.err"
-          [[ "$(cat "$tmp/validation-tail-calls.log")" == "called" ]]
               exit 1
             fi
           else
