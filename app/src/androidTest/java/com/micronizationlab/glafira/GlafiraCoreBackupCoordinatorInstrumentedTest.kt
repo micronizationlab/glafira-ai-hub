@@ -59,6 +59,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         var failCommittedMarkerSyncCount = 0
         var committedMarkerSyncCalls = 0
         var committedMarkerSyncCompletedCalls = 0
+        var committedMarkerSyncCompletedCallsAtCleanup = 0
         var committedCleanupCalls = 0
         override suspend fun <T> withPaused(block: () -> T): T {
             pauseCount++
@@ -76,6 +77,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             beforeRollbackJournalReservation?.invoke()
         }
         override fun beforeCommittedJournalCleanup() {
+            committedMarkerSyncCompletedCallsAtCleanup = committedMarkerSyncCompletedCalls
             committedCleanupCalls++
             if (failCommittedCleanupOnce || failCommittedCleanupCount > 0) {
                 failCommittedCleanupOnce = false
@@ -1283,7 +1285,14 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val passphrase = "GLAFIRA-failed-restore-plaintext".toCharArray()
         val archive = coordinator.create(passphrase)
         val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
-        val snapshotDirectory = File(context.filesDir, ".glafira-core-snapshot")
+        val snapshotDirectory = File(context.filesDir, ".glafira-core-snapshot").apply { check(mkdir()) }
+        val export = File(context.filesDir, GlafiraPortableCoreSnapshot.PATH).apply {
+            parentFile?.mkdirs()
+            writeText("recognized plaintext export")
+        }
+        val unknown = File(snapshotDirectory, "owner-inspection-data.bin").apply {
+            writeText("preserve across restore and rollback failure")
+        }
         try {
             withOwnedRollbackKey {
                 fixtureRuntimeHooks.failPauseForRestoreCount = 2
@@ -1292,19 +1301,33 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 }
                 assertTrue("The rollback failure remains attached to the original restore failure",
                     failure.suppressed.any { it is IllegalStateException })
-                assertFalse("Failed restore must not leave its plaintext snapshot directory", snapshotDirectory.exists())
+                assertFalse("Failed restore removes only the recognized plaintext export", export.exists())
+                assertTrue("Unexpected owner data survives the failed restore and rollback", unknown.isFile)
+                assertEquals("Unexpected owner data remains byte-for-byte intact",
+                    "preserve across restore and rollback failure", unknown.readText())
+                assertTrue("Unknown sibling keeps its containing directory for owner inspection", snapshotDirectory.isDirectory)
                 assertTrue("Rollback journal remains available for owner recovery", File(journal, "restore.pending").isFile)
                 assertTrue("Original Core task remains present after failed restore",
                     store.getTask("restore-failure-existing-task") != null)
                 fixtureRuntimeHooks.failPauseForRestoreCount = 0
+                assertThrows(IOException::class.java) {
+                    runBlocking { isolatedCoordinator().recover(passphrase) }
+                }
+                assertTrue("Recovery preserves unknown owner data instead of deleting it", unknown.isFile)
+                assertTrue("Recovery keeps the journal until unknown staging data is handled", journal.exists())
+                check(unknown.delete())
+                check(snapshotDirectory.delete())
                 isolatedCoordinator().recover(passphrase)
-                assertFalse("Owner recovery clears the retained rollback journal", journal.exists())
+                assertFalse("Owner recovery clears the retained rollback journal after the unknown sibling is handled", journal.exists())
                 assertTrue("Original Core task remains present after owner recovery",
                     store.getTask("restore-failure-existing-task") != null)
             }
         } finally {
             fixtureRuntimeHooks.failPauseForRestoreCount = 0
             archive.delete()
+            export.delete()
+            unknown.delete()
+            snapshotDirectory.delete()
             passphrase.fill(0.toChar())
         }
     }
@@ -1867,6 +1890,48 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         }
     }
     @Test
+    fun emptyRestoreJournalStillBlocksCoreDispatch() {
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
+        check(journal.mkdir())
+        try {
+            assertTrue(
+                "An empty journal directory can be left by interrupted marker cleanup and must remain pending",
+                GlafiraCoreBackupCoordinator.hasInterruptedRestore(context)
+            )
+        } finally {
+            check(journal.delete())
+        }
+    }
+
+    @Test
+    fun rejectedRestoreDeletesKnownPlaintextExportButPreservesUnknownSnapshotSibling() = runBlocking {
+        val snapshotDirectory = File(context.filesDir, ".glafira-core-snapshot").apply { check(mkdir()) }
+        val export = File(context.filesDir, GlafiraPortableCoreSnapshot.PATH).apply {
+            writeText("decrypted portable snapshot")
+        }
+        val unknown = File(snapshotDirectory, "owner-inspection-data.bin").apply {
+            writeText("preserve unexpected staging")
+        }
+        val invalidArchive = File(context.cacheDir, "invalid-restore-archive.glb").apply {
+            writeText("not a valid encrypted archive")
+        }
+        val passphrase = "invalid-archive-cleanup-test".toCharArray()
+        try {
+            assertThrows(Exception::class.java) {
+                runBlocking { isolatedCoordinator().restore(invalidArchive, passphrase) }
+            }
+            assertFalse("Rejected restore must remove the recognized plaintext export", export.exists())
+            assertTrue("Unknown snapshot data must remain untouched", unknown.isFile)
+            assertTrue("Unknown snapshot data must retain its containing directory", snapshotDirectory.isDirectory)
+        } finally {
+            passphrase.fill('\u0000')
+            invalidArchive.delete()
+            unknown.delete()
+            snapshotDirectory.delete()
+        }
+    }
+
+    @Test
     fun restoreReportsSuccessWhenRecoveryResyncsCommitBeforeCleanupFailure() = runBlocking {
         val taskId = "commit-resync-before-cleanup"
         store.enqueue(task(taskId))
@@ -1942,6 +2007,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             withOwnedRollbackKey {
                 fixtureRuntimeHooks.committedMarkerSyncCalls = 0
                 fixtureRuntimeHooks.committedMarkerSyncCompletedCalls = 0
+                fixtureRuntimeHooks.committedMarkerSyncCompletedCallsAtCleanup = 0
                 fixtureRuntimeHooks.failCommittedMarkerSyncCount = 2
                 assertThrows(IOException::class.java) {
                     runBlocking { coordinator.restore(archive, passphrase) }
@@ -1951,11 +2017,21 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 assertEquals("Neither failed marker sync is counted as complete", 0,
                     fixtureRuntimeHooks.committedMarkerSyncCompletedCalls)
                 assertTrue("Unconfirmed commit marker remains for later recovery", File(journal, "restore.committed").isFile)
-                assertTrue("Rollback evidence remains until a later re-sync", File(journal, "database.db").isFile)
+                assertTrue("Rollback archive remains until a later re-sync", File(journal, "files.glb").isFile)
+                assertTrue("Pending marker remains until a later re-sync", File(journal, "restore.pending").isFile)
+                assertTrue("Rollback database remains until a later re-sync", File(journal, "database.db").isFile)
                 fixtureRuntimeHooks.failCommittedMarkerSyncCount = 0
                 isolatedCoordinator().recover(passphrase)
-                assertEquals("Later recovery completes the real marker-directory fsync", 1,
-                    fixtureRuntimeHooks.committedMarkerSyncCompletedCalls)
+                assertEquals(
+                    "Recovery must complete the marker-directory re-fsync before entering destructive cleanup",
+                    1,
+                    fixtureRuntimeHooks.committedMarkerSyncCompletedCallsAtCleanup
+                )
+                assertTrue(
+                    "The counter also includes the later cleanup directory syncs",
+                    fixtureRuntimeHooks.committedMarkerSyncCompletedCalls >=
+                        fixtureRuntimeHooks.committedMarkerSyncCompletedCallsAtCleanup
+                )
                 assertFalse("Later recovery removes the committed journal", journal.exists())
                 assertEquals("The archive task is restored only after a successful re-sync",
                     GlafiraTaskState.WAITING_FOR_OWNER, store.getTask(taskId)?.state)
@@ -2171,6 +2247,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val committed = File(target, "restore.committed").apply { writeText("GLAFIRA_RESTORE_COMMITTED_V1") }
         val database = File(target, "database.db").apply { writeText("must-survive") }
         val archive = File(target, "files.glb").apply { writeText("must-survive-too") }
+        val rollbackTemp = File(context.cacheDir, "glafira-rollback-recovery-$runId.tmp")
+            .apply { writeText("rollback-temp-must-survive") }
         val passphrase = "GLAFIRA-committed-journal-link".toCharArray()
         try {
             Files.createSymbolicLink(journal.toPath(), target.toPath())
@@ -2182,8 +2260,10 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             assertTrue("Committed marker in the symlink target is preserved", committed.isFile)
             assertEquals("must-survive", database.readText())
             assertEquals("must-survive-too", archive.readText())
+            assertTrue("Recovery must not clear rollback temp files before rejecting the journal symlink", rollbackTemp.isFile)
         } finally {
             if (Files.isSymbolicLink(journal.toPath())) Files.delete(journal.toPath())
+            check(rollbackTemp.delete())
             check(target.deleteRecursively())
             passphrase.fill(0.toChar())
         }
