@@ -521,7 +521,7 @@ jobs:
           GH
           chmod +x "$tmp/fake-bin/gh"
           paginated_checks="$(PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub)"
-          jq -e 'length == 1 and .[0].number == 11 and (. [0].statusCheckRollup | length == 2) and .[0].statusCheckRollup[0].name == "First check" and .[0].statusCheckRollup[1].name == "Second check"' <<< "$paginated_checks" >/dev/null
+          jq -e 'length == 1 and .[0].number == 11 and (.[0].statusCheckRollup | length == 2) and .[0].statusCheckRollup[0].name == "First check" and .[0].statusCheckRollup[1].name == "Second check"' <<< "$paginated_checks" >/dev/null
           # A successful, empty terminal page is a valid empty inventory.
           cat > "$tmp/fake-bin/gh" <<'GH'
           #!/usr/bin/env bash
