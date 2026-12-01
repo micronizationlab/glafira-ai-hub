@@ -46,6 +46,7 @@ class MainActivitySmokeTest {
         requireNoPendingRecoveryForUiSmokeTest(context)
         // Recover durable state left by a process-killed prior UI smoke test only on a clean profile.
         recoverUiSmokeTestPreferences(context)
+        recoverInterruptedProjectFileRestores(context.filesDir)
         val preferences = context.getSharedPreferences("glafira_prefs", Context.MODE_PRIVATE)
         val capturedPresence = preferences.contains("biometric_enabled")
         val capturedValue = preferences.getBoolean("biometric_enabled", false)
@@ -610,6 +611,8 @@ class MainActivitySmokeTest {
         recoverLegacyBiometricPreference(context)
         assertTrue("Legacy retirement must not delete the still-authoritative file snapshot", snapshot.isFile)
         assertFalse("Legacy record is retired only after its preference replay", legacy.getBoolean("pending", false))
+        // Re-mutate after legacy replay so the file-backed replay must independently restore it.
+        assertTrue(preferences.edit().putBoolean("biometric_enabled", !originalValue).commit())
 
         recoverInterruptedBiometricPreference(context)
 
