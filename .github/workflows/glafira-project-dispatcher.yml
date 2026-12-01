@@ -127,7 +127,16 @@ jobs:
                   and (.isDraft | type) == "boolean"
                   and (
                     if .statusCheckRollup == null then true
-                    else .statusCheckRollup.contexts.pageInfo.hasNextPage == false end
+                    else
+                      (.statusCheckRollup.contexts.nodes | type) == "array"
+                      and (.statusCheckRollup.contexts.pageInfo.hasNextPage | type) == "boolean"
+                      and (
+                        if .statusCheckRollup.contexts.pageInfo.hasNextPage then
+                          ((.statusCheckRollup.contexts.pageInfo.endCursor | type) == "string"
+                            and .statusCheckRollup.contexts.pageInfo.endCursor != "")
+                        else true end
+                      )
+                    end
                   )
                 )
               )
@@ -137,21 +146,61 @@ jobs:
               and (.[-1].data.repository.pullRequests.pageInfo.hasNextPage == false)
               and ([.[].data.repository.pullRequests.pageInfo.endCursor] as $cursors | (reduce $cursors[] as $cursor ({}; .[$cursor | tostring] = true) | length) == ($cursors | length))
             ' >/dev/null 2>"$graphql_validation_error" <<< "$pages"; then
-              jq -s '[
-                .[].data.repository.pullRequests.nodes[] |
-                {
+              pr_nodes="$(jq -s '[.[].data.repository.pullRequests.nodes[]]' <<< "$pages")"
+              check_query='query($number: Int!, $cursor: String) { repository(owner: "micronizationlab", name: "glafira-ai-hub") { pullRequest(number: $number) { number statusCheckRollup { contexts(first: 100, after: $cursor) { pageInfo { hasNextPage endCursor } nodes { __typename ... on CheckRun { name status conclusion detailsUrl } ... on StatusContext { context state targetUrl } } } } } } }'
+              normalized_prs="[]"
+              while IFS= read -r pr; do
+                number="$(jq -r '.number' <<< "$pr")"
+                if [[ "$(jq -r '.statusCheckRollup == null' <<< "$pr")" == "true" ]]; then
+                  contexts="[]"
+                else
+                  contexts="$(jq -c '.statusCheckRollup.contexts.nodes' <<< "$pr")"
+                  has_next="$(jq -r '.statusCheckRollup.contexts.pageInfo.hasNextPage' <<< "$pr")"
+                  cursor="$(jq -r '.statusCheckRollup.contexts.pageInfo.endCursor // empty' <<< "$pr")"
+                  seen_cursors="[]"
+                  while [[ "$has_next" == "true" ]]; do
+                    if [[ -z "$cursor" ]] || jq -e --arg cursor "$cursor" 'index($cursor) != null' <<< "$seen_cursors" >/dev/null; then
+                      echo "UNKNOWN: nested status-check pagination has a missing or repeated cursor for PR #$number." >&2
+                      exit 1
+                    fi
+                    seen_cursors="$(jq -cn --argjson seen "$seen_cursors" --arg cursor "$cursor" '$seen + [$cursor]')"
+                    if ! check_page="$(gh api graphql -f query="$check_query" -F number="$number" -f cursor="$cursor" 2>>"$graphql_error")"; then
+                      echo "UNKNOWN: nested status-check page fetch failed for PR #$number." >&2
+                      exit 1
+                    fi
+                    if ! jq -e --argjson number "$number" '
+                      ((.errors // []) | length) == 0
+                      and .data.repository.pullRequest.number == $number
+                      and (.data.repository.pullRequest.statusCheckRollup.contexts.nodes | type) == "array"
+                      and (.data.repository.pullRequest.statusCheckRollup.contexts.pageInfo.hasNextPage | type) == "boolean"
+                      and (if .data.repository.pullRequest.statusCheckRollup.contexts.pageInfo.hasNextPage then
+                        ((.data.repository.pullRequest.statusCheckRollup.contexts.pageInfo.endCursor | type) == "string"
+                          and .data.repository.pullRequest.statusCheckRollup.contexts.pageInfo.endCursor != "")
+                        else true end)
+                    ' >/dev/null <<< "$check_page"; then
+                      echo "UNKNOWN: nested status-check page was incomplete or malformed for PR #$number." >&2
+                      exit 1
+                    fi
+                    next_contexts="$(jq -c '.data.repository.pullRequest.statusCheckRollup.contexts.nodes' <<< "$check_page")"
+                    contexts="$(jq -cn --argjson existing "$contexts" --argjson next "$next_contexts" '$existing + $next')"
+                    has_next="$(jq -r '.data.repository.pullRequest.statusCheckRollup.contexts.pageInfo.hasNextPage' <<< "$check_page")"
+                    cursor="$(jq -r '.data.repository.pullRequest.statusCheckRollup.contexts.pageInfo.endCursor // empty' <<< "$check_page")"
+                  done
+                fi
+                normalized_pr="$(jq -c --argjson contexts "$contexts" '{
                   number, title, headRefName, headRefOid, baseRefOid, isDraft, url,
                   statusCheckRollup: [
-                    .statusCheckRollup.contexts.nodes[]? |
-                    {
+                    $contexts[] | {
                       name: (.name // .context // "check"),
                       status: (.status // .state // "unknown"),
                       conclusion: (.conclusion // null),
                       detailsUrl: (.detailsUrl // .targetUrl // "")
                     }
                   ]
-                }
-              ]' <<< "$pages"
+                }' <<< "$pr")"
+                normalized_prs="$(jq -cn --argjson current "$normalized_prs" --argjson next "$normalized_pr" '$current + [$next]')"
+              done < <(jq -c '.[]' <<< "$pr_nodes")
+              printf '%s\\n' "$normalized_prs"
               exit 0
             else
               jq_status=$?
