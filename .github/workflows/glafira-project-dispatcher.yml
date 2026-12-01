@@ -470,7 +470,7 @@ jobs:
           cat > "$tmp/fetch-same-prs.sh" <<'FETCH_SAME'
           #!/usr/bin/env bash
           set -euo pipefail
-          if [[ -n "\${FETCH_CALL_LOG:-}" ]]; then echo invoked >> "$FETCH_CALL_LOG"; fi
+          if [[ -n "${FETCH_CALL_LOG:-}" ]]; then echo invoked >> "$FETCH_CALL_LOG"; fi
           cat "$1"
           FETCH_SAME
           cat > "$tmp/fetch-failed-prs.sh" <<'FETCH_FAIL'
