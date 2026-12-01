@@ -719,7 +719,7 @@ jobs:
           jq -e 'length == 1 and .[0].number == 11
             and (.[0].statusCheckRollup | length == 2)
             and .[0].statusCheckRollup[0] == {databaseId:201,name:"First check",status:"COMPLETED",conclusion:"SUCCESS",detailsUrl:"https://example.test/check-one"}
-            and .[0].statusCheckRollup[1] == {databaseId:202,name:"Second check",status:"COMTED",conclusion:"SUCCESS",detailsUrl:"https://example.test/check-two"}' <<< "$paginated_checks" >/dev/null
+            and .[0].statusCheckRollup[1] == {databaseId:202,name:"Second check",status:"COMPLETED",conclusion:"SUCCESS",detailsUrl:"https://example.test/check-two"}' <<< "$paginated_checks" >/dev/null
 
           # Distinct StatusContext tuples must not collide when their fields contain colons.
           cat > "$tmp/fake-bin/gh" <<'GH'
