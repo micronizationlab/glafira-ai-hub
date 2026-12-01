@@ -489,10 +489,14 @@ class GlafiraCoreBackupCoordinator internal constructor(
             val hasUnknownSibling = Files.newDirectoryStream(directory).use { entries ->
                 entries.any { entry -> entry.toAbsolutePath().normalize() != export }
             }
-            // Remove the recognized plaintext export even when unrelated owner data is
-            // present. Unknown siblings and their directory remain intact for inspection.
+            // Remove the recognized plaintext export, but keep rollback evidence until
+            // every sibling in this owned staging directory is accounted for. An unknown
+            // sibling is preserved and blocks journal cleanup so the owner can inspect it.
             if (exportExists) Files.delete(export)
-            if (!hasUnknownSibling) Files.delete(directory)
+            if (hasUnknownSibling) {
+                throw IOException("В каталоге переносимого снимка Core остались неизвестные данные; журнал восстановления сохранён.")
+            }
+            Files.delete(directory)
         }
         syncDirectory(app.filesDir)
     }
