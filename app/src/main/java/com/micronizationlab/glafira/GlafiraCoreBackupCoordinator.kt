@@ -725,13 +725,6 @@ class GlafiraCoreBackupCoordinator internal constructor(
         // Portable Core exports contain decrypted task/result data. Remove a crash-left
         // export before deleting the rollback evidence that makes recovery safe.
         deleteCommittedPortableSnapshot(onSnapshotCleaned, snapshotCleanupAlreadyDurable)
-        check(!safetyArchive.exists() || safetyArchive.delete()) {
-            "Не удалось удалить архив отката; журнал завершения сохранён."
-        }
-        check(!safetyDatabase.exists() || safetyDatabase.delete()) {
-            "Не удалось удалить снимок отката; журнал завершения сохранён."
-        }
-        syncDirectory(journal)
         // V2 never owned a Keystore key. V3 deletes only the exact alias that authenticated
         // its encrypted rollback database. On a committed retry with no pending marker, a
         // leftover alias file is metadata only and must not authorize deleting any key.
@@ -761,6 +754,13 @@ class GlafiraCoreBackupCoordinator internal constructor(
                 journalCipher.deleteKey()
             }
         }
+        check(!safetyArchive.exists() || safetyArchive.delete()) {
+            "Не удалось удалить архив отката; журнал завершения сохранён."
+        }
+        check(!safetyDatabase.exists() || safetyDatabase.delete()) {
+            "Не удалось удалить снимок отката; журнал завершения сохранён."
+        }
+        syncDirectory(journal)
         check(!marker.exists() || marker.delete()) {
             "Не удалось удалить маркер восстановления; маркер завершения сохранён."
         }
