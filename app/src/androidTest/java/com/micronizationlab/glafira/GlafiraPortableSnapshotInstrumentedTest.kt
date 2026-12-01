@@ -178,8 +178,11 @@ class GlafiraPortableSnapshotInstrumentedTest {
                 }
             }
         } finally {
-            fixtureLifetimeLease?.close()
-            fixtureLifetimeLease = null
+            try {
+                fixtureLifetimeLease?.close()
+            } finally {
+                fixtureLifetimeLease = null
+            }
         }
     }
 
