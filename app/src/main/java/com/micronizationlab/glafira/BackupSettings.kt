@@ -27,6 +27,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.lifecycle.Observer
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -53,6 +54,11 @@ import java.util.Locale
 fun BackupSettingsSection() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val interruptedRestore by produceState(initialValue = true, context, busy) {
+        value = withContext(Dispatchers.IO) {
+            GlafiraCoreBackupCoordinator.hasInterruptedRestore(context)
+        }
+    }
     val prefs = remember { context.getSharedPreferences(GlafiraBackupWorker.BACKUP_PREFS, android.content.Context.MODE_PRIVATE) }
     var passphrase by remember { mutableStateOf("") }
     var status by remember {
@@ -321,7 +327,7 @@ fun BackupSettingsSection() {
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("Восстановить из файла") }
 
-                if (GlafiraCoreBackupCoordinator.hasInterruptedRestore(context)) {
+                if (interruptedRestore) {
                     OutlinedButton(onClick = {
                         val recoveryPassphrase = passphrase.toCharArray()
                         busy = true
