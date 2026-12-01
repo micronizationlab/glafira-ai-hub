@@ -950,19 +950,24 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     fun orphanCleanupPreservesTemporaryAliasWhenPublishedRootMarkerBelongsToAnotherRun() {
         val runId = UUID.randomUUID().toString()
         val alias = "glafira_test_rollback_" + runId.replace("-", "")
-        val root = File(appContext.cacheDir, "glafira-backup-test-$runId").apply { check(mkdir()) }
-        val owner = fixtureRootOwnerMarker(root).apply { writeText("different-run\n$alias") }
+        val root = File(appContext.cacheDir, "glafira-backup-test-$runId")
+        val owner = fixtureRootOwnerMarker(root)
         val temporary = File(
             appContext.noBackupFilesDir,
             ".glafira-test-key-owner-$runId-primary.${UUID.randomUUID()}.tmp"
-        ).apply { writeText(alias) }
+        )
+        var createdRoot = false
         try {
+            check(root.mkdir())
+            createdRoot = true
+            owner.writeText("different-run\n$alias")
+            temporary.writeText(alias)
             cleanupOwnedLeftoverRollbackFixture()
             assertEquals("different-run\n$alias", owner.readText())
             assertTrue("Temporary record cannot override a mismatched published marker", temporary.isFile)
         } finally {
             temporary.delete()
-            root.deleteRecursively()
+            if (createdRoot && root.exists()) deleteTreeWithoutFollowingLinks(root.toPath())
         }
     }
 
