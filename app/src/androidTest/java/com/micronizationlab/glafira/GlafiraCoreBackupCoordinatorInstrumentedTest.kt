@@ -2469,4 +2469,37 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         }
     }
 
+
+    @Test
+    fun ownerCanQuarantineNonemptyUnmarkedJournalWithoutLosingEvidence() = runBlocking {
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
+        val rollbackDatabase = File(journal, "database.db")
+        val rollbackArchive = File(journal, "files.glb")
+        val rollbackTemp = File(context.cacheDir, "glafira-rollback-recovery-owner-review-${UUID.randomUUID()}.tmp")
+            .apply { writeText("stale-temp") }
+        var preserved: File? = null
+        var createdJournal = false
+        try {
+            check(journal.mkdir()) { "Could not exclusively create markerless journal fixture." }
+            createdJournal = true
+            rollbackDatabase.writeText("partial-database-stage")
+            rollbackArchive.writeText("partial-archive-stage")
+            assertTrue("A nonempty markerless journal exposes the owner-review action",
+                GlafiraCoreBackupCoordinator.hasUnmarkedRollbackJournal(context))
+            val preservedJournal = isolatedCoordinator().preserveUnmarkedRollbackJournalForOwnerReview()
+            preserved = preservedJournal
+            assertFalse("The active journal path is released only after quarantine", journal.exists())
+            assertEquals("partial-database-stage", File(preservedJournal, "database.db").readText())
+            assertEquals("partial-archive-stage", File(preservedJournal, "files.glb").readText())
+            isolatedCoordinator().recover(CharArray(0))
+            assertFalse("Verified stale plaintext recovery temp is removed", rollbackTemp.exists())
+            assertFalse("The active recovery gate is clear after quarantine and cleanup",
+                GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
+        } finally {
+            preserved?.let { if (it.exists()) deleteTreeWithoutFollowingLinks(it.toPath()) }
+            if (createdJournal && journal.exists()) deleteTreeWithoutFollowingLinks(journal.toPath())
+            Files.deleteIfExists(rollbackTemp.toPath())
+        }
+    }
+
 }

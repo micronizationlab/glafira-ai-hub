@@ -60,6 +60,7 @@ fun BackupSettingsSection() {
         mutableStateOf(prefs.getString(GlafiraBackupWorker.KEY_LAST_STATUS, "Резервная копия ещё не создавалась.") ?: "")
     }
     var busy by remember { mutableStateOf(false) }
+    var showUnmarkedJournalRepair by remember { mutableStateOf(false) }
     var interruptedRestore by remember { mutableStateOf(true) }
     var recoveryStateRevision by remember { mutableStateOf(0) }
     var pendingRestoreUri by remember { mutableStateOf<Uri?>(null) }
@@ -351,39 +352,50 @@ fun BackupSettingsSection() {
                 ) { Text("Восстановить из файла") }
 
                 if (interruptedRestore) {
-                    OutlinedButton(onClick = {
-                        recoveryStateRevision += 1
-                        val recoveryPassphrase = passphrase.toCharArray()
-                        busy = true
-                        scope.launch {
-                            try {
-                                withContext(Dispatchers.IO) {
-                                    withCoreBackupCoordinator(context) { it.recover(recoveryPassphrase) }
-                                    GlafiraCoreBackupCoordinator.hasInterruptedRestore(context)
-                                }.also { found ->
-                                    // Invalidate any refresh that started before this recovery
-                                    // completed; its older result must not overwrite this state.
-                                    recoveryStateRevision += 1
-                                    interruptedRestore = found
+                    if (GlafiraCoreBackupCoordinator.hasUnmarkedRollbackJournal(context)) {
+                        Text(
+                            "Найден неполный журнал без подтверждённого маркера. Автоматически применять его небезопасно. Можно сохранить весь журнал без изменений для ручного разбора и освободить активный путь восстановления.",
+                            color = Tx,
+                            fontSize = 11.sp
+                        )
+                        OutlinedButton(
+                            onClick = { showUnmarkedJournalRepair = true },
+                            enabled = !busy,
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Сохранить неизвестный журнал и разблокировать") }
+                    } else {
+                        OutlinedButton(onClick = {
+                            recoveryStateRevision += 1
+                            val recoveryPassphrase = passphrase.toCharArray()
+                            busy = true
+                            scope.launch {
+                                try {
+                                    withContext(Dispatchers.IO) {
+                                        withCoreBackupCoordinator(context) { it.recover(recoveryPassphrase) }
+                                        GlafiraCoreBackupCoordinator.hasInterruptedRestore(context)
+                                    }.also { found ->
+                                        recoveryStateRevision += 1
+                                        interruptedRestore = found
+                                    }
+                                    status = "Восстановление и проверка очистки завершены."
+                                    val warningPath = restoreCleanupWarning?.substringAfterLast(": ")?.trimEnd('.')
+                                    val warningStillExists = warningPath?.let { path ->
+                                        withContext(Dispatchers.IO) { File(path).exists() }
+                                    } ?: false
+                                    if (warningPath != null && !warningStillExists) {
+                                        restoreCleanupWarning = null
+                                        prefs.edit().remove("restore_cleanup_warning").apply()
+                                    }
+                                } catch (error: Exception) {
+                                    status = "Ошибка обработки восстановления: ${error.message}"
+                                } finally {
+                                    recoveryPassphrase.fill('\u0000')
+                                    busy = false
                                 }
-                                status = "Восстановление и проверка очистки завершены."
-                                val warningPath = restoreCleanupWarning?.substringAfterLast(": ")?.trimEnd('.')
-                                val warningStillExists = warningPath?.let { path ->
-                                    withContext(Dispatchers.IO) { File(path).exists() }
-                                } ?: false
-                                if (warningPath != null && !warningStillExists) {
-                                    restoreCleanupWarning = null
-                                    prefs.edit().remove("restore_cleanup_warning").apply()
-                                }
-                            } catch (error: Exception) {
-                                status = "Ошибка обработки восстановления: ${error.message}"
-                            } finally {
-                                recoveryPassphrase.fill('\u0000')
-                                busy = false
                             }
+                        }, enabled = !busy && passphrase.length >= 12, modifier = Modifier.fillMaxWidth()) {
+                            Text("Завершить прерванное восстановление")
                         }
-                    }, enabled = !busy && passphrase.length >= 12, modifier = Modifier.fillMaxWidth()) {
-                        Text("Завершить прерванное восстановление")
                     }
                 }
 
@@ -419,6 +431,47 @@ fun BackupSettingsSection() {
                 )
             }
         }
+    }
+
+    if (showUnmarkedJournalRepair) {
+        AlertDialog(
+            onDismissRequest = { if (!busy) showUnmarkedJournalRepair = false },
+            title = { Text("Сохранить неполный журнал?") },
+            text = {
+                Text("Содержимое журнала без маркера нельзя безопасно применить автоматически. GLAFIRA переместит весь каталог в отдельное хранилище для ручного разбора, не удаляя его файлы. Активный путь восстановления будет освобождён.")
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !busy,
+                    onClick = {
+                        showUnmarkedJournalRepair = false
+                        busy = true
+                        scope.launch {
+                            try {
+                                val preserved = withContext(Dispatchers.IO) {
+                                    withCoreBackupCoordinator(context) {
+                                        it.preserveUnmarkedRollbackJournalForOwnerReview()
+                                    }
+                                }
+                                val found = withContext(Dispatchers.IO) {
+                                    GlafiraCoreBackupCoordinator.hasInterruptedRestore(context)
+                                }
+                                recoveryStateRevision += 1
+                                interruptedRestore = found
+                                status = "Журнал сохранён без изменений: ${preserved.name}. Резервное копирование и восстановление разблокированы."
+                            } catch (error: Exception) {
+                                status = "Не удалось сохранить журнал: ${error.message}"
+                            } finally {
+                                busy = false
+                            }
+                        }
+                    }
+                ) { Text("Сохранить журнал") }
+            },
+            dismissButton = {
+                TextButton(onClick = { if (!busy) showUnmarkedJournalRepair = false }) { Text("Отмена") }
+            }
+        )
     }
 
     if (pendingRestoreUri != null) {
