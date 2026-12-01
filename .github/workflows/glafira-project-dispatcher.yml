@@ -100,7 +100,9 @@ jobs:
           }'
           graphql_error="$RUNNER_TEMP/glafira-open-prs-graphql-error.log"
           graphql_validation_error="$RUNNER_TEMP/glafira-open-prs-graphql-validation-error.log"
-          trap 'rm -f "$graphql_error" "$graphql_validation_error"' EXIT
+          normalized_prs_file=""
+          contexts_file=""
+          trap 'rm -f "$graphql_error" "$graphql_validation_error" "$normalized_prs_file" "$contexts_file"' EXIT
           redact_detail() {
             local limit="${2:-2000}"
             printf '%s' "$1" | tr '\n' ' ' | sed -E 's/(gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_-]{20,}|[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+[^[:space:]]+)/[REDACTED]/g; s/[[:space:]]+$//' | cut -c1-"$limit" || true
@@ -148,13 +150,15 @@ jobs:
             ' >/dev/null 2>"$graphql_validation_error" <<< "$pages"; then
               pr_nodes="$(jq -s '[.[].data.repository.pullRequests.nodes[]]' <<< "$pages")"
               check_query='query($number: Int!, $cursor: String) { repository(owner: "micronizationlab", name: "glafira-ai-hub") { pullRequest(number: $number) { number statusCheckRollup { contexts(first: 100, after: $cursor) { pageInfo { hasNextPage endCursor } nodes { __typename ... on CheckRun { name status conclusion detailsUrl } ... on StatusContext { context state targetUrl } } } } } } }'
-              normalized_prs="[]"
+              normalized_prs_file="$(mktemp "$RUNNER_TEMP/glafira-normalized-prs.XXXXXX")"
+              : > "$normalized_prs_file"
               while IFS= read -r pr; do
                 number="$(jq -r '.number' <<< "$pr")"
+                contexts_file="$(mktemp "$RUNNER_TEMP/glafira-pr-contexts.XXXXXX")"
                 if [[ "$(jq -r '.statusCheckRollup == null' <<< "$pr")" == "true" ]]; then
-                  contexts="[]"
+                  : > "$contexts_file"
                 else
-                  contexts="$(jq -c '.statusCheckRollup.contexts.nodes' <<< "$pr")"
+                  jq -c '.statusCheckRollup.contexts.nodes[]?' <<< "$pr" > "$contexts_file"
                   has_next="$(jq -r '.statusCheckRollup.contexts.pageInfo.hasNextPage' <<< "$pr")"
                   cursor="$(jq -r '.statusCheckRollup.contexts.pageInfo.endCursor // empty' <<< "$pr")"
                   seen_cursors="[]"
@@ -181,13 +185,12 @@ jobs:
                       echo "UNKNOWN: nested status-check page was incomplete or malformed for PR #$number." >&2
                       exit 1
                     fi
-                    next_contexts="$(jq -c '.data.repository.pullRequest.statusCheckRollup.contexts.nodes' <<< "$check_page")"
-                    contexts="$(jq -cn --argjson existing "$contexts" --argjson next "$next_contexts" '$existing + $next')"
+                    jq -c '.data.repository.pullRequest.statusCheckRollup.contexts.nodes[]?' <<< "$check_page" >> "$contexts_file"
                     has_next="$(jq -r '.data.repository.pullRequest.statusCheckRollup.contexts.pageInfo.hasNextPage' <<< "$check_page")"
                     cursor="$(jq -r '.data.repository.pullRequest.statusCheckRollup.contexts.pageInfo.endCursor // empty' <<< "$check_page")"
                   done
                 fi
-                normalized_pr="$(jq -c --argjson contexts "$contexts" '{
+                normalized_pr="$(jq -c --slurpfile contexts "$contexts_file" '{
                   number, title, headRefName, headRefOid, baseRefOid, isDraft, url,
                   statusCheckRollup: [
                     $contexts[] | {
@@ -198,9 +201,13 @@ jobs:
                     }
                   ]
                 }' <<< "$pr")"
-                normalized_prs="$(jq -cn --argjson current "$normalized_prs" --argjson next "$normalized_pr" '$current + [$next]')"
+                printf '%s\n' "$normalized_pr" >> "$normalized_prs_file"
+                rm -f "$contexts_file"
+                contexts_file=""
               done < <(jq -c '.[]' <<< "$pr_nodes")
-              printf '%s\n' "$normalized_prs"
+              jq -s '.' "$normalized_prs_file"
+              rm -f "$normalized_prs_file"
+              normalized_prs_file=""
               exit 0
             else
               jq_status=$?
