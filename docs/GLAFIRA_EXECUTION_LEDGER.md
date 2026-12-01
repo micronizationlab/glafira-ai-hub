@@ -1050,3 +1050,25 @@ This is a W08-only registration. PR #801 registers Bridge pairing UX only; it do
 - **Acceptance:** complete state/screen/control inventory; no trust based on device name or arbitrary LAN endpoint; SAS and ephemeral QR/manual-code proof are visible only in the controlled owner-approved enrollment flow; no reusable credentials or secrets logged/persisted; distinct paired/connected/offline/pending/revoked states; independent review and owner approval. No live LAN/two-PC acceptance is implied.
 - **Out of scope:** TLS, cryptography, protocol, permissions, runtime, database/schema, Android HTTPS server, Hub authority and security-policy changes.
 - **Lifecycle:** PR #801 merged successfully at `995c143c252fc93454c45c646af18a0657c9235e`; W08 READY → RESERVED is recorded against that exact merge SHA. The future design file remains blocked until a separate exact post-merge Main/path pin is recorded.
+
+
+## Append-only W14 registration — iOS Core-peer pairing follow-up — 2026-12-01
+
+### W14 registry extension
+
+| Work Item ID | Registered parent | Step / executable leaf | Owner | Scope | Status | Evidence / next action |
+|---|---|---|---|---|---|---|
+| GLAFIRA-S000-W14 | `1.6.1.1.1.1` | `1.6.1.1.1.1.1` | GLAFIRA (one-time owner authorization 2026-12-01) | iOS ↔ Windows Hub Core-peer pairing; issue #392 | BLOCKED | WBS registration branch `docs/ios-bridge-peer-pairing-wbs-20261201`; WBS commit `028c26c857a27ab88cf17624236e0e4860c28e44`; predecessor #123 authoritative Core-peer contract not yet committed; no source edits authorized until dependency and exact path pin |
+
+### GLAFIRA-S000-W14 — detailed reservation
+
+- **Hierarchy:** `1.6.1` iOS Core-peer enrollment → `1.6.1.1` align client/UI with Desktop Hub contract → `1.6.1.1.1` contract fixtures and client state handling → `1.6.1.1.1.1` cross-platform acceptance → executable leaf `1.6.1.1.1.1.1`.
+- **Tracker:** issue #392; merged predecessors #838 (strict bounded Hub-binding persistence) and #851 (migration guide) are historical completed work, not substitutes for this pairing integration.
+- **Owner authorization:** one-time WBS registration permission on 2026-12-01.
+- **Executor / reviewer:** GLAFIRA coordinator / independent Proofline review; owner acceptance and physical-device acceptance are separate gates.
+- **Current base / branch:** Main `70879b2e5063e44930152b2c1ebb4d91553b4c7`; `docs/ios-bridge-peer-pairing-wbs-20261201`.
+- **Exclusive future paths after dependency resolution:** Swift Bridge HTTPS client, pairing view, focused iOS contract tests and shared fixtures at the exact path established by #123. Existing #838 persistence files are not re-reserved.
+- **Dependency:** #123 must define and implement the authoritative Windows Hub Core-peer pairing contract; #366 provides trusted peer identity/key epoch/revocation requirements; #381 provides owner-generation fencing.
+- **Critical correction:** iOS `/bridge/v1/pairing` and Windows `/bridge/v1/pair` are not aliases. The latter is Windows Agent ticket redemption. Changing only the URL would preserve the wrong credential/approval semantics.
+- **Required acceptance:** same versioned peer contract across iOS/Windows, pinned TLS, one-time invitation, explicit owner approval before credential release, key epoch/revocation, replay/expiry rejection, lost-ack reconciliation, Hub restart reconnect, real LAN round-trip and physical revocation.
+- **Status:** BLOCKED on #123 contract; registration only. No tests, builds, CI, source edits or merge performed.
