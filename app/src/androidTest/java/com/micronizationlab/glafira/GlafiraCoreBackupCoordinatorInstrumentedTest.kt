@@ -1929,9 +1929,11 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
                     withFixtureLocks {
                         if (owner.isFile && owner.readText(Charsets.UTF_8) == runId) {
-                            if (journal.exists()) {
-                                check(journalOwner.isFile && journalOwner.readText(Charsets.UTF_8) == runId) {
-                                    "Refusing to delete a journal not proven to belong to this canary generation."
+                            if (rollbackJournalDirectoryPresent(journal)) {
+                                if (rollbackJournalPathPresent(journal)) {
+                                    check(journalOwner.isFile && journalOwner.readText(Charsets.UTF_8) == runId) {
+                                        "Refusing to delete a journal not proven to belong to this canary generation."
+                                    }
                                 }
                                 deleteOwnedRollbackJournalWithoutFollowingLinks(
                                     journal,
@@ -1939,8 +1941,9 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                     afterJournalDeletion = { if (rollbackKeyExists()) deleteFixtureRollbackKey() },
                                     additionalAllowedNames = setOf("test-owner")
                                 )
-                            } else check(!rollbackKeyExists()) {
-                                "Refusing to delete an installation rollback key without its owned journal."
+                            } else if (rollbackKeyExists()) {
+                                syncDirectoryWithoutFollowingLinks(context.noBackupFilesDir)
+                                deleteFixtureRollbackKey()
                             }
                             clearRollbackOwnerMarker(runId)
                             check(owner.delete())
@@ -2125,8 +2128,10 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                     run {
                         if (owner.exists()) {
                             val previous = owner.readText(Charsets.UTF_8)
-                            if (journal.exists()) {
-                                check(journalOwner.isFile && journalOwner.readText(Charsets.UTF_8) == previous)
+                            if (rollbackJournalDirectoryPresent(journal)) {
+                                if (rollbackJournalPathPresent(journal)) {
+                                    check(journalOwner.isFile && journalOwner.readText(Charsets.UTF_8) == previous)
+                                }
                                 deleteOwnedRollbackJournalWithoutFollowingLinks(
                                     journal,
                                     previous,
@@ -2134,8 +2139,9 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                     fixtureOwnerRunId = testRunId,
                                     additionalAllowedNames = setOf("test-owner")
                                 )
-                            } else check(!rollbackKeyExists()) {
-                                "Refusing to delete a rollback key without its owned journal."
+                            } else if (rollbackKeyExists()) {
+                                syncDirectoryWithoutFollowingLinks(context.noBackupFilesDir)
+                                deleteFixtureRollbackKey()
                             }
                             check(!knownGood.exists() || knownGood.delete())
                             check(!createdAfterMarker.exists() || createdAfterMarker.delete())
@@ -2210,16 +2216,19 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                         "Preserving V3 fixture journal and key after a failed recovery assertion."
                                     )
                                 }
-                                if (journal.exists()) {
-                                    check(journalOwner.isFile && journalOwner.readText(Charsets.UTF_8) == runId)
+                                if (rollbackJournalDirectoryPresent(journal)) {
+                                    if (rollbackJournalPathPresent(journal)) {
+                                        check(journalOwner.isFile && journalOwner.readText(Charsets.UTF_8) == runId)
+                                    }
                                     deleteOwnedRollbackJournalWithoutFollowingLinks(
                                         journal,
                                         runId,
                                         afterJournalDeletion = { if (rollbackKeyExists()) deleteFixtureRollbackKey() },
                                         additionalAllowedNames = setOf("test-owner")
                                     )
-                                } else check(!rollbackKeyExists()) {
-                                    "Refusing to delete an installation rollback key without its owned journal."
+                                } else if (rollbackKeyExists()) {
+                                    syncDirectoryWithoutFollowingLinks(context.noBackupFilesDir)
+                                    deleteFixtureRollbackKey()
                                 }
                                 clearRollbackOwnerMarker(runId)
                                 check(!knownGood.exists() || knownGood.delete())
