@@ -2304,6 +2304,28 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
+    fun danglingStaleRollbackSnapshotLinkBlocksAndRecoveryPreservesIt() = runBlocking {
+        val missingTarget = File(context.cacheDir, "missing-stale-rollback-target-$testRunId")
+        val staleSnapshot = File(context.cacheDir, "glafira-rollback-recovery-dangling-$testRunId.tmp")
+        val passphrase = CharArray(0)
+        try {
+            Files.createSymbolicLink(staleSnapshot.toPath(), missingTarget.toPath())
+            assertTrue(
+                "A dangling decrypted-snapshot link must keep recovery visible",
+                GlafiraCoreBackupCoordinator.hasInterruptedRestore(context)
+            )
+            assertThrows(IOException::class.java) {
+                runBlocking { isolatedCoordinator().recover(passphrase) }
+            }
+            assertTrue("Recovery preserves the dangling stale-snapshot link", Files.isSymbolicLink(staleSnapshot.toPath()))
+            assertFalse("The link target remains absent", missingTarget.exists())
+        } finally {
+            passphrase.fill(0.toChar())
+            Files.deleteIfExists(staleSnapshot.toPath())
+        }
+    }
+
+    @Test
     fun supportedPendingMarkerSymlinkIsRejectedAndPreserved() = runBlocking {
         val journal = File(context.noBackupFilesDir, "glafira-restore-journal").apply { check(mkdirs()) }
         val pending = File(journal, "restore.pending")
