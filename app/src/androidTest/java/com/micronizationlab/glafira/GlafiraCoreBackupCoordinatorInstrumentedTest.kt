@@ -2318,6 +2318,33 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
+    fun committedRecoveryAcceptsLegacyRollbackKeyAliasFilename() = runBlocking {
+        val passphrase = "GLAFIRA-legacy-rollback-alias".toCharArray()
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
+        val currentAlias = File(journal, "rollback-key.alias")
+        val legacyAlias = File(journal, "rollback-key-alias")
+        try {
+            withFixtureLocks { isolatedCoordinator().prepareRollback(passphrase) }
+            assertTrue("New-format alias record is present", currentAlias.isFile)
+            Files.move(currentAlias.toPath(), legacyAlias.toPath())
+            File(journal, "restore.committed").writeText(
+                "GLAFIRA_RESTORE_COMMITTED_V1", Charsets.UTF_8
+            )
+
+            isolatedCoordinator().recover(passphrase)
+
+            assertFalse("Legacy alias record is accepted and committed cleanup completes", journal.exists())
+            assertFalse("The journal-owned rollback key is deleted only after snapshot authentication",
+                rollbackCipher.keyExists())
+        } finally {
+            passphrase.fill(0.toChar())
+            if (journal.exists()) deleteTreeWithoutFollowingLinks(journal.toPath())
+            rollbackCipher.deleteKey()
+            File(context.noBackupFilesDir, ".glafira-restore-cleanup.pending").delete()
+        }
+    }
+
+    @Test
     fun committedCleanupRejectsSymlinkedPendingMarkerBeforeDeletingRollbackEvidence() = runBlocking {
         val journal = File(context.noBackupFilesDir, "glafira-restore-journal").apply { check(mkdirs()) }
         val committed = File(journal, "restore.committed").apply {
