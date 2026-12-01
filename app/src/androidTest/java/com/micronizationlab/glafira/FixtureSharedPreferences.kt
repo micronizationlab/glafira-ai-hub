@@ -82,23 +82,48 @@ internal object BackupFixtureDirectoryOwnership {
             }
         }
 
-        fun reservedStagingName(): String? {
+        fun reservedStagingRecord(): Pair<String, String>? {
             val path = reservation.toPath()
             if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return null
             check(Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) && !Files.isSymbolicLink(path)) {
                 "Refusing to trust a non-file shared-container reservation."
             }
             val lines = reservation.readLines(Charsets.UTF_8)
-            check(lines.size == 2 && lines[0] == ownerValue) {
+            check((lines.size == 2 || lines.size == 3) && lines[0] == ownerValue) {
                 "Shared-container reservation is malformed; preserve it for inspection."
             }
             val stagingName = lines[1]
+            val state = lines.getOrNull(2) ?: "RESERVED"
+            check(state in setOf("RESERVED", "OWNED", "CLEANUP")) {
+                "Shared-container reservation has an unknown ownership state."
+            }
             val prefix = ".$directoryName.staging-"
             val suffix = stagingName.removePrefix(prefix)
             check(stagingName.startsWith(prefix) && UUID.fromString(suffix).toString() == suffix) {
                 "Shared-container reservation names an invalid staging path."
             }
-            return stagingName
+            return stagingName to state
+        }
+
+        fun publishReservationState(stagingName: String, state: String) {
+            check(state == "OWNED" || state == "CLEANUP")
+            val temporary = File(parent, "$reservationName.${UUID.randomUUID()}.tmp")
+            check(temporary.createNewFile()) { "Could not exclusively create shared-container state temp." }
+            try {
+                FileOutputStream(temporary, false).use { output ->
+                    output.write("$ownerValue\n$stagingName\n$state".toByteArray(Charsets.UTF_8))
+                    output.fd.sync()
+                }
+                Files.move(
+                    temporary.toPath(),
+                    reservation.toPath(),
+                    StandardCopyOption.ATOMIC_MOVE,
+                    StandardCopyOption.REPLACE_EXISTING
+                )
+                syncDirectory(parent)
+            } finally {
+                Files.deleteIfExists(temporary.toPath())
+            }
         }
 
         if (Files.exists(directory.toPath(), LinkOption.NOFOLLOW_LINKS)) {
@@ -109,8 +134,9 @@ internal object BackupFixtureDirectoryOwnership {
             check(Files.isRegularFile(owner.toPath(), LinkOption.NOFOLLOW_LINKS) &&
                 !Files.isSymbolicLink(owner.toPath()) && owner.readText(Charsets.UTF_8) == ownerValue
             ) { "Refusing to sweep a shared test container without its ownership marker." }
-            val staleStagingName = reservedStagingName()
-            if (staleStagingName != null) {
+            val staleStagingRecord = reservedStagingRecord()
+            if (staleStagingRecord != null) {
+                val staleStagingName = staleStagingRecord.first
                 val staleStaging = File(parent, staleStagingName)
                 check(!Files.exists(staleStaging.toPath(), LinkOption.NOFOLLOW_LINKS)) {
                     "Both final and staging shared test containers exist; preserve both for inspection."
@@ -121,8 +147,10 @@ internal object BackupFixtureDirectoryOwnership {
             return directory
         }
 
-        val abandonedStagingName = reservedStagingName()
-        if (abandonedStagingName != null) {
+        val abandonedStagingRecord = reservedStagingRecord()
+        if (abandonedStagingRecord != null) {
+            val abandonedStagingName = abandonedStagingRecord.first
+            val reservationState = abandonedStagingRecord.second
             val abandonedStaging = File(parent, abandonedStagingName)
             val abandonedPath = abandonedStaging.toPath()
             if (Files.exists(abandonedPath, LinkOption.NOFOLLOW_LINKS)) {
@@ -130,10 +158,16 @@ internal object BackupFixtureDirectoryOwnership {
                     !Files.isSymbolicLink(abandonedPath)
                 ) { "Refusing to reclaim an unsafe interrupted shared-container staging path." }
                 val stagingOwner = File(abandonedStaging, "directory.owner")
-                check(Files.isRegularFile(stagingOwner.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+                val ownerMarkerMatches = Files.isRegularFile(stagingOwner.toPath(), LinkOption.NOFOLLOW_LINKS) &&
                     !Files.isSymbolicLink(stagingOwner.toPath()) &&
                     stagingOwner.readText(Charsets.UTF_8) == ownerValue
-                ) { "Preserving ambiguous staging directory without durable post-mkdir ownership evidence." }
+                check(ownerMarkerMatches || reservationState == "CLEANUP") {
+                    "Preserving ambiguous staging directory without durable post-mkdir ownership evidence."
+                }
+                if (reservationState != "CLEANUP") {
+                    check(ownerMarkerMatches) { "Only an owned staging directory can enter cleanup." }
+                    publishReservationState(abandonedStagingName, "CLEANUP")
+                }
                 deleteTreeWithoutFollowingLinks(abandonedPath)
                 syncDirectory(parent)
             }
@@ -173,6 +207,7 @@ internal object BackupFixtureDirectoryOwnership {
             output.fd.sync()
         }
         syncDirectory(staging)
+        publishReservationState(stagingName, "OWNED")
         check(staging.renameTo(directory)) { "Could not atomically publish shared test container." }
         syncDirectory(parent)
         check(Files.deleteIfExists(reservation.toPath())) { "Could not clear published shared-container reservation." }
