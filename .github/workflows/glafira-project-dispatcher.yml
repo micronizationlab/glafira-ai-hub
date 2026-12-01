@@ -507,7 +507,30 @@ jobs:
           {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"cursor-one"},"nodes":[{"number":2,"state":"OPEN","headRefOid":"h2","baseRefOid":"b2"}]}}}}
           {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":3,"state":"OPEN","headRefOid":"h3","baseRefOid":"b3"}]}}}}
           JSON
-          for invalid_graphql in empty missing-page-info partial-error repeated-cursor; do
+          cat > "$tmp/graphql-invalid-cursor.jsonl" <<'JSON'
+          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":""},"nodes":[{"number":11,"state":"OPEN","headRefOid":"h11","baseRefOid":"b11"}]}}}}
+          JSON
+          cat > "$tmp/graphql-invalid-state.jsonl" <<'JSON'
+          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":12,"state":"CLOSED","headRefOid":"h12","baseRefOid":"b12"}]}}}}
+          JSON
+          cat > "$tmp/graphql-missing-head-identity.jsonl" <<'JSON'
+          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":13,"state":"OPEN","baseRefOid":"b13"}]}}}}
+          JSON
+          cat > "$tmp/graphql-missing-base-identity.jsonl" <<'JSON'
+          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":14,"state":"OPEN","headRefOid":"h14","baseRefOid":""}]}}}}
+          JSON
+          cat > "$tmp/graphql-empty-intermediate-page.jsonl" <<'JSON'
+          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"cursor-empty"},"nodes":[]}}}}
+          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}}
+          JSON
+          cat > "$tmp/graphql-truncated-nonfinal.jsonl" <<'JSON'
+          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"cursor-truncated"},"nodes":[{"number":15,"state":"OPEN","headRefOid":"h15","baseRefOid":"b15"}]}}}}
+          JSON
+          cat > "$tmp/graphql-duplicate-pr-number.jsonl" <<'JSON'
+          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"cursor-duplicate"},"nodes":[{"number":16,"state":"OPEN","headRefOid":"h16a","baseRefOid":"b16"}]}}}}
+          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":16,"state":"OPEN","headRefOid":"h16b","baseRefOid":"b16"}]}}}}
+          JSON
+          for invalid_graphql in empty missing-page-info partial-error repeated-cursor invalid-cursor invalid-state missing-head-identity missing-base-identity empty-intermediate-page truncated-nonfinal duplicate-pr-number; do
             if output="$(GRAPHQL_FIXTURE="$tmp/graphql-$invalid_graphql.jsonl" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub 2>"$tmp/graphql-$invalid_graphql.err")"; then
               echo "invalid GraphQL response '$invalid_graphql' was incorrectly accepted" >&2; exit 1
             else
@@ -516,7 +539,7 @@ jobs:
             [[ -z "$output" ]]
             grep -Fq "GraphQL response validation failed" "$tmp/graphql-$invalid_graphql.err"
           done
-          echo "GraphQL empty documents, missing pagination metadata and partial errors fail closed: PASS"
+          echo "GraphQL empty/partial pages, cursor, PR identity/state, termination and duplicate-number guards fail closed: PASS"
 
           # A later-page GraphQL failure must discard partial stdout and never call REST.
           cat > "$tmp/fake-bin/gh" <<'GH'
