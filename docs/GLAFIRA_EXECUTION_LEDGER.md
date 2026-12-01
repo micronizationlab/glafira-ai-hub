@@ -1050,3 +1050,26 @@ This is a W08-only registration. PR #801 registers Bridge pairing UX only; it do
 - **Acceptance:** complete state/screen/control inventory; no trust based on device name or arbitrary LAN endpoint; SAS and ephemeral QR/manual-code proof are visible only in the controlled owner-approved enrollment flow; no reusable credentials or secrets logged/persisted; distinct paired/connected/offline/pending/revoked states; independent review and owner approval. No live LAN/two-PC acceptance is implied.
 - **Out of scope:** TLS, cryptography, protocol, permissions, runtime, database/schema, Android HTTPS server, Hub authority and security-policy changes.
 - **Lifecycle:** PR #801 merged successfully at `995c143c252fc93454c45c646af18a0657c9235e`; W08 READY → RESERVED is recorded against that exact merge SHA. The future design file remains blocked until a separate exact post-merge Main/path pin is recorded.
+
+
+## Append-only W13 registration — Multi-AI provider refusal attribution — 2026-12-01
+
+### W13 registry extension
+
+| Work Item ID | Registered parent | Step / executable leaf | Owner | Scope | Status | Evidence / next action |
+|---|---|---|---|---|---|---|
+| GLAFIRA-S000-W13 | `1.10.2.1.1.1` | `1.10.2.1.1.1.1` | GLAFIRA (one-time owner authorization) | Explicit provider-refusal attribution and GLAFIRA identity boundary; issue #858 | IN_PROGRESS | Branch `fix/provider-refusal-attribution-20261201`; implementation commits `3800ede39111f5437fa73e629de46a1d9e0179ea`, `90a581c75b6acf7c986c815c9cd3db89f0ef7a22`, `9fc60c29a77a84fbb204a916581548d0eae82322`; no tests/CI or merge |
+
+### GLAFIRA-S000-W13 — detailed reservation and one-time authorization
+
+- **Hierarchy:** `1.10` Multi-AI / specialists → `1.10.2` provider response integrity and attribution → `1.10.2.1` preserve GLAFIRA identity on provider refusal → `1.10.2.1.1` structured refusal classification → `1.10.2.1.1.1` conservative refusal recognition and regression coverage → executable leaf `1.10.2.1.1.1.1`.
+- **Tracker:** issue #858.
+- **Owner authorization:** one-time authorization supplied 2026-12-01 to create the runtime WBS and proceed with this scoped repair. This is separate from the already-merged Multi-AI design reservation #766/#680.
+- **Executor:** GLAFIRA coordinator. **Reviewer:** independent review required before merge.
+- **Branch:** `fix/provider-refusal-attribution-20261201`, created from current `main`.
+- **Exclusive implementation paths:** `app/src/main/java/com/micronizationlab/glafira/AiProviderResult.kt`; `app/src/main/java/com/micronizationlab/glafira/AiProviderClient.kt`; focused tests under `app/src/test/java/com/micronizationlab/glafira/` to be pinned after test-layout inspection.
+- **Scope:** classify explicit first-person provider refusals only when they occur at the beginning of provider output; preserve provider ID and bounded reason; report in Russian that the restriction belongs to the named provider, not GLAFIRA Core.
+- **No-go boundaries:** no automatic retry, provider switching, paid fallback, provider-key changes, billing, wallet, credentials access, or universal safety-policy changes.
+- **Procedure and acceptance:** conservative English/Russian refusal patterns; ordinary negative answers and quoted refusals remain normal content; structured `PROVIDER_REFUSAL` failure with `REJECTED` outcome; Russian provider attribution; regression tests for true positives, false positives and non-refusal errors; exact-head review and validation only when owner reauthorizes checks.
+- **Current implementation evidence:** commits `3800ede39111f5437fa73e629de46a1d9e0179ea` (structured refusal metadata and conservative classifier), `90a581c75b6acf7c986c815c9cd3db89f0ef7a22` (provider boundary uses classifier), and `9fc60c29a77a84fbb204a916581548d0eae82322` (corrected regex word-boundary and sentence extraction).
+- **Status:** IN_PROGRESS, unvalidated. No PR created, no tests/build/CI run, no merge. A reviewable PR and exact-head validation remain future gates; the one-time authorization does not waive them.
