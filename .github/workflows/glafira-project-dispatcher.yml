@@ -107,9 +107,13 @@ jobs:
           pages_file=""
           aggregated_file=""
           cleanup_fetch_files() {
-            [[ -z "$pages_file" ]] || rm -f "$pages_file"
-            [[ -z "$aggregated_file" ]] || rm -f "$aggregated_file"
-            rm -f "$graphql_error" "$validation_error" "$aggregation_error"
+            local path
+            for path in "$pages_file" "$aggregated_file" "$graphql_error" "$validation_error" "$aggregation_error"; do
+              [[ -z "$path" ]] && continue
+              if ! rm -f -- "$path"; then
+                printf 'WARNING: could not remove Dispatcher temporary file %s; continuing cleanup.\\n' "$path" >&2
+              fi
+            done
           }
           pages_file="$(mktemp "$RUNNER_TEMP/glafira-open-prs-pages.XXXXXX")" || {
             echo "UNKNOWN: cannot allocate GraphQL page snapshot." >&2
