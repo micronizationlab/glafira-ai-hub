@@ -613,7 +613,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             var preserve = false
             roots.forEach { root ->
                 if (Files.isSymbolicLink(root.toPath())) preserve = true
-                else if (root.exists()) {
+                else if (existsNoFollowOrFail(root.toPath())) {
                     if (!Files.isDirectory(root.toPath(), LinkOption.NOFOLLOW_LINKS)) preserve = true
                     val rootOwner = fixtureRootOwnerMarker(root)
                     val rootOwnerExists = existsNoFollowOrFail(rootOwner.toPath())
@@ -1863,6 +1863,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             val passphrase = "GLAFIRA-${UUID.randomUUID()}-${UUID.randomUUID()}".toCharArray()
             var expectedTask: GlafiraTask? = null
             var ownsFixture = false
+            var ownsReaderAlias = false
             var primaryFailure: Throwable? = null
 
             try {
@@ -1891,6 +1892,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                         expectedTask = checkNotNull(store.getTask(task.taskId))
                         writeRollbackOwnerMarker(runId)
                         registerFixtureKeyAlias(readerCipher.keyAlias, runId)
+                        ownsReaderAlias = true
                         readerKeyCanary.writeText("reader-key-must-survive-writer-recovery")
                         readerCipher.encrypt(readerKeyCanary, readerKeyCiphertext)
                         assertTrue("Independent reader key must exist before recovery", readerCipher.keyExists())
@@ -1949,8 +1951,10 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 passphrase.fill('\u0000')
                 readerKeyCanary.delete()
                 readerKeyCiphertext.delete()
-                if (readerCipher.keyExists()) readerCipher.deleteKey()
-                clearFixtureKeyAliasOwner(readerCipher.keyAlias, runId)
+                if (ownsReaderAlias) {
+                    if (readerCipher.keyExists()) readerCipher.deleteKey()
+                    clearFixtureKeyAliasOwner(readerCipher.keyAlias, runId)
+                }
                 if (ownsFixture) try {
                     withFixtureLocks {
                         run {
