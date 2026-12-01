@@ -126,7 +126,7 @@ jobs:
             if [[ -r "$error_file" ]]; then
               detail="$(tail -n 3 "$error_file" 2>/dev/null || true)"
             fi
-            printf '%s' "$detail" | tr '\n' ' ' | sed -E 's/(gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_-]{20,}|[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+[-A-Za-z0-9._~+\/]*[A-Za-z0-9_~+\/-])={0,}/[REDACTED]/g; s/[[:space:]]+$//' || true
+            printf '%s' "$detail" | tr '\n' ' ' | sed -E 's/(gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_-]{20,}|[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+[-A-Za-z0-9._~+\/]*[A-Za-z0-9_~+\/-])={0,}/[REDACTED]/g; s/[[:space:]]+$//' | cut -c1-700 || true
           }
 
           fetch_graphql_pages() {
@@ -305,8 +305,12 @@ jobs:
             else
               jq_status=$?
               graphql_detail="$(redacted_detail "$validation_error")"
-              printf 'UNKNOWN: GraphQL response validation failed (jq exit %s); REST offset fallback is disabled. %s\n' \
-                "$jq_status" "${graphql_detail:-jq rejected the GraphQL response without stderr.}" >&2
+              transport_detail="$(redacted_detail "$graphql_error")"
+              if [[ -z "$graphql_detail$transport_detail" ]]; then
+                graphql_detail="jq rejected the GraphQL response without stderr."
+              fi
+              printf 'UNKNOWN: GraphQL response validation failed (jq exit %s); REST offset fallback is disabled. validation: %s; transport: %s\n' \
+                "$jq_status" "${graphql_detail:-No jq validation stderr was captured.}" "${transport_detail:-No GraphQL transport warning was captured.}" >&2
               exit 1
             fi
           else
