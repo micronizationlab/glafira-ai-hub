@@ -507,7 +507,7 @@ jobs:
             local probe_script="$2"
             local probe_status=0
             if bash -e -E -O inherit_errexit -o pipefail -c '
-              trap '\''status=$?; printf "Probe command failed (exit %s): %s\\n" "$status" "$BASH_COMMAND" >&2'\'' ERR
+              trap '\''status=$?; printf "Probe command failed (exit %s): %s\n" "$status" "$BASH_COMMAND" >&2'\'' ERR
               source /dev/stdin
             ' <<< "$probe_script"; then
               return 0
@@ -727,9 +727,9 @@ jobs:
           set -euo pipefail
           if [[ "$1" == "api" && "$2" == "graphql" ]]; then
             if [[ "$*" == *"object(oid:"* ]]; then
-              printf '%s\\n' '{"data":{"repository":{"object":{"oid":"tuple-head","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"__typename":"StatusContext","context":"a:b","state":"SUCCESS","targetUrl":"c"},{"__typename":"StatusContext","context":"a","state":"SUCCESS","targetUrl":"b:c"}]}}}}}}'
+              printf '%s\n' '{"data":{"repository":{"object":{"oid":"tuple-head","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"__typename":"StatusContext","context":"a:b","state":"SUCCESS","targetUrl":"c"},{"__typename":"StatusContext","context":"a","state":"SUCCESS","targetUrl":"b:c"}]}}}}}}'
             else
-              printf '%s\\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":12,"state":"OPEN","title":"tuple identities","headRefName":"tuple","headRefOid":"tuple-head","baseRefOid":"tuple-base","isDraft":false,"url":"https://example.test/12"}]}}}}'
+              printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":12,"state":"OPEN","title":"tuple identities","headRefName":"tuple","headRefOid":"tuple-head","baseRefOid":"tuple-base","isDraft":false,"url":"https://example.test/12"}]}}}}'
             fi
             exit 0
           fi
