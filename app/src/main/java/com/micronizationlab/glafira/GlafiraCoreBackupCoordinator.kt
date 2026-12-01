@@ -167,6 +167,9 @@ class GlafiraCoreBackupCoordinator internal constructor(
         } finally {
             try {
                 cleanupPortableSnapshotPreservingUnexpected()
+                check(Files.notExists(directory.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                    "Каталог переносимого снимка содержит посторонние данные; резервная копия не считается успешной."
+                }
             } catch (cleanupFailure: Exception) {
                 val primary = primaryFailure
                 if (primary != null) {
@@ -319,7 +322,9 @@ class GlafiraCoreBackupCoordinator internal constructor(
             if (Files.exists(snapshotDirectory, LinkOption.NOFOLLOW_LINKS)) {
                 throw IOException("В каталоге переносимого снимка остались неизвестные данные; Core заблокирован.")
             }
-            return false
+            // This path has already completed the portable-snapshot cleanup above.
+            // Tell the caller not to repeat the same directory fsync in its fallback.
+            return true
         }
         requireSafeJournalEntry(safetyArchive, required = true)
         requireSafeJournalEntry(safetyDatabase, required = true)
@@ -412,6 +417,19 @@ class GlafiraCoreBackupCoordinator internal constructor(
         rollbackCipher.deleteKey()
         check(!marker.exists() || marker.delete()) {
             "Не удалось удалить маркер восстановления; маркер завершения сохранён."
+        }
+        // Remove known publication temporaries while the durable commit marker still
+        // makes recovery unambiguous. A crash must never leave temp-only journal state.
+        listOf(
+            File(journal, "$COMMITTED_MARKER.tmp"),
+            File(journal, "$COMMITTED_MARKER.republish.tmp")
+        ).forEach { temporary ->
+            requireSafeJournalEntry(temporary)
+            if (Files.exists(temporary.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                check(Files.deleteIfExists(temporary.toPath())) {
+                    "Не удалось удалить временный маркер завершения восстановления."
+                }
+            }
         }
         syncDirectory(journal)
         check(committedMarker.delete()) { "Не удалось удалить маркер завершения восстановления." }
@@ -584,7 +602,7 @@ class GlafiraCoreBackupCoordinator internal constructor(
             val stale = app.cacheDir.listFiles {
                 it.name.startsWith("glafira-rollback-recovery-") && it.name.endsWith(".tmp")
             } ?: return true
-            if (stale.any { Files.exists(it.toPath(), LinkOption.NOFOLLOW_LINKS) }) return true
+            if (stale.any { !Files.notExists(it.toPath(), LinkOption.NOFOLLOW_LINKS) }) return true
             if (BackupArchive.hasRestoreReplacementTemps(app)) return true
             val snapshot = File(app.filesDir, ".glafira-core-snapshot").toPath()
             if (Files.exists(snapshot, LinkOption.NOFOLLOW_LINKS)) return true
