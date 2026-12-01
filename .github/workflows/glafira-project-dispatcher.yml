@@ -66,7 +66,7 @@ jobs:
             url="$(jq -r '.url // ""' <<< "$pr")"
             checks="$(jq -c '[.statusCheckRollup[]? | select(((.name // .context // "") | contains("PR metadata edit")) | not)]' <<< "$pr")"
             if [[ "$(jq 'length' <<< "$checks")" -gt 0 ]]; then
-              ci="HEAD-ONLY / BASE NOT VERIFIED: $(jq -r 'map("\(.name // .context // "check"): \(.status // .state // "unknown")/\(.conclusion // "pending") ([check](\(.detailsUrl // .targetUrl // "")))") | join("<br>")' <<< "$checks")"
+              ci="HEAD-ONLY / BASE NOT VERIFIED: $(jq -r 'map(((.name // .context // "check") | gsub("[^[:alnum:] _.,:;!?/-]"; " ")) + ": " + ((.status // .state // "unknown") | gsub("[^[:alnum:] _.,:;!?/-]"; " ")) + "/" + ((.conclusion // "pending") | gsub("[^[:alnum:] _.,:;!?/-]"; " "))) | join("; ")' <<< "$checks")"
             elif ! jq -e 'type == "array"' >/dev/null 2>&1 <<< "$runs"; then
               ci="UNKNOWN / ACTIONS API UNAVAILABLE"
             else
