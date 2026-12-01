@@ -2257,6 +2257,32 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
+    fun supportedPendingMarkerSymlinkIsRejectedAndPreserved() = runBlocking {
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal").apply { check(mkdirs()) }
+        val pending = File(journal, "restore.pending")
+        val missingTarget = File(context.cacheDir, "missing-pending-marker-target-$testRunId")
+        val rollbackTemp = File(context.cacheDir, "glafira-rollback-recovery-pending-link-$testRunId.tmp")
+            .apply { writeText("temp-must-survive") }
+        val passphrase = "supported-pending-symlink".toCharArray()
+        try {
+            File(journal, "database.db").writeText("encrypted-fixture-placeholder")
+            File(journal, "files.glb").writeText("encrypted-fixture-placeholder")
+            Files.createSymbolicLink(pending.toPath(), missingTarget.toPath())
+            assertTrue(GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
+            assertThrows(IllegalArgumentException::class.java) {
+                isolatedCoordinator().recover(passphrase)
+            }
+            assertTrue("Supported pending marker symlink remains evidence", Files.isSymbolicLink(pending.toPath()))
+            assertEquals("temp-must-survive", rollbackTemp.readText())
+        } finally {
+            passphrase.fill(0.toChar())
+            Files.deleteIfExists(rollbackTemp.toPath())
+            if (Files.isSymbolicLink(pending.toPath())) Files.delete(pending.toPath())
+            if (journal.exists()) check(journal.deleteRecursively())
+        }
+    }
+
+    @Test
     fun unsupportedPendingMarkerDoesNotDeleteStaleRollbackTemp() = runBlocking {
         val journal = File(context.noBackupFilesDir, "glafira-restore-journal").apply { check(mkdirs()) }
         File(journal, "restore.pending").writeText("UNSUPPORTED_ROLLBACK_VERSION")
