@@ -50,8 +50,10 @@ jobs:
                   ($path != ".github/workflows/java-format-check.yml"
                    and ($path != "" or $name != "GLAFIRA Java Format Check"))
                   or (
-                    (($run.displayTitle // "") | type) == "string"
-                    and (($run.displayTitle // "") | startswith("VALIDATION - Java format"))
+                    if (($run.displayTitle // null) | type) == "string"
+                    then (($run.displayTitle // "") | startswith("VALIDATION - Java format"))
+                    else false
+                    end
                   )
                 )
                )
@@ -108,7 +110,7 @@ jobs:
               if .status == "queued" then "QUEUED"
               elif .status == "in_progress" then "IN_PROGRESS"
               elif .status == "completed" then "COMPLETED/" + (.conclusion // "UNKNOWN")
-              elif ([ "waiting", "requested", "pending" ] | index(.status)) != null then "PENDING/" + .status
+              elif .status == "waiting" or .status == "requested" or .status == "pending" then "PENDING/" + .status
               else "UNKNOWN/" + (.status // "missing") end;
             def matching_status($matching; $history_available):
               if ($history_available | not) then "UNKNOWN / ACTIONS API UNAVAILABLE"
