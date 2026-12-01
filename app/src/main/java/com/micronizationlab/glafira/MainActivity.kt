@@ -125,10 +125,11 @@ fun App() {
             Column(Modifier.fillMaxSize().background(Bg).padding(16.dp).verticalScroll(androidx.compose.foundation.rememberScrollState())) {
                 Text("Восстановление было прервано", color = Red, fontSize = 20.sp)
                 Text("Введите пароль прерванного восстановления и выполните откат ниже. Рабочие данные и отправка задач заблокированы до завершения отката.", color = Tx)
-                BackupSettingsSection()
+                // Keep the explicit recovery-state action visible before the detailed form.
                 Button(onClick = { needsRecovery = GlafiraCoreBackupCoordinator.hasInterruptedRestore(context) }) {
                     Text("ПРОВЕРИТЬ И ПРОДОЛЖИТЬ")
                 }
+                BackupSettingsSection()
             }
         }
     } else WorkspaceApp()

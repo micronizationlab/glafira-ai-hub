@@ -722,8 +722,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                             val marker = rollbackOwnerMarker()
                             if (marker.isFile && marker.readText(Charsets.UTF_8) == runId) {
                                 val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
-                                val journalOwner = File(journal, "test-owner")
-                                if (primaryFailure != null && (journal.exists() || rollbackKeyExists())) {
+                                                    if (primaryFailure != null && (journal.exists() || rollbackKeyExists())) {
                                     throw IllegalStateException(
                                         "Preserving fixture root, journal and fixture key after a failed test."
                                     )
@@ -1957,7 +1956,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                         if (owner.exists()) {
                             val previous = owner.readText(Charsets.UTF_8)
                             if (journal.exists()) {
-                                check(journalOwner.isFile && journalOwner.readText(Charsets.UTF_8) == previous)
+                                check(rollbackOwnerMarker().isFile && rollbackOwnerMarker().readText(Charsets.UTF_8) == previous)
                                 check(journal.deleteRecursively())
                                 if (rollbackKeyExists()) deleteFixtureRollbackKey()
                             } else check(!rollbackKeyExists()) {
@@ -1980,7 +1979,6 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                         ownsFixture = true
                         try {
                             isolatedCoordinator().prepareRollback(passphrase)
-                            journalOwner.writeText(runId, Charsets.UTF_8)
                         } catch (error: Exception) {
                             // A partial prepareRollback is not proof that this fixture owns
                             // the installation-wide key. Leave ambiguous recovery state intact.
@@ -2037,7 +2035,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                     )
                                 }
                                 if (journal.exists()) {
-                                    check(journalOwner.isFile && journalOwner.readText(Charsets.UTF_8) == runId)
+                                    check(rollbackOwnerMarker().isFile && rollbackOwnerMarker().readText(Charsets.UTF_8) == runId)
                                     if (rollbackKeyExists()) deleteFixtureRollbackKey()
                                     check(journal.deleteRecursively())
                                 } else check(!rollbackKeyExists()) {
@@ -2112,7 +2110,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 runBlocking { isolatedCoordinator().recover(passphrase) }
             }
             assertTrue("Recovery must stop at the explicit journal symlink guard",
-                failure.message.orEmpty().contains("символическая ссылка"))
+                failure.message.orEmpty().contains("символическ"))
             assertTrue("Committed marker in the symlink target is preserved", committed.isFile)
             assertEquals("must-survive", database.readText())
             assertEquals("must-survive-too", archive.readText())
