@@ -179,7 +179,9 @@ jobs:
                     {
                       number, title, headRefName, headRefOid, baseRefOid, isDraft, url,
                       statusCheckRollup: [
-                        (.headRef.target.statusCheckRollup // .statusCheckRollup).contexts.nodes[]? |
+                        (if .headRef.target.oid == null then .statusCheckRollup.contexts.nodes[]?
+                         elif .headRef.target.oid == .headRefOid then .headRef.target.statusCheckRollup.contexts.nodes[]?
+                         else empty end) |
                         {
                           name: (.name // .context // "check"),
                           status: (.status // .state // "unknown"),
@@ -368,7 +370,7 @@ jobs:
           fi
           [[ -f "$latest_tmp" && ! -L "$latest_tmp" ]] ||
             { echo "UNKNOWN: second PR snapshot staging output is not a regular file." >&2; exit 1; }
-          mv -n -- "$latest_tmp" "$latest_file" ||
+          mv -nT -- "$latest_tmp" "$latest_file" ||
             { echo "UNKNOWN: could not atomically publish the second PR snapshot." >&2; exit 1; }
           [[ ! -e "$latest_tmp" && -f "$latest_file" && ! -L "$latest_file" ]] ||
             { echo "UNKNOWN: second PR snapshot destination changed during publication." >&2; exit 1; }
@@ -465,13 +467,7 @@ jobs:
             fi
             case "$final_comparison_status" in
               0) final_note="PR inventory remained stable during Actions history retrieval." ;;
-              1)
-                if [[ "$latest_count" -eq 0 && "$final_count" -gt 0 ]]; then
-                  final_note="PRs appeared after the initially empty inventory; fetching their Actions history and confirming a second stable snapshot."
-                else
-                  fail "PR identity changed during Actions history retrieval; the fetched Actions history may be stale. Current identity is UNKNOWN."
-                fi
-                ;;
+              1) fail "PR identity changed during Actions history retrieval; the fetched Actions history may be stale. Current identity is UNKNOWN." ;;
               *) fail "Final PR inventory comparison failed (exit $final_comparison_status)." ;;
             esac
           else
@@ -482,30 +478,7 @@ jobs:
             final_note="Actions history was not needed; using the reconciled full-membership snapshot."
           fi
 
-          # The final refresh can lose a previously usable check rollup without
-          # changing PR identity. If history was not fetched for the reconciled
-          # snapshot, fetch it now for the exact final snapshot before rendering.
-          if [[ "$final_count" -gt 0 ]]; then
-            final_before_late_history="$report_tmp/open-prs.before-late-history.json"
-            cp "$final" "$final_before_late_history" || fail "Cannot preserve the pre-history PR snapshot."
-            needs_late_history="$(jq -r 'any(.[]; ([.statusCheckRollup[]? | select(((.name // .context // "") | contains("PR metadata edit")) | not)] | length) == 0)' "$final")" ||
-              fail "Final PR history requirement could not be evaluated."
-            if [[ "$needs_late_history" == "true" && "$history_fetched" != "true" ]]; then
-              if ! bash "$RUNNER_TEMP/fetch-workflow-runs.sh" "$repo" > "$runs"; then
-                fail "Actions run inventory fetch failed for the final PR snapshot without usable check rollups; no incomplete status is reported as passing."
-              fi
-              history_fetched=true
-              : > "$final" || fail "Cannot reopen final PR snapshot '$final'."
-              if ! bash "$RUNNER_TEMP/fetch-open-prs.sh" "$repo" > "$final"; then
-                fail "Final PR inventory refresh after late Actions history retrieval failed."
-              fi
-              if ! bash "$RUNNER_TEMP/compare-pr-inventory.sh" "$final_before_late_history" "$final"; then
-                fail "PR identity changed during late Actions history retrieval; current identity is UNKNOWN."
-              fi
-            fi
-          fi
-          if ! final_count="$(jq -er 'length' "$final")"; then
-            fail "Final PR inventory count after late history retrieval could not be computed; current identity is UNKNOWN."
+          # The reconciled membership snapshot remains authoritative when history is not required.
           fi
           if [[ "$final_count" -eq 0 ]]; then
             {
@@ -640,7 +613,7 @@ jobs:
             [[ "$4" == "-f" && "$5" == query=* ]] || exit 90
             [[ "$5" == *"pageInfo"* && "$5" == *"endCursor"* ]] || exit 91
             cat <<'JSON'
-          {"data":{"repository":{"pullRequests":{"totalCount":2,"pageInfo":{"hasNextPage":true,"endCursor":"cursor-page-2"},"nodes":[{"number":1,"title":"one","headRefName":"a","headRefOid":"h1","baseRefOid":"b1","isDraft":false,"url":"https://example.test/1","headRef":{"target":{"oid":"h1","statusCheckRollup":{"contexts":{"nodes":[{"__typename":"CheckRun","name":"Android CI","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check"}]}}}}}]}}}}
+          {"data":{"repository":{"pullRequests":{"totalCount":2,"pageInfo":{"hasNextPage":true,"endCursor":"cursor-page-2"},"nodes":[{"number":1,"title":"one","headRefName":"a","headRefOid":"h1","baseRefOid":"b1","isDraft":false,"url":"https://example.test/1","headRef":{"target":{"oid":"head-rollup","statusCheckRollup":{"contexts":{"nodes":[{"__typename":"CheckRun","name":"Android CI","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check"}]}}}}}]}}}}
           JSON
             exit 0
           elif [[ "$1" == "api" && "$2" == "graphql" && "$3" == "-f" ]]; then
@@ -692,7 +665,7 @@ jobs:
           scan_counter="$CALL_LOG.scan-count"
           boundary_counter="$CALL_LOG.boundary-count"
           if [[ "$1" == "api" && "$2" == "graphql" && "$3" == "--paginate" ]]; then
-            [[ "$4" == "-f" && "$5" == query=* && "$5" == *"pageInfo"* && "$5" == *"headRef { target"* && "$5" == *"... on Commit"* ]] || exit 90
+            [[ "$4" == "-f" && "$5" == query=* && "$5" == *"pageInfo"* && "$5" == *"headRef { target"* && "$5" == *"... on Commit"* && "$5" == *"statusCheckRollup"* ]] || exit 90
             count="$(cat "$scan_counter" 2>/dev/null || printf '0')"
             count=$((count + 1))
             printf '%s\n' "$count" > "$scan_counter"
