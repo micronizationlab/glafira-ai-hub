@@ -1846,6 +1846,32 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
+    fun recoveryRejectsDanglingCommittedMarkerBeforeCleaningRollbackTemps() = runBlocking {
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal").apply { check(mkdirs()) }
+        val missingTarget = File(context.cacheDir, "missing-committed-marker-target-$testRunId")
+        val committed = File(journal, "restore.committed")
+        val rollbackTemp = File(context.cacheDir, "glafira-rollback-recovery-$testRunId.tmp")
+            .apply { writeText("rollback-temp-must-survive") }
+        val passphrase = "dangling-committed-marker".toCharArray()
+        try {
+            Files.createSymbolicLink(committed.toPath(), missingTarget.toPath())
+            assertThrows(IllegalArgumentException::class.java) {
+                runBlocking { isolatedCoordinator().recover(passphrase) }
+            }
+            assertTrue(
+                "A dangling committed marker must be rejected before stale rollback temps are cleaned",
+                rollbackTemp.isFile
+            )
+            assertEquals("rollback-temp-must-survive", rollbackTemp.readText())
+        } finally {
+            if (Files.isSymbolicLink(committed.toPath())) Files.delete(committed.toPath())
+            if (journal.exists()) check(journal.delete())
+            check(rollbackTemp.delete())
+            passphrase.fill(0.toChar())
+        }
+    }
+
+    @Test
     fun committedCleanupFsyncsFilesDirectoryOnlyOnceAcrossRecoveryRetry() = runBlocking {
         val journal = File(context.noBackupFilesDir, "glafira-restore-journal").apply { check(mkdirs()) }
         val pending = File(journal, "restore.pending").apply { writeText("GLAFIRA_RESTORE_ROLLBACK_V3") }
