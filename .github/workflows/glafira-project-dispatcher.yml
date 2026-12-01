@@ -157,13 +157,18 @@ jobs:
             boundary_error="$tmp/boundary-error-$attempt.log"
 
             if pages="$("$gh_bin" api graphql --paginate -f query="$query" 2>"$graphql_error")"; then
-              if jq -s -e '
+              if ! exec {validation_fd}>"$validation_error"; then
+              printf 'UNKNOWN: cannot open GraphQL response validation diagnostic log; jq was not run.\\n' >&2
+              exit 1
+            fi
+            if jq -s -e '
                 length > 0
                 and all(.[]; (.data.repository.pullRequests.nodes | type) == "array"
                   and .data.repository.pullRequests.pageInfo != null
                   and (.data.repository.pullRequests.totalCount | type) == "number")
                 and (.[-1].data.repository.pullRequests.pageInfo.hasNextPage == false)
-              ' >/dev/null 2>"$validation_error" <<< "$pages"; then
+              ' >/dev/null 2>&"$validation_fd" <<< "$pages"; then
+              exec {validation_fd}>&-
                 if jq -s -e '
                   . as $pages
                   | ($pages[0].data.repository.pullRequests.totalCount) as $total
@@ -201,6 +206,10 @@ jobs:
                     fi
                     if boundary="$("$gh_bin" api graphql -f query="$boundary_query" 2>"$boundary_error")"; then
                       boundary_validation_error="$tmp/boundary-validation-$attempt.log"
+                      if ! exec {boundary_validation_fd}>"$boundary_validation_error"; then
+                        printf 'UNKNOWN: cannot open GraphQL boundary validation diagnostic log; jq was not run.\\n' >&2
+                        exit 1
+                      fi
                       if jq -s -e --argjson total "$expected_total" --argjson boundary "$expected_boundary" '
                         length == 1
                         and .[0].data.repository.pullRequests.totalCount == $total
@@ -214,11 +223,13 @@ jobs:
                             and .[0].data.repository.pullRequests.nodes[0].number == $boundary
                           end
                         )
-                      ' >/dev/null 2>"$boundary_validation_error" <<< "$boundary"; then
+                      ' >/dev/null 2>&"$boundary_validation_fd" <<< "$boundary"; then
+                        exec {boundary_validation_fd}>&-
                         cat "$projection_file"
                         exit 0
                       else
                         boundary_validation_status=$?
+                        exec {boundary_validation_fd}>&-
                         if [[ "$boundary_validation_status" -ne 1 ]]; then
                           boundary_validation_detail="$(redact_diagnostic "$boundary_validation_error")"
                           printf 'UNKNOWN: GraphQL open-PR boundary response validation failed (jq exit %s). %s\n' \
@@ -251,9 +262,10 @@ jobs:
                     "$count_status" "${count_detail:-Inventory counts changed or did not match the returned nodes.}" >&2
                   exit 1
                 fi
-              else
-                validation_status=$?
-                validation_detail="$(redact_diagnostic "$validation_error")"
+            else
+              validation_status=$?
+              exec {validation_fd}>&-
+              validation_detail="$(redact_diagnostic "$validation_error")"
                 printf 'UNKNOWN: GraphQL open-PR response failed schema/completeness validation (jq exit %s). %s\n' \
                   "$validation_status" "${validation_detail:-No jq validation stderr was captured.}" >&2
                 exit 1
