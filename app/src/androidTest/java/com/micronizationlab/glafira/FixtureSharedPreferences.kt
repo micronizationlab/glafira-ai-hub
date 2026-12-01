@@ -491,7 +491,7 @@ internal class FixtureSharedPreferences(
             syncDirectoryOnDisk(parent)
             true
         } catch (_: Exception) {
-            if (transactionPrepared) {
+            if (transactionPrepared || Files.exists(journal.toPath(), LinkOption.NOFOLLOW_LINKS)) {
                 // If immediate rollback itself fails, PREPARED remains durable and the
                 // constructor will complete recovery before exposing values to readers.
                 runCatching { recoverInterruptedPublication(parent) }
