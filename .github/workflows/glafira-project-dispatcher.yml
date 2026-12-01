@@ -123,14 +123,14 @@ jobs:
               validation_status=$?
               validation_detail="$(tail -n 3 "$graphql_validation_error" 2>/dev/null | tr '\n' ' ' | sed -E 's/(gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_-]{20,}|[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+[^[:space:]]+)/[REDACTED]/g')"
               printf 'UNKNOWN: GraphQL response validation failed (jq exit %s); REST offset fallback is disabled. %s\n' \
-                "$validation_status" "\${validation_detail:-No jq validation diagnostic was captured.}" >&2
+                "$validation_status" "${validation_detail:-No jq validation diagnostic was captured.}" >&2
               exit 1
             fi
           else
             graphql_status=$?
             graphql_detail="$(tail -n 3 "$graphql_error" 2>/dev/null | tr '\n' ' ' | sed -E 's/(gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_-]{20,}|[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+[^[:space:]]+)/[REDACTED]/g')"
             printf 'UNKNOWN: GraphQL cursor-based open-PR inventory unavailable (gh exit %s); REST offset fallback is disabled. %s\n' \
-              "$graphql_status" "\${graphql_detail:-No GraphQL stderr was captured.}" >&2
+              "$graphql_status" "${graphql_detail:-No GraphQL stderr was captured.}" >&2
             exit 1
           fi
           FETCH
