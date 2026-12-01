@@ -196,8 +196,9 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     private fun releaseFixtureLifetimeLock() {
-        fixtureLifetimeLease?.close()
+        val lease = fixtureLifetimeLease
         fixtureLifetimeLease = null
+        lease?.close()
     }
 
     private fun isolatedCoordinator() =
@@ -241,7 +242,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         private val files = File(root, "files").apply { mkdirs() }
         private val noBackup = File(root, "no-backup").apply { mkdirs() }
         private val cache = File(root, "cache").apply { mkdirs() }
-        private val sharedPreferencesDirectory = File(root, "shared_prefs").apply { mkdirs() }
+        private val sharedPreferencesDirectory = File(root, "shared_prefs")
         private val preferences = linkedMapOf<String, FixtureSharedPreferences>()
         fun fixturePreferenceFile(name: String): File =
             fixturePreferenceFile(sharedPreferencesDirectory, name)
@@ -1051,7 +1052,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val marker = rollbackOwnerMarker(runId)
         assertFalse(marker.exists())
         assertThrows(IOException::class.java) {
-            writeRollbackOwnerMarker(runId) { throw IOException("injected before atomic publish") }
+            writeRollbackOwnerMarker(runId, beforePublish = { throw IOException("injected before atomic publish") })
         }
         assertFalse(marker.exists())
         assertTrue(marker.parentFile?.listFiles { file -> file.name.startsWith(".${marker.name}.") }?.isEmpty() != false)
