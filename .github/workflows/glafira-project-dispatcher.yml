@@ -348,30 +348,6 @@ jobs:
               normalized_prs_file=""
               pr_rows_file=""
               exit 0
-            else
-              jq_status=$?
-              response_detail="$(jq -r -s '[.[].errors[]?.message?] | map(select(type == "string")) | join("; ") | .[0:2000]' "$pages_file" 2>/dev/null || true)"
-              validation_detail="$(tail -n 3 "$graphql_validation_error" 2>/dev/null || true)"
-              transport_detail="$(tail -n 3 "$graphql_error" 2>/dev/null || true)"
-              response_safe="$(redact_detail "$response_detail" 700)"
-              validation_safe="$(redact_detail "$validation_detail" 700)"
-              transport_safe="$(redact_detail "$transport_detail" 600)"
-              if [[ -z "$response_safe$validation_safe$transport_safe" ]]; then
-                graphql_detail="jq rejected the GraphQL response without a diagnostic."
-              else
-                graphql_detail="response: $response_safe; validation: $validation_safe; transport: $transport_safe"
-              fi
-              echo "UNKNOWN: GraphQL response validation failed; jq exit $jq_status; REST offset fallback is disabled. $graphql_detail" >&2
-              exit 1
-            fi
-          else
-            gh_status=$?
-            transport_detail="$(tail -n 3 "$graphql_error" 2>/dev/null || true)"
-            graphql_detail="$(redact_detail "$transport_detail")"
-            if [[ -z "$graphql_detail" ]]; then graphql_detail="No GraphQL stderr was captured."; fi
-            echo "UNKNOWN: GraphQL cursor-based open-PR request failed; gh exit $gh_status; REST offset fallback is disabled. $graphql_detail" >&2
-            exit 1
-          fi
           FETCH
           cat > "$RUNNER_TEMP/fetch-workflow-runs.sh" <<'RUNS'
           #!/usr/bin/env bash
@@ -651,9 +627,9 @@ jobs:
               exit 24
             fi
             if [[ "$*" == *"endCursor=cursor-one"* ]]; then
-              printf '%s\\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":"cursor-two"},"nodes":[{"number":2,"state":"OPEN","title":"two","headRefName":"b","headRefOid":"h2","baseRefOid":"b2","isDraft":true,"url":"https://example.test/2"}]}}}}'
+              printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":"cursor-two"},"nodes":[{"number":2,"state":"OPEN","title":"two","headRefName":"b","headRefOid":"h2","baseRefOid":"b2","isDraft":true,"url":"https://example.test/2"}]}}}}'
             else
-              printf '%s\\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"cursor-one"},"nodes":[{"number":1,"state":"OPEN","title":"one","headRefName":"a","headRefOid":"h1","baseRefOid":"b1","isDraft":false,"url":"https://example.test/1"}]}}}}'
+              printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"cursor-one"},"nodes":[{"number":1,"state":"OPEN","title":"one","headRefName":"a","headRefOid":"h1","baseRefOid":"b1","isDraft":false,"url":"https://example.test/1"}]}}}}'
             fi
             exit 0
           fi
