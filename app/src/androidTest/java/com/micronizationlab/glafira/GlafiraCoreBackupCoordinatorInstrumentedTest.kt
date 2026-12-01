@@ -861,7 +861,14 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val passphrase = "GLAFIRA-failed-restore-plaintext".toCharArray()
         val archive = coordinator.create(passphrase)
         val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
-        val snapshotDirectory = File(context.filesDir, ".glafira-core-snapshot")
+        val snapshotDirectory = File(context.filesDir, ".glafira-core-snapshot").apply { check(mkdir()) }
+        val export = File(context.filesDir, GlafiraPortableCoreSnapshot.PATH).apply {
+            parentFile?.mkdirs()
+            writeText("recognized plaintext export")
+        }
+        val unknown = File(snapshotDirectory, "owner-inspection-data.bin").apply {
+            writeText("preserve across restore and rollback failure")
+        }
         try {
             withOwnedRollbackKey {
                 fixtureRuntimeHooks.failPauseForRestoreCount = 2
@@ -870,7 +877,11 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 }
                 assertTrue("The rollback failure remains attached to the original restore failure",
                     failure.suppressed.any { it is IllegalStateException })
-                assertFalse("Failed restore must not leave its plaintext snapshot directory", snapshotDirectory.exists())
+                assertFalse("Failed restore removes only the recognized plaintext export", export.exists())
+                assertTrue("Unexpected owner data survives the failed restore and rollback", unknown.isFile)
+                assertEquals("Unexpected owner data remains byte-for-byte intact",
+                    "preserve across restore and rollback failure", unknown.readText())
+                assertTrue("Unknown sibling keeps its containing directory for owner inspection", snapshotDirectory.isDirectory)
                 assertTrue("Rollback journal remains available for owner recovery", File(journal, "restore.pending").isFile)
                 assertTrue("Original Core task remains present after failed restore",
                     store.getTask("restore-failure-existing-task") != null)
@@ -883,6 +894,9 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         } finally {
             fixtureRuntimeHooks.failPauseForRestoreCount = 0
             archive.delete()
+            export.delete()
+            unknown.delete()
+            snapshotDirectory.delete()
             passphrase.fill(0.toChar())
         }
     }
@@ -1572,7 +1586,9 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 assertEquals("Neither failed marker sync is counted as complete", 0,
                     fixtureRuntimeHooks.committedMarkerSyncCompletedCalls)
                 assertTrue("Unconfirmed commit marker remains for later recovery", File(journal, "restore.committed").isFile)
-                assertTrue("Rollback evidence remains until a later re-sync", File(journal, "database.db").isFile)
+                assertTrue("Rollback archive remains until a later re-sync", File(journal, "files.glb").isFile)
+                assertTrue("Pending marker remains until a later re-sync", File(journal, "restore.pending").isFile)
+                assertTrue("Rollback database remains until a later re-sync", File(journal, "database.db").isFile)
                 fixtureRuntimeHooks.failCommittedMarkerSyncCount = 0
                 isolatedCoordinator().recover(passphrase)
                 assertEquals(
