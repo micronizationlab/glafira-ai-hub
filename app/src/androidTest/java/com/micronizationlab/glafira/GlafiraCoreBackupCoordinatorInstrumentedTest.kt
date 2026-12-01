@@ -507,7 +507,9 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         journal: File,
         runId: String,
         afterJournalDeletion: () -> Unit = {},
-        syncParentDirectory: (File) -> Unit = ::syncMarkerDirectory
+        syncParentDirectory: (File) -> Unit = ::syncMarkerDirectory,
+        fixtureOwnerRunId: String = runId,
+        additionalAllowedNames: Set<String> = emptySet()
     ) {
         check(fixtureLifetimeFileLock?.isValid == true) {
             "Rollback-journal cleanup requires the fixture lifetime lock."
@@ -530,7 +532,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         check(Files.isDirectory(expectedJournal, LinkOption.NOFOLLOW_LINKS)) {
             "Refusing to delete a missing or linked rollback journal."
         }
-        checkFixtureRootOwnership(runId, testRoot)
+        checkFixtureRootOwnership(fixtureOwnerRunId, testRoot)
         val ownerMarker = rollbackOwnerMarker()
         check(Files.isRegularFile(ownerMarker.toPath(), LinkOption.NOFOLLOW_LINKS)) {
             "Refusing to delete a rollback journal without an external owner marker."
@@ -555,7 +557,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                     val fixtureOwnerRecord = Channels.newInputStream(fixtureOwnerChannel)
                         .bufferedReader(Charsets.UTF_8).use { it.readText() }
                     val expectedAlias = "glafira_test_rollback_" + runId.replace("-", "")
-                    check(fixtureOwnerRecord == "$runId\n$expectedAlias") {
+                    check(fixtureOwnerRecord == "$fixtureOwnerRunId\n$expectedAlias") {
                         "Opened fixture directory does not carry this run's owner proof."
                     }
                     fixture.newDirectoryStream(dataRoot.fileSystem.getPath("no-backup"), LinkOption.NOFOLLOW_LINKS).use { noBackup ->
