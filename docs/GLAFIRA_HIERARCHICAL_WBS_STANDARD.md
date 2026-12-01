@@ -232,9 +232,10 @@ For both leaves, the owner is the priority/override authority; GLAFIRA is the op
 - `1.11.1.1.6` — Windows Desktop / Hub workspace UX task.
 - `1.11.1.1.6.1` — subtask: information architecture and screen inventory.
 - `1.11.1.1.6.1.1` — executable design deliverable: `docs/design/WINDOWS_DESKTOP_HUB_UX.md`; Work Item `GLAFIRA-S000-W03`; issue #674 / umbrella #672.
-- This is an explicitly owner-approved cross-step DESIGN fallback task, not a Program 150 implementation step. It may be assigned only when the source lane has no eligible equal- or higher-priority ready work; its source lane's original status remains unchanged. Current source lane #123 is OPEN and READY AFTER the governance/WBS reservation gate, so W03 is NOT ACTIVE / NOT ASSIGNED and no design branch/draft is authorized yet. Re-evaluate only after a concrete blocker and complete ready-work scan are recorded on issue #674.
-- The six-component subtask is not itself an executable leaf. The seven-component ID above is the only executable reservation target. Drafting requires a separate pre-edit implementation reservation recording the exact current main SHA, implementation branch, executor, independent reviewer, exclusive file and acceptance.
-- Shared visual tokens remain PENDING until #679 is accepted. Information architecture may proceed only if issue #674 explicitly records the token-pending marker. Retain the ICQ flower in the product identity and acceptance criteria.
+- This is an explicitly owner-approved cross-step DESIGN fallback task, not a Program 150 implementation step. The owner granted a one-time exception on 2026-12-01 to activate W03 for the current repair cycle despite the source lane #123 remaining OPEN / READY AFTER the governance/WBS gate. This does not change #123's implementation status or authorize runtime changes.
+- The six-component subtask is not itself an executable leaf. The seven-component ID above is the only executable reservation target. One-time exact-Main reservation/pin: protected Main `70879b2e5063e44930152b2c1ebb4d91553b4c7`; branch `docs/windows-desktop-hub-ux-one-time-reservation-20261201`; exclusive file `docs/design/WINDOWS_DESKTOP_HUB_UX.md` only.
+- Shared visual tokens remain PENDING until #679 is accepted. This package may specify information architecture, screen flows and provisional styling references only; do not invent final token values. Retain the ICQ flower in the product identity and acceptance criteria.
+- No runtime, database, protocol, permission, cryptography, Core authority or Hub transport changes are in scope.
 
 
 ## 11. Defect discovery and immediate repair — owner-approved Codex rule
