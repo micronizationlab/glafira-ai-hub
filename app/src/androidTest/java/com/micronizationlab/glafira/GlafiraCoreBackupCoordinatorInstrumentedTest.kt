@@ -667,11 +667,6 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             deleteTreeWithoutFollowingLinks(root.toPath())
             syncMarkerDirectory(appContext.cacheDir)
             return@forEach
-            /* old owner-record cleanup path removed */ 
-            if (Files.exists(File(root, "no-backup/glafira-restore-journal").toPath(), LinkOption.NOFOLLOW_LINKS)) return@forEach
-            GlafiraRollbackSnapshotCipher(alias).deleteKey()
-            deleteTreeWithoutFollowingLinks(root.toPath())
-            syncMarkerDirectory(appContext.cacheDir)
         }
     }
 
