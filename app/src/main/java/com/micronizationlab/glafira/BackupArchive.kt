@@ -224,7 +224,7 @@ object BackupArchive {
         Files.walk(context.filesDir.toPath()).use { paths ->
             paths.anyMatch { path ->
                 path.fileName?.toString()?.endsWith(".restore-tmp") == true &&
-                    Files.exists(path, LinkOption.NOFOLLOW_LINKS)
+                    !Files.notExists(path, LinkOption.NOFOLLOW_LINKS)
             }
         }
     }.getOrDefault(true)
