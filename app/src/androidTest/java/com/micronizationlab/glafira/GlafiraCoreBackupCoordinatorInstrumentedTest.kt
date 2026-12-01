@@ -2323,6 +2323,79 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
+    fun committedVerificationPlaintextIsRemovedAfterProcessDeath() = runBlocking {
+        val stale = File(
+            context.cacheDir,
+            "glafira-committed-rollback-verify-interrupted-$testRunId.tmp"
+        ).apply { writeText("plaintext rollback database") }
+        val passphrase = "committed-verification-temp-cleanup".toCharArray()
+        try {
+            assertTrue(GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
+            assertEquals(
+                GlafiraBackupRecoveryResult.NO_RECOVERY_NEEDED,
+                isolatedCoordinator().recover(passphrase)
+            )
+            assertFalse("Committed verification plaintext must be swept on recovery", stale.exists())
+            assertFalse(GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
+        } finally {
+            stale.delete()
+            passphrase.fill(0.toChar())
+        }
+    }
+
+    @Test
+    fun markerlessJournalPreservesUnknownDataAndRetriesEmptyDirectoryRemoval() = runBlocking {
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
+        val unknown = File(journal.apply { check(mkdirs()) }, "unrecognized-evidence.bin")
+            .apply { writeText("preserve-unrecognized-recovery-evidence") }
+        val passphrase = "markerless-journal-cleanup".toCharArray()
+        try {
+            assertThrows(IllegalStateException::class.java) {
+                runBlocking { isolatedCoordinator().recover(passphrase) }
+            }
+            assertTrue("Unknown markerless journal evidence must be preserved", unknown.isFile)
+            assertTrue(GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
+
+            assertTrue(unknown.delete())
+            assertEquals(
+                GlafiraBackupRecoveryResult.NO_RECOVERY_NEEDED,
+                isolatedCoordinator().recover(passphrase)
+            )
+            assertFalse("Empty markerless journal is removed durably", journal.exists())
+            assertFalse(GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
+        } finally {
+            if (unknown.exists()) unknown.delete()
+            if (journal.exists() && journal.listFiles().orEmpty().isEmpty()) journal.delete()
+            passphrase.fill(0.toChar())
+        }
+    }
+
+    @Test
+    fun abandonedRollbackStagingIsReclaimedBeforeNewJournalPublication() = runBlocking {
+        val coordinator = isolatedCoordinator()
+        val passphrase = "abandoned-rollback-staging-cleanup".toCharArray()
+        val staging = File(
+            context.noBackupFilesDir,
+            ".glafira-restore-journal.staging-abandoned-$testRunId"
+        )
+        try {
+            assertTrue(staging.mkdir())
+            File(staging, "database.db").writeText("partial encrypted snapshot")
+            coordinator.prepareRollback(passphrase)
+            assertFalse("Abandoned staging directory must be removed before publication", staging.exists())
+            assertTrue(File(context.noBackupFilesDir, "glafira-restore-journal/restore.pending").isFile)
+            assertTrue(GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
+            assertEquals(
+                GlafiraBackupRecoveryResult.ROLLBACK_COMPLETED,
+                coordinator.recover(passphrase)
+            )
+        } finally {
+            if (staging.exists()) deleteTreeWithoutFollowingLinks(staging.toPath())
+            passphrase.fill(0.toChar())
+        }
+    }
+
+    @Test
     fun committedJournalCleanupCanBeReenteredWithoutRollbackKey() = runBlocking {
         val journal = File(context.noBackupFilesDir, "glafira-restore-journal").apply { check(mkdirs()) }
         val pending = File(journal, "restore.pending").apply { writeText("GLAFIRA_RESTORE_ROLLBACK_V3") }
