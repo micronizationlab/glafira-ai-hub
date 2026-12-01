@@ -717,9 +717,12 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val backing = File(context.cacheDir, "fixture-preferences/atomic-commit.fixture")
         val preferences = FixtureSharedPreferences(backing)
         assertTrue(preferences.edit().putString("value", "durable-before-failure").commit())
+        val durableBytes = backing.readBytes()
         assertFalse(preferences.edit().putString("value", "x".repeat(70_000)).commit())
         assertEquals("durable-before-failure", preferences.getString("value", null))
         assertTrue("Failed commit must not replace the previous durable file", backing.isFile)
+        assertTrue("Failed commit must preserve the exact previous backing-file bytes",
+            durableBytes.contentEquals(backing.readBytes()))
         assertEquals("Only the committed value remains visible", "durable-before-failure",
             preferences.getString("value", null))
     }
