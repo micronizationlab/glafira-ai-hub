@@ -1072,3 +1072,11 @@ This is a W08-only registration. PR #801 registers Bridge pairing UX only; it do
 - **Boundaries:** no separate Agent app/window; no Agent source, protocol, database, permission, cryptography, scheduler or runtime changes; no silent compute, shell or unrestricted filesystem access. #123 and #76 remain the source runtime contracts and their implementation status is not changed.
 - **Visual/accessibility acceptance:** ICQ 2003 + restrained Apple/macOS polish, mandatory ICQ flower, keyboard and screen-reader behavior, visible focus, high contrast and compact tray behavior. Green only for authenticated connected/healthy; gray for paused/stopped/disconnected/not checked; red only explicit error/revocation/authentication failure.
 - **Status:** IN_PROGRESS under one-time owner authorization. No tests, Docs CI, build, PR creation or merge performed.
+### W09 lifecycle events — one-time owner authorization — 2026-12-01
+
+| Sequence | Unique event ID | Transition | Actor | Reason / evidence |
+|---|---|---|---|---|
+| 0001 | `WBS-2026-12-01-GLAFIRA-S000-W09-PROPOSED-READY-001` | PROPOSED → READY | Owner / GLAFIRA | Owner explicitly approved one-time W09 activation; subordinate-worker-only UX scope and #123/#76 dependencies recorded. |
+| 0002 | `WBS-2026-12-01-GLAFIRA-S000-W09-READY-RESERVED-002` | READY → RESERVED | GLAFIRA | Exact current Main `70879b2e5063e44930152b2c1ebb4d91553b4c7`, owner authorization, branch and exclusive file `docs/design/WINDOWS_AGENT_UX.md` recorded. |
+| 0003 | `WBS-2026-12-01-GLAFIRA-S000-W09-RESERVED-IN_PROGRESS-003` | RESERVED → IN_PROGRESS | GLAFIRA | First authorized W09 commit `c8c56d2c23c9c25bde7b393b4e3393510655bc24` to reserved WBS path; design artifact follows at `6a0669f53bfd70f67da3023b1766217a37b64551`. |
+
