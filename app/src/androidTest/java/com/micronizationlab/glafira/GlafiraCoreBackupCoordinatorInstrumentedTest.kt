@@ -790,6 +790,55 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
+    fun failedKeyDeletionCanBeRetriedUsingThePreservedOwnerProof() = runBlocking {
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
+        val source = File(context.cacheDir, "rollback-key-retry-source-$testRunId").apply { writeText("key-canary") }
+        val encrypted = File(context.cacheDir, "rollback-key-retry-encrypted-$testRunId")
+        val injected = IllegalStateException("injected first key deletion failure")
+        var failFirstDeletion = true
+        try {
+            val failure = assertThrows(IllegalStateException::class.java) {
+                runBlocking {
+                    withOwnedRollbackKey(
+                        deleteKey = {
+                            if (failFirstDeletion) {
+                                failFirstDeletion = false
+                                throw injected
+                            }
+                            deleteFixtureRollbackKey()
+                        }
+                    ) {
+                        check(journal.mkdir())
+                        File(journal, "restore.pending").writeText("GLAFIRA_RESTORE_ROLLBACK_V3")
+                        rollbackCipher.encrypt(source, encrypted)
+                    }
+                }
+            }
+            assertTrue("Injected key deletion failure is preserved", failure === injected)
+            assertFalse("Journal deletion was durably completed before key deletion", rollbackJournalPathPresent(journal))
+            assertTrue("Rollback key remains available after the failed deletion", rollbackKeyExists())
+            assertTrue("External owner proof remains available for retry", rollbackOwnerMarker().isFile)
+
+            withOwnedRollbackKey(deleteKey = ::deleteFixtureRollbackKey) { }
+
+            assertFalse("Retry removes the rollback key", rollbackKeyExists())
+            assertFalse("Owner proof is cleared only after successful key deletion", rollbackOwnerMarker().exists())
+        } finally {
+            if (rollbackJournalDirectoryPresent(journal)) {
+                deleteOwnedRollbackJournalWithoutFollowingLinks(journal, testRunId) {
+                    if (rollbackKeyExists()) deleteFixtureRollbackKey()
+                }
+            }
+            if (rollbackKeyExists()) deleteFixtureRollbackKey()
+            if (rollbackOwnerMarker().isFile && rollbackOwnerMarker().readText(Charsets.UTF_8) == testRunId) {
+                clearRollbackOwnerMarker(testRunId)
+            }
+            source.delete()
+            encrypted.delete()
+        }
+    }
+
+    @Test
     fun ownedRollbackJournalCleanupUsesSecureDirectoryHandles() = runBlocking {
         val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
         withOwnedRollbackKey {
