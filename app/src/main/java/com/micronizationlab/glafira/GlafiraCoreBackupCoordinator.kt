@@ -413,10 +413,21 @@ class GlafiraCoreBackupCoordinator internal constructor(
             val journalPath = File(app.noBackupFilesDir, JOURNAL_DIRECTORY).toPath()
             val journalExists = Files.exists(journalPath, LinkOption.NOFOLLOW_LINKS)
             val journalAbsent = Files.notExists(journalPath, LinkOption.NOFOLLOW_LINKS)
-            // Any journal directory must expose recovery: it may contain a dangling marker,
-            // an unsupported marker, or unrecognized staging data that recovery must preserve.
-            // Indeterminate filesystem state is also treated as occupied.
-            if (journalExists || !journalAbsent) return true
+            // Indeterminate state, links, and non-directory journal paths must expose recovery.
+            if (!journalExists && !journalAbsent) return true
+            if (journalExists) {
+                if (!Files.isDirectory(journalPath, LinkOption.NOFOLLOW_LINKS) ||
+                    Files.isSymbolicLink(journalPath)
+                ) return true
+                // An empty journal contains no rollback evidence and must not force an owner
+                // password prompt. Recovery/create can safely remove this empty directory.
+                val hasEntries = try {
+                    Files.newDirectoryStream(journalPath).use { entries -> entries.iterator().hasNext() }
+                } catch (_: IOException) {
+                    return true
+                }
+                if (hasEntries) return true
+            }
             val stale = app.cacheDir.listFiles { file ->
                 file.name.startsWith("glafira-rollback-recovery-") && file.name.endsWith(".tmp")
             }.orEmpty()
