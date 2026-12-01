@@ -587,7 +587,7 @@ jobs:
               [[ "$*" == *'after: $cursor'* ]] || { echo "nested fixture omitted cursor variable binding" >&2; exit 24; }
               [[ "$*" == *"number=11"* ]] || { echo "nested fixture omitted requested PR number" >&2; exit 24; }
               [[ "$*" == *"expectedHead=hm"* ]] || { echo "nested fixture omitted expected head SHA" >&2; exit 24; }
-              [[ "$*" == *"cursor=checks-cursor-one"* ]] || { echo "nested fixture omitted cursor value" >&2; exit 24; } then
+              [[ "$*" == *"cursor=checks-cursor-one"* ]] || { echo "nested fixture omitted cursor value" >&2; exit 24; }
               printf '%s\n' '{"data":{"repository":{"pullRequest":{"number":11,"headRefOid":"hm","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false,"endCursor":"checks-end"},"nodes":[{"__typename":"CheckRun","name":"Second check","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check-two"}]}}}}}}'
               exit 0
             fi
