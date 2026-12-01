@@ -344,6 +344,31 @@ jobs:
               pullRequests: [(.pull_requests // [])[]? | {number, base: {sha: (.base.sha // "")}}]
             }'
           }
+          project_runs_for_pr_group() {
+            local pr_group="$1"
+            jq -c --argjson prs "$pr_group" '
+              .workflow_runs[]? as $run
+              | select(any($prs[];
+                  .number as $number
+                  | .baseRefOid as $base
+                  | any($run.pull_requests[]?; .number == $number and .base.sha == $base)
+                ))
+              | $run
+              | (if type == "string" then (try fromjson catch null) else . end)
+              | {
+                  headSha: .head_sha,
+                  workflowName: .name,
+                  workflowPath: .path,
+                  workflowId: .workflow_id,
+                  displayTitle: .display_title,
+                  status,
+                  conclusion,
+                  createdAt: .created_at,
+                  url: .html_url,
+                  pullRequests: [(.pull_requests // [])[]? | {number, base: {sha: (.base.sha // "")}}]
+                }
+            '
+          }
           validate_runs_page() {
             jq -e '
               .workflow_runs
@@ -433,7 +458,8 @@ jobs:
                 exit 2
               fi
               count="$(jq '.workflow_runs | length' <<< "$response")"
-              project_runs <<< "$response" >> "$tmp"
+              pr_group="$(jq -c '.prs' <<< "$head_group")"
+              project_runs_for_pr_group "$pr_group" <<< "$response" >> "$tmp"
               if [[ "$count" -lt 100 ]]; then
                 targeted_complete=true
                 break
