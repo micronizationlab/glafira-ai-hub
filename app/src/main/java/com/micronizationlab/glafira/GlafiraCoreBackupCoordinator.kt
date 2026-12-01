@@ -70,6 +70,45 @@ class GlafiraCoreBackupCoordinator internal constructor(
         }
     }
 
+    suspend fun preserveUnmarkedRollbackJournalForOwnerReview(): File = GlafiraCoreMaintenanceGate.withExclusive {
+        runtimeHooks.withPaused {
+            GlafiraFileMaintenance.withExclusive { synchronized(taskStore) {
+                val journalPath = journal.toPath()
+                check(Files.exists(journalPath, LinkOption.NOFOLLOW_LINKS) &&
+                    Files.isDirectory(journalPath, LinkOption.NOFOLLOW_LINKS) &&
+                    !Files.isSymbolicLink(journalPath)
+                ) { "There is no safe markerless rollback journal to preserve." }
+                check(Files.notExists(marker.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+                    Files.notExists(committedMarker.toPath(), LinkOption.NOFOLLOW_LINKS)
+                ) { "A marked rollback journal must be recovered, not quarantined." }
+                val hasEntries = Files.newDirectoryStream(journalPath).use { entries -> entries.iterator().hasNext() }
+                check(hasEntries) { "The rollback journal is empty; ordinary recovery can remove it safely." }
+                val originalKey = Files.readAttributes(
+                    journalPath, LinkOption.NOFOLLOW_LINKS.let { java.nio.file.attribute.BasicFileAttributes::class.java },
+                    LinkOption.NOFOLLOW_LINKS
+                ).fileKey() ?: throw IOException("Markerless rollback journal identity is unavailable.")
+                val preserved = File(
+                    app.noBackupFilesDir,
+                    "$UNVERIFIED_JOURNAL_PREFIX${UUID.randomUUID()}"
+                )
+                check(Files.notExists(preserved.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                    "The owner-review journal destination already exists."
+                }
+                // Do not replace a destination. The move stays within noBackupFilesDir;
+                // all original entries remain together for later manual inspection.
+                Files.move(journalPath, preserved.toPath())
+                val preservedKey = Files.readAttributes(
+                    preserved.toPath(), java.nio.file.attribute.BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS
+                ).fileKey()
+                check(preservedKey == originalKey && Files.notExists(journalPath, LinkOption.NOFOLLOW_LINKS)) {
+                    "The markerless journal was not moved intact; preserve both paths for owner review."
+                }
+                syncDirectory(app.noBackupFilesDir)
+                preserved
+            } }
+        }
+    }
+
     suspend fun restore(archive: File, passphrase: CharArray): BackupVerification = GlafiraCoreMaintenanceGate.withExclusive {
         runtimeHooks.withPaused {
             GlafiraFileMaintenance.withExclusive { synchronized(taskStore) {
@@ -472,11 +511,36 @@ class GlafiraCoreBackupCoordinator internal constructor(
         private const val MAX_ARCHIVE_BYTES = 512L * 1024L * 1024L
         private const val JOURNAL_DIRECTORY = "glafira-restore-journal"
         private const val ROLLBACK_STAGING_PREFIX = ".glafira-restore-journal-staging-"
+        private const val UNVERIFIED_JOURNAL_PREFIX = "glafira-restore-journal-unverified-"
         private const val JOURNAL_MARKER = "restore.pending"
         private const val COMMITTED_MARKER = "restore.committed"
         private const val COMMITTED_VALUE = "GLAFIRA_RESTORE_COMMITTED_V1"
         // Marker durability is re-confirmed by fsyncing its exact journal directory
         // whenever a committed marker is observed, including from a fresh coordinator.
+
+        fun hasUnmarkedRollbackJournal(context: Context): Boolean {
+            val app = context.applicationContext
+            val journalPath = File(app.noBackupFilesDir, JOURNAL_DIRECTORY).toPath()
+            val exists = Files.exists(journalPath, LinkOption.NOFOLLOW_LINKS)
+            val absent = Files.notExists(journalPath, LinkOption.NOFOLLOW_LINKS)
+            if (!exists || absent || Files.isSymbolicLink(journalPath) ||
+                !Files.isDirectory(journalPath, LinkOption.NOFOLLOW_LINKS)
+            ) return false
+            val pending = journalPath.resolve(JOURNAL_MARKER)
+            val committed = journalPath.resolve(COMMITTED_MARKER)
+            if (Files.exists(pending, LinkOption.NOFOLLOW_LINKS) ||
+                Files.exists(committed, LinkOption.NOFOLLOW_LINKS) ||
+                !Files.notExists(pending, LinkOption.NOFOLLOW_LINKS) ||
+                !Files.notExists(committed, LinkOption.NOFOLLOW_LINKS)
+            ) return false
+            return try {
+                Files.newDirectoryStream(journalPath).use { entries -> entries.iterator().hasNext() }
+            } catch (_: IOException) {
+                false
+            } catch (_: DirectoryIteratorException) {
+                false
+            }
+        }
 
         fun hasInterruptedRestore(context: Context): Boolean {
             val app = context.applicationContext
