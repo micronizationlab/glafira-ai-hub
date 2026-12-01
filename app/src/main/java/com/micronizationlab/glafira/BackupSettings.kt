@@ -343,7 +343,7 @@ fun BackupSettingsSection() {
                                     withContext(Dispatchers.IO) {
                                         withCoreBackupCoordinator(context) { it.recover(recoveryPassphrase) }
                                     }
-                                    status = "Откат завершён. Можно продолжить работу."
+                                    status = "Восстановление журнала завершено. Можно продолжить работу."
                                 } catch (error: Exception) {
                                     status = "Ошибка отката: ${error.message}"
                                 } finally {
