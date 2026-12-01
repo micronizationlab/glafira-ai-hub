@@ -1217,13 +1217,9 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         fixtureRuntimeHooks.journalDirectorySyncCalls = 0
         fixtureRuntimeHooks.failJournalDirectorySyncAfterSnapshotCleanupCount = 2
         try {
-            val failure = assertThrows(IOException::class.java) {
+            val failure = assertThrows(CommittedRestoreCleanupPendingException::class.java) {
                 runBlocking { coordinator.restore(archive, passphrase) }
             }
-            assertTrue(
-                "A committed restore with incomplete journal cleanup must not be reported as success",
-                failure.message.orEmpty().contains("Восстановление зафиксировано")
-            )
             val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
             assertTrue(
                 "If cleanup leaves the journal directory behind, a committed marker must remain to retry recovery",
@@ -1894,7 +1890,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 fixtureRuntimeHooks.failCommittedCleanupCount = 2
                 val failure = runCatching { coordinator.restore(archive, passphrase) }.exceptionOrNull()
                 assertTrue("Restore surfaces committed-but-cleanup-pending state: $failure",
-                    failure is IOException && failure.message?.contains("Восстановление зафиксировано") == true)
+                    failure is CommittedRestoreCleanupPendingException)
                 assertTrue("Committed journal remains available for later cleanup", File(journal, "restore.committed").isFile)
                 assertTrue("Rollback evidence remains while cleanup is pending", File(journal, "database.db").isFile)
                 fixtureRuntimeHooks.failCommittedCleanupCount = 0
@@ -2442,8 +2438,9 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 unexpected.writeText("unowned-data", Charsets.UTF_8)
             }
             val failure = runCatching { isolatedCoordinator().recover(passphrase) }.exceptionOrNull()
-            assertTrue("Recovery rejects reserved-directory extras before applying the rollback archive: $failure",
-                failure is IOException && failure.message?.contains("посторонние данные") == true)
+            assertTrue("Recovery wraps validation failures while preserving the original cause: $failure",
+                failure is IllegalStateException)
+            assertCauseContains(requireNotNull(failure), "посторонние данные")
             assertTrue("The recovery journal remains available for a safe retry", journal.isDirectory)
             assertEquals("mutated-after-rollback-marker", liveFile.readText(Charsets.UTF_8))
             assertEquals("unowned-data", unexpected.readText(Charsets.UTF_8))
