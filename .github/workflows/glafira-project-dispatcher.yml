@@ -391,10 +391,12 @@ jobs:
           if ! needs_history="$(jq -r 'any(.[]; ([.statusCheckRollup[]? | select(((.name // .context // "") | contains("PR metadata edit")) | not)] | length) == 0)' "$reconciled")"; then
             fail "Latest PR history requirements could not be evaluated; current identity is UNKNOWN."
           fi
+          history_fetched=false
           if [[ "$latest_count" -gt 0 && "$needs_history" == "true" ]]; then
             if ! bash "$RUNNER_TEMP/fetch-workflow-runs.sh" "$repo" > "$runs"; then
               fail "Actions run inventory fetch failed for PRs without usable check rollups; no incomplete PR status is reported as passing."
             fi
+            history_fetched=true
           else
             printf '[]\n' > "$runs"
           fi
@@ -435,12 +437,11 @@ jobs:
             cp "$final" "$final_before_late_history" || fail "Cannot preserve the pre-history PR snapshot."
             needs_late_history="$(jq -r 'any(.[]; ([.statusCheckRollup[]? | select(((.name // .context // "") | contains("PR metadata edit")) | not)] | length) == 0)' "$final")" ||
               fail "Final PR history requirement could not be evaluated."
-            existing_history_count="$(jq -er 'length' "$runs")" ||
-              fail "Fetched Actions history snapshot is malformed."
-            if [[ "$needs_late_history" == "true" && "$existing_history_count" -eq 0 ]]; then
+            if [[ "$needs_late_history" == "true" && "$history_fetched" != "true" ]]; then
               if ! bash "$RUNNER_TEMP/fetch-workflow-runs.sh" "$repo" > "$runs"; then
                 fail "Actions run inventory fetch failed for the final PR snapshot without usable check rollups; no incomplete status is reported as passing."
               fi
+              history_fetched=true
               : > "$final" || fail "Cannot reopen final PR snapshot '$final'."
               if ! bash "$RUNNER_TEMP/fetch-open-prs.sh" "$repo" > "$final"; then
                 fail "Final PR inventory refresh after late Actions history retrieval failed."
