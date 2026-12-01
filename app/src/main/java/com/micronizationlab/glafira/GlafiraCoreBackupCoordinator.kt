@@ -6,6 +6,7 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.nio.file.StandardCopyOption
 import java.util.UUID
 
 /** Runtime boundary used by backup maintenance. The production implementation pauses pending delivery and the Core runtime. Only tests that explicitly inject fixture-local hooks bypass those production side effects; tests using the public two-argument constructor still exercise the real pause behavior. */
@@ -146,29 +147,82 @@ class GlafiraCoreBackupCoordinator internal constructor(
     }
 
     internal fun prepareRollback(passphrase: CharArray) {
-        check(!marker.exists())
-        if (journal.exists()) check(journal.deleteRecursively())
-        check(journal.mkdirs())
+        val journalPath = journal.toPath()
+        check(Files.notExists(journalPath, LinkOption.NOFOLLOW_LINKS)) {
+            "Refusing to replace an existing or indeterminate rollback journal."
+        }
+        val staging = File(app.noBackupFilesDir, "$ROLLBACK_STAGING_PREFIX${UUID.randomUUID()}")
+        check(staging.mkdir()) { "Could not exclusively create rollback journal staging directory." }
+        val stagedDatabase = File(staging, "database.db")
+        val stagedArchive = File(staging, "files.glb")
+        val stagedMarker = File(staging, JOURNAL_MARKER)
         try {
             synchronized(taskStore) {
                 val consistentDatabase = taskStore.prepareConsistentSnapshotSource()
                 sync(consistentDatabase)
-                rollbackCipher.encrypt(consistentDatabase, safetyDatabase)
+                rollbackCipher.encrypt(consistentDatabase, stagedDatabase)
             }
-            sync(safetyDatabase)
+            sync(stagedDatabase)
             val archive = BackupArchive.create(app, passphrase)
-            try { archive.copyTo(safetyArchive, overwrite = false); sync(safetyArchive) }
+            try { archive.copyTo(stagedArchive, overwrite = false); sync(stagedArchive) }
             finally { archive.delete() }
-            val pendingMarker = File(journal, "$JOURNAL_MARKER.tmp")
+            val pendingMarker = File(staging, "$JOURNAL_MARKER.tmp")
             FileOutputStream(pendingMarker).use {
                 it.write("GLAFIRA_RESTORE_ROLLBACK_V3".toByteArray(Charsets.UTF_8)); it.fd.sync()
             }
-            check(pendingMarker.renameTo(marker))
-            syncDirectory(journal)
+            check(pendingMarker.renameTo(stagedMarker))
+            syncDirectory(staging)
+            // The complete, durable rollback journal becomes visible in one same-filesystem rename.
+            // A process death before this point leaves only a disposable staging directory; live
+            // application data is not modified until the published journal is present.
+            Files.move(staging.toPath(), journalPath, StandardCopyOption.ATOMIC_MOVE)
             syncDirectory(app.noBackupFilesDir)
         } catch (error: Exception) {
-            if (!marker.exists()) journal.deleteRecursively()
+            if (Files.exists(staging.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+                Files.isDirectory(staging.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+                !Files.isSymbolicLink(staging.toPath())
+            ) {
+                try {
+                    cleanupOneAbandonedRollbackStagingDirectory(staging)
+                } catch (cleanup: Exception) {
+                    error.addSuppressed(cleanup)
+                }
+            }
             throw error
+        }
+    }
+
+    private fun cleanupOneAbandonedRollbackStagingDirectory(staging: File) {
+        val prefix = ROLLBACK_STAGING_PREFIX
+        val runId = staging.name.removePrefix(prefix)
+        val parsed = runCatching { UUID.fromString(runId) }.getOrNull()
+        check(staging.name.startsWith(prefix) && parsed?.toString() == runId) {
+            "Refusing to clean a non-canonical rollback staging directory."
+        }
+        val allowedNames = setOf("database.db", "files.glb", "$JOURNAL_MARKER.tmp", JOURNAL_MARKER)
+        val entries = staging.listFiles() ?: throw IOException("Could not inspect rollback staging directory.")
+        entries.forEach { entry ->
+            check(entry.name in allowedNames &&
+                Files.isRegularFile(entry.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+                !Files.isSymbolicLink(entry.toPath())
+            ) { "Unknown or unsafe rollback staging entry was preserved: ${entry.name}" }
+        }
+        entries.forEach { entry ->
+            check(Files.deleteIfExists(entry.toPath())) { "Could not remove rollback staging entry: ${entry.name}" }
+        }
+        check(Files.deleteIfExists(staging.toPath())) { "Could not remove abandoned rollback staging directory." }
+        syncDirectory(app.noBackupFilesDir)
+    }
+
+    private fun cleanupAbandonedRollbackStagingDirectories() {
+        val candidates = app.noBackupFilesDir.listFiles { file ->
+            file.name.startsWith(ROLLBACK_STAGING_PREFIX)
+        }.orEmpty()
+        candidates.forEach { staging ->
+            check(Files.isDirectory(staging.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+                !Files.isSymbolicLink(staging.toPath())
+            ) { "Unsafe rollback staging path was preserved: ${staging.name}" }
+            cleanupOneAbandonedRollbackStagingDirectory(staging)
         }
     }
 
@@ -185,6 +239,7 @@ class GlafiraCoreBackupCoordinator internal constructor(
 
     /** Returns true when journal recovery already performed portable-snapshot cleanup. */
     private fun recoverInterruptedRestore(passphrase: CharArray, onCommitted: () -> Unit = {}): Boolean {
+        cleanupAbandonedRollbackStagingDirectories()
         check(!Files.isSymbolicLink(journal.toPath())) {
             "Обнаружена символическая ссылка вместо журнала восстановления; чтение и очистка остановлены."
         }
@@ -402,6 +457,7 @@ class GlafiraCoreBackupCoordinator internal constructor(
     companion object {
         private const val MAX_ARCHIVE_BYTES = 512L * 1024L * 1024L
         private const val JOURNAL_DIRECTORY = "glafira-restore-journal"
+        private const val ROLLBACK_STAGING_PREFIX = ".glafira-restore-journal-staging-"
         private const val JOURNAL_MARKER = "restore.pending"
         private const val COMMITTED_MARKER = "restore.committed"
         private const val COMMITTED_VALUE = "GLAFIRA_RESTORE_COMMITTED_V1"
