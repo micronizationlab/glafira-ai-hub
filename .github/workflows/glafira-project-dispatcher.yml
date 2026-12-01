@@ -238,6 +238,7 @@ jobs:
                 first_check_page="true"
                 seen_cursors="{}"
                 while [[ "$has_next" == "true" ]]; do
+                  check_page_is_initial="$first_check_page"
                   if [[ "$first_check_page" == "true" ]]; then
                     if check_page="$(gh api graphql -f query="$check_query" -f headOid="$sha" 2>"$graphql_check_error")"; then
                       first_check_page="false"
@@ -276,7 +277,7 @@ jobs:
                     echo "UNKNOWN: status-check query returned multiple or malformed JSON envelopes for PR #$number." >&2
                     exit 1
                   fi
-                  if jq -e --arg expected_head "$sha" --argjson first_page "$([[ "$first_check_page" == "false" ]] && echo false || echo true)" '
+                  if jq -e --arg expected_head "$sha" --argjson first_page "$([[ "$check_page_is_initial" == "true" ]] && echo true || echo false)" '
                     ((.errors // []) | length) == 0
                     and .data.repository.object.oid == $expected_head
                     and (if $first_page then true else .data.repository.object.statusCheckRollup != null end)
@@ -503,6 +504,13 @@ jobs:
               tail -n 20 "$diagnostic_file" | cut -c1-400 >&2 || true
             fi
           }
+          print_outer_probe_diagnostic() {
+            local diagnostic_file="$1"
+            if [[ -r "$diagnostic_file" ]]; then
+              echo "Captured fixture diagnostic (last 20 lines, 400 characters per line):" >&2
+              tail -n 20 "$diagnostic_file" | cut -c1-400 >&2 || true
+            fi
+          }
           assert_probe_diagnostic() {
             local diagnostic_file="$1"
             local expected="$2"
@@ -532,6 +540,7 @@ jobs:
             fi
           fi
           assert_probe_diagnostic "$tmp/dispatcher-function-probe.err" "Probe function with internal failure"
+          assert_probe_diagnostic "$tmp/dispatcher-function-probe.err" "Probe command failed (exit 1): false"
           assert_probe_diagnostic "$tmp/dispatcher-function-probe.err" "returned exit 1"
           if run_probe "pipeline failure with successful final stage" 'false | true; echo should-not-run' 2>"$tmp/dispatcher-pipeline-probe.err"; then
             echo "run_probe accepted a failed pipeline because its final command succeeded" >&2; exit 1
@@ -730,6 +739,7 @@ jobs:
           set -euo pipefail
           if [[ "$1" == "api" && "$2" == "graphql" ]]; then
             if [[ "$*" == *"object(oid:"* ]]; then
+              echo check-page >> "$CALL_LOG"
               printf '%s\n' '{"data":{"repository":{"object":{"oid":"hx","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":true,"endCursor":"check-cursor"},"nodes":[]}}}}}}'
             else
               printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":9,"state":"OPEN","title":"truncated checks","headRefName":"x","headRefOid":"hx","baseRefOid":"bx","isDraft":false,"url":"https://example.test/9"}]}}}}'
@@ -739,10 +749,13 @@ jobs:
           exit 2
           GH
           chmod +x "$tmp/fake-bin/gh"
-          if partial_checks="$(PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub 2>"$tmp/partial-checks.err")"; then
+          : > "$tmp/truncated-check-calls.log"
+          if partial_checks="$(CALL_LOG="$tmp/truncated-check-calls.log" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub 2>"$tmp/partial-checks.err")"; then
             echo "truncated nested check inventory was accepted" >&2; exit 1
           fi
           [[ -z "$partial_checks" ]]
+          grep -Fq "nested status-check page rejected for PR #9" "$tmp/partial-checks.err"
+          [[ "$(wc -l < "$tmp/truncated-check-calls.log")" -eq 1 ]]
 
 
           # A later-page GraphQL failure must discard partial stdout and never call REST.
@@ -954,14 +967,14 @@ jobs:
             failure_status=0
             if env "${failure_flag}=1" bash "$RUNNER_TEMP/test-renderer.sh" >"$failure_log" 2>&1; then
               echo "Dispatcher fixture unexpectedly accepted ${failure_flag}." >&2
-              cat "$failure_log" >&2
+              print_outer_probe_diagnostic "$failure_log"
               exit 1
             else
               failure_status=$?
             fi
             if [[ "$failure_status" -ne 37 ]]; then
               printf 'Dispatcher fixture %s returned %s instead of 37. Diagnostics:\n' "$failure_flag" "$failure_status" >&2
-              tail -n 20 "$failure_log" >&2 || true
+              print_outer_probe_diagnostic "$failure_log"
               exit 1
             fi
             if [[ "$failure_flag" == "GLAFIRA_FIXTURE_FORCE_ERR_TRAP" ]]; then
@@ -971,7 +984,7 @@ jobs:
             fi
             if ! grep -Fxq -- "$expected_diagnostic" "$failure_log"; then
               printf 'Dispatcher fixture %s did not report its exact injected diagnostic. Diagnostics:\n' "$failure_flag" >&2
-              tail -n 20 "$failure_log" >&2 || true
+              print_outer_probe_diagnostic "$failure_log"
               exit 1
             fi
           done
