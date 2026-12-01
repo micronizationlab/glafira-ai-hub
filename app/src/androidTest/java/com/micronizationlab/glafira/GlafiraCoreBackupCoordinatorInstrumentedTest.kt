@@ -629,18 +629,15 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                 "Rollback journal path was replaced during sync."
                             }
                             beforeJournalDelete()
-                            val immediatelyBeforeDelete = noBackup.getFileAttributeView(
+                            val immediatelyBeforeCleanup = noBackup.getFileAttributeView(
                                 journalName, BasicFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS
-                            )?.readAttributes() ?: throw IOException("Rollback journal disappeared before unlink.")
-                            check(immediatelyBeforeDelete.isDirectory && !immediatelyBeforeDelete.isSymbolicLink &&
-                                immediatelyBeforeDelete.fileKey() == journalKey
-                            ) { "Rollback journal path was replaced immediately before unlink." }
-                            noBackup.deleteDirectory(journalName)
-                            check(Files.notExists(expectedJournal, LinkOption.NOFOLLOW_LINKS)) {
-                                "Rollback journal path remained occupied after secure deletion."
-                            }
+                            )?.readAttributes() ?: throw IOException("Rollback journal disappeared before key cleanup.")
+                            check(immediatelyBeforeCleanup.isDirectory && !immediatelyBeforeCleanup.isSymbolicLink &&
+                                immediatelyBeforeCleanup.fileKey() == journalKey
+                            ) { "Rollback journal path was replaced immediately before key cleanup." }
                         }
-                        syncParentDirectory(expectedNoBackupRoot.toFile())
+                        // Keep the now-empty journal directory until the key callback succeeds.
+                        // This preserves a retry target if Keystore deletion fails.
                         val fixtureName = dataRoot.fileSystem.getPath(fixtureRoot.fileName.toString())
                         val currentFixture = cache.getFileAttributeView(
                             fixtureName, BasicFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS
