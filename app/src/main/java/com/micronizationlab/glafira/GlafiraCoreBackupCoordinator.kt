@@ -209,6 +209,10 @@ class GlafiraCoreBackupCoordinator internal constructor(
         val pendingMarkerExists = Files.exists(marker.toPath(), LinkOption.NOFOLLOW_LINKS)
         if (!pendingMarkerExists) {
             val journalExists = Files.exists(journal.toPath(), LinkOption.NOFOLLOW_LINKS)
+            val journalAbsent = Files.notExists(journal.toPath(), LinkOption.NOFOLLOW_LINKS)
+            if (!journalExists && !journalAbsent) {
+                throw IOException("Не удалось достоверно определить состояние журнала восстановления; очистка остановлена.")
+            }
             if (journalExists) {
                 require(
                     Files.isDirectory(journal.toPath(), LinkOption.NOFOLLOW_LINKS) &&
@@ -246,7 +250,7 @@ class GlafiraCoreBackupCoordinator internal constructor(
         require(encryptedRollback || markerVersion == "GLAFIRA_RESTORE_ROLLBACK_V2") {
             "Неподдерживаемая версия журнала восстановления; Core заблокирован."
         }
-        // Only a fully validated journal may authorize cleanup of stale decrypted snapshots.
+        // Safe marker types/version and regular journal artifacts authorize cleanup here; payload verification follows below.
         cleanupStaleDecryptedRollbackSnapshots()
         val decryptedDatabase = if (encryptedRollback) {
             File(app.cacheDir, "glafira-rollback-recovery-${UUID.randomUUID()}.tmp")
@@ -408,11 +412,19 @@ class GlafiraCoreBackupCoordinator internal constructor(
             val app = context.applicationContext
             val marker = File(File(app.noBackupFilesDir, JOURNAL_DIRECTORY), JOURNAL_MARKER)
             val committed = File(File(app.noBackupFilesDir, JOURNAL_DIRECTORY), COMMITTED_MARKER)
-            if (marker.exists() || committed.exists()) return true
+            val markerPath = marker.toPath()
+            val committedPath = committed.toPath()
+            // NOFOLLOW_LINKS makes dangling symlinks visible; an indeterminate filesystem
+            // result is treated as occupied recovery state rather than hiding the action.
+            if (Files.exists(markerPath, LinkOption.NOFOLLOW_LINKS) ||
+                !Files.notExists(markerPath, LinkOption.NOFOLLOW_LINKS) ||
+                Files.exists(committedPath, LinkOption.NOFOLLOW_LINKS) ||
+                !Files.notExists(committedPath, LinkOption.NOFOLLOW_LINKS)
+            ) return true
             val stale = app.cacheDir.listFiles { file ->
                 file.name.startsWith("glafira-rollback-recovery-") && file.name.endsWith(".tmp")
             }.orEmpty()
-            return stale.any { it.exists() && !it.delete() }
+            return stale.any { Files.exists(it.toPath(), LinkOption.NOFOLLOW_LINKS) && !it.delete() }
         }
     }
 }
