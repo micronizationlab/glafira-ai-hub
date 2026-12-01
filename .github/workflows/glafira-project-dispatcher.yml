@@ -108,7 +108,8 @@ jobs:
           graphql_validation_error="$RUNNER_TEMP/glafira-open-prs-graphql-validation-error.log"
           normalized_prs_file=""
           contexts_file=""
-          trap 'rm -f "$graphql_error" "$graphql_validation_error" "$normalized_prs_file" "$contexts_file"' EXIT
+          pr_rows_file=""
+          trap 'rm -f "$graphql_error" "$graphql_validation_error" "$normalized_prs_file" "$contexts_file" "$pr_rows_file"' EXIT
           redact_detail() {
             local limit="${2:-2000}"
             printf '%s' "$1" | tr '\n' ' ' | sed -E 's/(gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_-]{20,}|[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+[^[:space:]]+)/[REDACTED]/g; s/[[:space:]]+$//' | cut -c1-"$limit" || true
@@ -157,7 +158,12 @@ jobs:
               pr_nodes="$(jq -s '[.[].data.repository.pullRequests.nodes[]]' <<< "$pages")"
               check_query='query($number: Int!, $expectedHead: GitObjectID!, $cursor: String!) { repository(owner: "micronizationlab", name: "glafira-ai-hub") { pullRequest(number: $number) { number headRefOid statusCheckRollup { contexts(first: 100, after: $cursor) { pageInfo { hasNextPage endCursor } nodes { __typename ... on CheckRun { name status conclusion detailsUrl } ... on StatusContext { context state targetUrl } } } } } } }'
               normalized_prs_file="$(mktemp "$RUNNER_TEMP/glafira-normalized-prs.XXXXXX")"
+              pr_rows_file="$(mktemp "$RUNNER_TEMP/glafira-pr-rows.XXXXXX")"
               : > "$normalized_prs_file"
+              if ! jq -c '.[]' <<< "$pr_nodes" > "$pr_rows_file"; then
+                echo "UNKNOWN: failed to materialize validated PR rows; refusing partial inventory." >&2
+                exit 1
+              fi
               while IFS= read -r pr; do
                 number="$(jq -r '.number' <<< "$pr")"
                 contexts_file="$(mktemp "$RUNNER_TEMP/glafira-pr-contexts.XXXXXX")"
@@ -234,10 +240,11 @@ jobs:
                 printf '%s\n' "$normalized_pr" >> "$normalized_prs_file"
                 rm -f "$contexts_file"
                 contexts_file=""
-              done < <(jq -c '.[]' <<< "$pr_nodes")
+              done < "$pr_rows_file"
               jq -s '.' "$normalized_prs_file"
-              rm -f "$normalized_prs_file"
+              rm -f "$normalized_prs_file" "$pr_rows_file"
               normalized_prs_file=""
+              pr_rows_file=""
               exit 0
             else
               jq_status=$?
