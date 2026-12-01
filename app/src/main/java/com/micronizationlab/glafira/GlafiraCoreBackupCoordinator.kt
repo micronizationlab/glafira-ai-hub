@@ -390,7 +390,22 @@ class GlafiraCoreBackupCoordinator internal constructor(
         if (!pendingExists && !Files.notExists(pendingPath, LinkOption.NOFOLLOW_LINKS)) {
             throw IOException("Не удалось определить состояние pending-маркера; Core заблокирован.")
         }
-        if (!pendingExists) return
+        if (!pendingExists) {
+            // A markerless empty directory can remain after a process stops between
+            // directory creation and marker publication. Remove only that exact empty
+            // directory; unknown contents are evidence and must keep recovery blocked.
+            val hasUnexpectedEntries = Files.newDirectoryStream(journalPath).use { entries ->
+                entries.iterator().hasNext()
+            }
+            if (hasUnexpectedEntries) {
+                throw IOException("Маркерless-журнал содержит неизвестные данные; Core заблокирован.")
+            }
+            check(Files.deleteIfExists(journalPath)) {
+                "Не удалось удалить пустой каталог незавершённого журнала восстановления."
+            }
+            syncDirectory(app.noBackupFilesDir)
+            return
+        }
         if (Files.isSymbolicLink(pendingPath) ||
             !Files.isRegularFile(pendingPath, LinkOption.NOFOLLOW_LINKS)
         ) throw IOException("Pending-маркер небезопасен; Core заблокирован.")
