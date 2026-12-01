@@ -507,6 +507,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         journal: File,
         runId: String,
         afterJournalDeletion: () -> Unit = {},
+        beforeJournalPathValidation: () -> Unit = {},
         syncParentDirectory: (File) -> Unit = ::syncMarkerDirectory,
         fixtureOwnerRunId: String = runId,
         additionalAllowedNames: Set<String> = emptySet()
@@ -600,13 +601,20 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                 }
                             }
                             for (entry in entries) journalDirectory.deleteFile(entry.fileName)
-                            // Verify the opened journal identity before unlinking its directory.
-                            syncMarkerDirectory(journal.toFile())
-                            val currentJournal = noBackup.getFileAttributeView(
+                            beforeJournalPathValidation()
+                            // Check identity both before and after fsync; never unlink a replacement.
+                            val beforeSync = noBackup.getFileAttributeView(
                                 journalName, BasicFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS
                             )?.readAttributes() ?: throw IOException("Rollback journal disappeared before sync.")
-                            check(currentJournal.isDirectory && !currentJournal.isSymbolicLink && currentJournal.fileKey() == journalKey) {
-                                "Rollback journal path was replaced during cleanup."
+                            check(beforeSync.isDirectory && !beforeSync.isSymbolicLink && beforeSync.fileKey() == journalKey) {
+                                "Rollback journal path was replaced before sync."
+                            }
+                            syncMarkerDirectory(journal.toFile())
+                            val afterSync = noBackup.getFileAttributeView(
+                                journalName, BasicFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS
+                            )?.readAttributes() ?: throw IOException("Rollback journal disappeared after sync.")
+                            check(afterSync.isDirectory && !afterSync.isSymbolicLink && afterSync.fileKey() == journalKey) {
+                                "Rollback journal path was replaced during sync."
                             }
                             noBackup.deleteDirectory(journalName)
                             check(Files.notExists(expectedJournal, LinkOption.NOFOLLOW_LINKS)) {
