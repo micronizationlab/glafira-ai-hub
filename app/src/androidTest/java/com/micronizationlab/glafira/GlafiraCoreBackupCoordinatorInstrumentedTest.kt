@@ -541,6 +541,23 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             ?: throw IOException("No-backup directory identity is unavailable before opening.")
         val expectedJournalKey = Files.readAttributes(expectedJournal, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS).fileKey()
             ?: throw IOException("Rollback journal identity is unavailable before opening.")
+        // Pin the journal directory inode before any injected race can replace its pathname.
+        val journalDirectoryFd = Os.open(
+            expectedJournal.toString(),
+            OsConstants.O_RDONLY or OsConstants.O_DIRECTORY or OsConstants.O_NOFOLLOW,
+            0
+        )
+        try {
+            val journalPathAfterOpen = Files.readAttributes(
+                expectedJournal, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS
+            ).fileKey()
+            check(journalPathAfterOpen == expectedJournalKey) {
+                "Rollback journal path changed while its sync handle was opened."
+            }
+        } catch (error: Throwable) {
+            runCatching { Os.close(journalDirectoryFd) }
+            throw error
+        }
         beforeFixtureHandleValidation()
         val ownerMarker = rollbackOwnerMarker()
         check(Files.isRegularFile(ownerMarker.toPath(), LinkOption.NOFOLLOW_LINKS)) {
@@ -620,7 +637,11 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                             check(beforeSync.isDirectory && !beforeSync.isSymbolicLink && beforeSync.fileKey() == journalKey) {
                                 "Rollback journal path was replaced before sync."
                             }
-                            syncMarkerDirectory(journal.toFile())
+                            try {
+                                Os.fsync(journalDirectoryFd)
+                            } catch (error: Exception) {
+                                throw IOException("Could not fsync the opened rollback journal directory.", error)
+                            }
                             val afterSync = noBackup.getFileAttributeView(
                                 journalName, BasicFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS
                             )?.readAttributes() ?: throw IOException("Rollback journal disappeared after sync.")
@@ -656,6 +677,9 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             }
         }
         afterJournalDeletion()
+        } finally {
+            Os.close(journalDirectoryFd)
+        }
     }
 
     private fun deleteTreeWithoutFollowingLinks(root: Path) {
