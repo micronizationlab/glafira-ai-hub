@@ -457,7 +457,7 @@ class GlafiraCoreBackupCoordinator internal constructor(
                 0 -> true
                 1 -> actual[expectedBytes.size] == '\n'.code.toByte()
                 2 -> actual[expectedBytes.size] == '\r'.code.toByte() &&
-                    actual[expectedBytes.size + 1] == '\\n'.code.toByte()
+                    actual[expectedBytes.size + 1] == '\n'.code.toByte()
                 else -> false
             }
         }
