@@ -565,7 +565,8 @@ jobs:
             {"number":564,"title":"same head and base different PR","headRefName":"feature/other-pr","headRefOid":"sha-meta","baseRefOid":"base-meta-562","isDraft":false,"url":"https://example.test/pr/564","statusCheckRollup":[]},
             {"number":565,"title":"metadata-looking commit title","headRefName":"feature/title","headRefOid":"sha-title","baseRefOid":"base-title","isDraft":false,"url":"https://example.test/pr/565","statusCheckRollup":[]},
             {"number":566,"title":"metadata rollup falls back","headRefName":"feature/metadata-rollup","headRefOid":"sha-meta-rollup","baseRefOid":"base-meta-rollup","isDraft":false,"url":"https://example.test/pr/566","statusCheckRollup":[{"name":"PR metadata edit — formatter not run","status":"COMPLETED","conclusion":"SKIPPED","detailsUrl":"https://example.test/metadata"}]},
-            {"number":567,"title":"workflow path resolves mixed IDs","headRefName":"feature/workflow-path","headRefOid":"sha-path","baseRefOid":"base-path","isDraft":false,"url":"https://example.test/pr/567","statusCheckRollup":[]}
+            {"number":567,"title":"workflow path resolves mixed IDs","headRefName":"feature/workflow-path","headRefOid":"sha-path","baseRefOid":"base-path","isDraft":false,"url":"https://example.test/pr/567","statusCheckRollup":[]},
+            {"number":568,"title":"same display name, distinct workflow identities","headRefName":"feature/distinct-workflows","headRefOid":"sha-distinct","baseRefOid":"base-distinct","isDraft":false,"url":"https://example.test/pr/568","statusCheckRollup":[]}
           ]
           JSON
           cat > "$tmp/runs.json" <<'JSON'
@@ -587,6 +588,8 @@ jobs:
             {"headSha":"sha-meta-rollup","workflowName":"GLAFIRA Java Format Check","displayTitle":"VALIDATION - Java format","status":"completed","conclusion":"success","createdAt":"2026-11-24T12:11:00Z","url":"https://example.test/run/format-rollup-fallback","pullRequests":[{"number":566,"base":{"sha":"base-meta-rollup"}}]},
             {"headSha":"sha-path","workflowName":"Android CI","workflowPath":".github/workflows/android.yml@refs/heads/main","workflowId":77,"displayTitle":"older workflow ID success","status":"completed","conclusion":"success","createdAt":"2026-11-24T12:12:00Z","url":"https://example.test/run/path-old","pullRequests":[{"number":567,"base":{"sha":"base-path"}}]},
             {"headSha":"sha-path","workflowName":"Android CI","workflowPath":null,"workflowId":77,"displayTitle":"newer missing workflow path failure","status":"completed","conclusion":"failure","createdAt":"2026-11-24T12:13:00Z","url":"https://example.test/run/path-new","pullRequests":[{"number":567,"base":{"sha":"base-path"}}]},
+            {"headSha":"sha-distinct","workflowName":"Shared CI","workflowPath":".github/workflows/alpha.yml@refs/heads/main","workflowId":81,"status":"completed","conclusion":"success","createdAt":"2026-11-24T12:14:00Z","url":"https://example.test/run/alpha","pullRequests":[{"number":568,"base":{"sha":"base-distinct"}}]},
+            {"headSha":"sha-distinct","workflowName":"Shared CI","workflowPath":".github/workflows/beta.yml@refs/heads/main","workflowId":82,"status":"completed","conclusion":"failure","createdAt":"2026-11-24T12:15:00Z","url":"https://example.test/run/beta","pullRequests":[{"number":568,"base":{"sha":"base-distinct"}}]},
             {"headSha":"sha-unassociated","workflowName":"No PR association","status":"completed","conclusion":"success","createdAt":"2026-11-24T12:12:00Z","url":"https://example.test/run/no-pr","pullRequests":[]}
           ]
           JSON
@@ -616,6 +619,10 @@ jobs:
           if grep -q 'path-old' <<< "$row567"; then
             echo "older success was selected over a newer run when workflow ID was missing" >&2; exit 1
           fi
+          row568="$(grep -F '| [#568]' <<< "$output")"
+          [[ "$(grep -oF 'Shared CI:' <<< "$row568" | wc -l | tr -d ' ')" -eq 2 ]]
+          grep -Fq 'run/alpha' <<< "$row568"
+          grep -Fq 'run/beta' <<< "$row568"
           if grep -q 'evil.test' <<< "$output"; then
             echo "untrusted PR title URL was not escaped" >&2; exit 1
           fi
