@@ -1022,6 +1022,31 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
+    fun fixtureRootMarkerSyncFailureRemovesPublishedAndTemporaryRecordsDurably() {
+        val runId = UUID.randomUUID().toString()
+        val alias = "glafira_test_rollback_" + runId.replace("-", "")
+        val root = File(appContext.cacheDir, ".fixture-root-sync-failure-$runId").apply { check(mkdir()) }
+        val marker = fixtureRootOwnerMarker(root)
+        var syncCalls = 0
+        try {
+            assertThrows(IOException::class.java) {
+                writeFixtureRootOwnerMarker(runId, root, alias, syncDirectory = { directory ->
+                    syncCalls++
+                    if (syncCalls == 1) throw IOException("injected fixture-root marker publish fsync failure")
+                    syncMarkerDirectory(directory)
+                })
+            }
+            assertEquals("Publication and failed-publication cleanup each require a directory barrier", 2, syncCalls)
+            assertFalse("Failed publication must remove the published ownership marker", Files.exists(marker.toPath(), LinkOption.NOFOLLOW_LINKS))
+            assertTrue("Failed publication must remove the temporary ownership record",
+                root.listFiles { file -> file.name.startsWith(".fixture.owner.$runId") }.orEmpty().isEmpty())
+        } finally {
+            if (root.exists()) deleteTreeWithoutFollowingLinks(root.toPath())
+            syncMarkerDirectory(appContext.cacheDir)
+        }
+    }
+
+    @Test
     fun markerDirectorySyncFailureRemovesPublishedMarkerAndTemporaryFile() {
         val marker = rollbackOwnerMarker()
         assertFalse(marker.exists())
