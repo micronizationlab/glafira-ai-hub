@@ -147,7 +147,7 @@ fun BackupSettingsSection() {
                             "Архив проверен: ${verification.fileCount} файлов, ${formatBackupSize(verification.totalBytes)}."
                         } finally {
                             archive.delete()
-                            recoveryPassphrase.fill('\u0000')
+                            recoveryPassphrase.fill(0.toChar())
                         }
                     }
                 }
@@ -347,7 +347,7 @@ fun BackupSettingsSection() {
                                 } catch (error: Exception) {
                                     status = "Ошибка отката: ${error.message}"
                                 } finally {
-                                    recoveryPassphrase.fill('\u0000')
+                                    recoveryPassphrase.fill(0.toChar())
                                     busy = false
                                 }
                             }
@@ -441,7 +441,7 @@ fun BackupSettingsSection() {
                                             } else ""
                                     } finally {
                                         temp.delete()
-                                        recoveryPassphrase.fill('\u0000')
+                                        recoveryPassphrase.fill(0.toChar())
                                     }
                                 }
                             }
