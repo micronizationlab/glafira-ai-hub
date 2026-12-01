@@ -1050,3 +1050,26 @@ This is a W08-only registration. PR #801 registers Bridge pairing UX only; it do
 - **Acceptance:** complete state/screen/control inventory; no trust based on device name or arbitrary LAN endpoint; SAS and ephemeral QR/manual-code proof are visible only in the controlled owner-approved enrollment flow; no reusable credentials or secrets logged/persisted; distinct paired/connected/offline/pending/revoked states; independent review and owner approval. No live LAN/two-PC acceptance is implied.
 - **Out of scope:** TLS, cryptography, protocol, permissions, runtime, database/schema, Android HTTPS server, Hub authority and security-policy changes.
 - **Lifecycle:** PR #801 merged successfully at `995c143c252fc93454c45c646af18a0657c9235e`; W08 READY → RESERVED is recorded against that exact merge SHA. The future design file remains blocked until a separate exact post-merge Main/path pin is recorded.
+
+
+## Append-only W03 activation — Windows Desktop / Hub UX — 2026-12-01
+
+### W03 registry extension
+
+| Work Item ID | Registered parent | Step / executable leaf | Owner | Scope | Status | Evidence / next action |
+|---|---|---|---|---|---|---|
+| GLAFIRA-S000-W03 | `1.11.1.1.6.1` | `1.11.1.1.6.1.1` | GLAFIRA (one-time owner authorization 2026-12-01) | Windows Desktop / Hub workspace UX; issue #674 / umbrella #672 | IN_PROGRESS | Exact Main pin `70879b2e5063e44930152b2c1ebb4d91553b4c7`; branch `docs/windows-desktop-hub-ux-one-time-reservation-20261201`; exclusive file `docs/design/WINDOWS_DESKTOP_HUB_UX.md`; WBS activation commit `046db4bfcfdaa4c2c686767f5da0144dfea2c4d9`; runtime issue #123 remains OPEN and unchanged |
+
+### GLAFIRA-S000-W03 — detailed reservation and one-time activation
+
+- **Hierarchy:** `1.11.1.1.6` Windows Desktop / Hub workspace UX → `1.11.1.1.6.1` information architecture and screen inventory → executable leaf `1.11.1.1.6.1.1`.
+- **Tracker:** issue #674; umbrella #672.
+- **Owner authorization:** explicit one-time owner permission on 2026-12-01 to amend/activate the WBS reservation and proceed with the scoped design artifact.
+- **Executor / reviewer:** GLAFIRA coordinator / independent Proofline review; explicit owner design acceptance remains separate.
+- **Exact base / branch:** Main `70879b2e5063e44930152b2c1ebb4d91553b4c7`; `docs/windows-desktop-hub-ux-one-time-reservation-20261201`.
+- **Exclusive path:** `docs/design/WINDOWS_DESKTOP_HUB_UX.md` only.
+- **Scope:** screen-by-screen UX for navigation, chat/project workspace, agent/task monitoring, Hub connection/pairing status, diagnostics and responsive desktop layouts. ICQ 2003 identity with light Apple/macOS polish and mandatory ICQ flower.
+- **Dependencies / factual boundaries:** #123 is the source runtime issue and remains OPEN; the Hub is transport/fleet host, not a second policy Core. Document existing capabilities and missing Core-owned outbox/inbox, result/ACK, restart and multi-Agent states. Shared visual tokens #679 remain pending; mark token-dependent values provisional.
+- **No-go boundaries:** no runtime code, transport, protocol, database, permission, cryptography, security policy, Core authority or owner approval behavior changes. Design is not runtime acceptance.
+- **Acceptance:** complete screen and state inventory; success/loading/empty/error/cancel/accessibility states; keyboard/focus and responsive behavior; grounded references to existing contracts; unresolved owner decisions clearly marked; ICQ flower; independent review and owner acceptance.
+- **Status:** IN_PROGRESS on the above branch. No PR, tests, Docs CI, build or merge was created/performed in this cycle.
