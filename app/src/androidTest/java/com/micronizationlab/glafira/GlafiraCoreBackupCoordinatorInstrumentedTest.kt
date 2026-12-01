@@ -66,6 +66,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         var committedMarkerDirectorySyncCompleted = false
         var failCleanupPendingPostDeleteSyncOnce = false
         var failCommittedCleanupWithAssertionOnce = false
+        var cancelCommittedCleanupOnce = false
         override suspend fun <T> withPaused(block: () -> T): T {
             pauseCount++
             return block()
@@ -81,6 +82,10 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             }
         }
         override fun beforeCommittedJournalCleanup() {
+            if (cancelCommittedCleanupOnce) {
+                cancelCommittedCleanupOnce = false
+                throw kotlinx.coroutines.CancellationException("injected committed cleanup cancellation")
+            }
             if (failCommittedCleanupWithAssertionOnce) {
                 failCommittedCleanupWithAssertionOnce = false
                 throw AssertionError("injected fatal committed cleanup failure")
@@ -934,6 +939,28 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 File(context.noBackupFilesDir, "glafira-restore-journal").exists())
         } finally {
             fixtureRuntimeHooks.failCommittedCleanupWithAssertionOnce = false
+            archive.delete()
+            rollbackCipher.deleteKey()
+            passphrase.fill(0.toChar())
+        }
+    }
+
+    @Test
+    fun cancellationAfterCommitIsPropagatedEvenWhenCleanupRetrySucceeds() = runBlocking {
+        val passphrase = disposablePassphrase()
+        val coordinator = isolatedCoordinator()
+        val archive = coordinator.create(passphrase)
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
+        fixtureRuntimeHooks.cancelCommittedCleanupOnce = true
+        try {
+            val failure = assertThrows(kotlinx.coroutines.CancellationException::class.java) {
+                runBlocking { coordinator.restore(archive, passphrase) }
+            }
+            assertEquals("injected committed cleanup cancellation", failure.message)
+            assertFalse("Recovery retry may finish cleanup, but cancellation is still propagated",
+                journal.exists())
+        } finally {
+            fixtureRuntimeHooks.cancelCommittedCleanupOnce = false
             archive.delete()
             rollbackCipher.deleteKey()
             passphrase.fill(0.toChar())
