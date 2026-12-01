@@ -116,6 +116,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         }
     }
     private val fixtureRuntimeHooks = FixtureBackupRuntimeHooks()
+    private var displacedNoBackupEvidence: File? = null
 
     @Before
     fun setUp() = runBlocking {
@@ -126,6 +127,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             cleanupOwnedLeftoverRollbackFixture()
             testRunId = UUID.randomUUID().toString()
             fixtureRuntimeHooks.pauseContexts.clear()
+            displacedNoBackupEvidence = null
             fixtureRuntimeHooks.pauseCount = 0
             fixtureRuntimeHooks.failPauseForRestoreCount = 0
             fixtureRuntimeHooks.failCommittedMarkerSyncCount = 0
@@ -193,7 +195,11 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                     }
                     val installationMarker = rollbackOwnerMarker()
                     val fixtureJournal = File(testRoot, "no-backup/glafira-restore-journal")
-                    check(!installationMarker.exists() && !rollbackJournalPathPresent(fixtureJournal)) {
+                    val displacedEvidence = displacedNoBackupEvidence
+                    check(displacedEvidence == null ||
+                        (!displacedEvidence.exists() && !Files.isSymbolicLink(displacedEvidence.toPath()))
+                    ) { "Preserving fixture root because displaced rollback evidence was not restored." }
+                    check(!installationMarker.exists() && !rollbackJournalDirectoryPresent(fixtureJournal)) {
                         "Preserving fixture root because rollback ownership/recovery evidence remains."
                     }
                     checkFixtureRootOwnership(testRunId, testRoot)
@@ -820,6 +826,23 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 Os.fsync(noBackupDirectoryFd)
             }
         }
+        openSecureDirectory(expectedNoBackupRoot).use { parent ->
+            val parentKey = parent.getFileAttributeView(BasicFileAttributeView::class.java)
+                ?.readAttributes()?.fileKey() ?: throw IOException("No-backup parent identity is unavailable after key cleanup.")
+            check(parentKey == expectedNoBackupKey) { "No-backup parent changed before empty journal removal." }
+            val journalName = expectedJournal.fileName
+            val journalAttributes = parent.getFileAttributeView(
+                journalName, BasicFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS
+            )?.readAttributes() ?: throw IOException("Empty rollback journal disappeared before directory removal.")
+            check(journalAttributes.isDirectory && !journalAttributes.isSymbolicLink &&
+                journalAttributes.fileKey() == expectedJournalKey
+            ) { "Rollback journal was replaced before empty directory removal." }
+            parent.newDirectoryStream(journalName, LinkOption.NOFOLLOW_LINKS).use { emptyJournal ->
+                check(!emptyJournal.iterator().hasNext()) { "Rollback journal is not empty after key cleanup." }
+            }
+            parent.deleteDirectory(journalName)
+            Os.fsync(noBackupDirectoryFd)
+        }
         } finally {
             try {
                 Os.close(journalDirectoryFd)
@@ -1010,6 +1033,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                         }
                     ) {
                         check(journal.mkdir())
+                        writeTestJournalOwnerMarker(journal, testRunId)
                         File(journal, "restore.pending").writeText("owned-journal")
                         rollbackCipher.encrypt(source, encrypted)
                     }
@@ -1039,6 +1063,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
         val noBackup = context.noBackupFilesDir
         val movedOriginal = File(noBackup.parentFile, "no-backup-original-$testRunId")
+        displacedNoBackupEvidence = movedOriginal
         val source = File(context.cacheDir, "rollback-parent-race-source-$testRunId").apply { writeText("source") }
         val encrypted = File(context.cacheDir, "rollback-parent-race-encrypted-$testRunId")
         var originalNoBackupMoved = false
@@ -1058,6 +1083,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                         }
                     ) {
                         check(journal.mkdir())
+                        writeTestJournalOwnerMarker(journal, testRunId)
                         File(journal, "restore.pending").writeText("owned-journal")
                         rollbackCipher.encrypt(source, encrypted)
                     }
@@ -1075,6 +1101,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 if (movedOriginal.exists() && !noBackup.exists()) {
                     Files.move(movedOriginal.toPath(), noBackup.toPath(), StandardCopyOption.ATOMIC_MOVE)
                 }
+                if (!movedOriginal.exists()) displacedNoBackupEvidence = null
             }
             withOwnedRollbackKey { }
             // Preserve a displaced original if restoration failed; it contains owner proof.
@@ -1104,6 +1131,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                         }
                     ) {
                         check(journal.mkdir())
+                        writeTestJournalOwnerMarker(journal, testRunId)
                         File(journal, "restore.pending").writeText("original-journal")
                         rollbackCipher.encrypt(source, encrypted)
                     }
@@ -1149,6 +1177,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                         }
                     ) {
                         check(journal.mkdir())
+                        writeTestJournalOwnerMarker(journal, testRunId)
                         File(journal, "restore.pending").writeText("GLAFIRA_RESTORE_ROLLBACK_V3")
                         rollbackCipher.encrypt(source, encrypted)
                     }
@@ -1181,6 +1210,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
         withOwnedRollbackKey {
             check(journal.mkdir())
+            writeTestJournalOwnerMarker(journal, testRunId)
             File(journal, "restore.pending").writeText("GLAFIRA_RESTORE_ROLLBACK_V3")
             File(journal, "database.db").writeText("encrypted-fixture-placeholder")
             File(journal, "files.glb").writeText("encrypted-fixture-placeholder")
@@ -1322,9 +1352,6 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                     )
                                 }
                                 if (rollbackJournalDirectoryPresent(journal)) {
-                                    if (rollbackJournalPathPresent(journal)) {
-                                        writeTestJournalOwnerMarker(journal, runId)
-                                    }
                                     deleteOwnedRollbackJournalWithoutFollowingLinks(
                                         journal,
                                         runId,
@@ -1436,10 +1463,10 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             cleanupOwnedLeftoverRollbackFixture()
 
             assertFalse("Stale fixture root is reclaimed", root.exists())
-            assertFalse("Secondary alias key is reclaimed", secondCipher.keyExists())
-            assertFalse("Third alias key is reclaimed", thirdCipher.keyExists())
-            assertFalse("Secondary owner marker is reclaimed", fixtureKeyOwnerMarker(secondAlias, staleRunId).exists())
-            assertFalse("Third owner marker is reclaimed", fixtureKeyOwnerMarker(thirdAlias, staleRunId).exists())
+            assertTrue("Secondary alias key survives without a validated rollback journal", secondCipher.keyExists())
+            assertTrue("Third alias key survives without a validated rollback journal", thirdCipher.keyExists())
+            assertTrue("Secondary owner marker survives with its key", fixtureKeyOwnerMarker(secondAlias, staleRunId).isFile)
+            assertTrue("Third owner marker survives with its key", fixtureKeyOwnerMarker(thirdAlias, staleRunId).isFile)
         } finally {
             secondCipher.deleteKey()
             thirdCipher.deleteKey()
