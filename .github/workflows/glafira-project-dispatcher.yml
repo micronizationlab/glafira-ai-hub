@@ -389,7 +389,12 @@ jobs:
                 and (
                   ($path != ".github/workflows/java-format-check.yml"
                    and ($path != "" or $name != "GLAFIRA Java Format Check"))
-                  or (($run.displayTitle // "") | startswith("VALIDATION - Java format"))
+                  or (
+                  if (($run.displayTitle // null) | type) == "string"
+                  then (($run.displayTitle // "") | startswith("VALIDATION - Java format"))
+                  else false
+                  end
+                )
                 );
             $prs[0][] as $pr
             | select(($pr.headRefOid | type) == "string" and $pr.headRefOid != ""
