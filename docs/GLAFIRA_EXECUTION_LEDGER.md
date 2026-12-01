@@ -1072,3 +1072,8 @@ This is a W08-only registration. PR #801 registers Bridge pairing UX only; it do
 - **Critical correction:** iOS `/bridge/v1/pairing` and Windows `/bridge/v1/pair` are not aliases. The latter is Windows Agent ticket redemption. Changing only the URL would preserve the wrong credential/approval semantics.
 - **Required acceptance:** same versioned peer contract across iOS/Windows, pinned TLS, one-time invitation, explicit owner approval before credential release, key epoch/revocation, replay/expiry rejection, lost-ack reconciliation, Hub restart reconnect, real LAN round-trip and physical revocation.
 - **Status:** BLOCKED on #123 contract; registration only. No tests, builds, CI, source edits or merge performed.
+### W14 lifecycle event — blocked on authoritative Hub peer contract — 2026-12-01
+
+| Sequence | Unique event ID | Transition | blocked_from | Actor | Reason / evidence |
+|---|---|---|---|---|---|
+| 0001 | `WBS-2026-12-01-GLAFIRA-S000-W14-PROPOSED-BLOCKED-001` | PROPOSED → BLOCKED | PROPOSED | GLAFIRA | #123 has not yet merged the authoritative Core-peer pairing contract; issue #392 confirms the Agent route is semantically different. Owner authorized WBS registration only; source edits remain blocked. |
