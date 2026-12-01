@@ -706,10 +706,19 @@ jobs:
           set -euo pipefail
           if [[ "$1" == "api" && "$2" == "graphql" ]]; then
             echo graphql >> "$CALL_LOG"
-            if [[ " $* " == *"endCursor=cursor-one"* ]]; then
+            requested_cursor=""
+            for argument in "$@"; do
+              case "$argument" in
+                endCursor=*) requested_cursor="\${argument#endCursor=}" ;;
+              esac
+            done
+            if [[ "$requested_cursor" == $'cursor-one\n' ]]; then
               cat "$SECOND_PAGE"
-            else
+            elif [[ -z "$requested_cursor" ]]; then
               cat "$FIRST_PAGE"
+            else
+              echo "unexpected cursor value received by fake gh" >&2
+              exit 29
             fi
             exit 0
           fi
@@ -1092,10 +1101,19 @@ graphql\ngraphql' ]]
           set -euo pipefail
           if [[ "$1" == "api" && "$2" == "graphql" ]]; then
             echo graphql >> "$CALL_LOG"
-            if [[ " $* " == *"endCursor=cursor-one"* ]]; then
+            requested_cursor=""
+            for argument in "$@"; do
+              case "$argument" in
+                endCursor=*) requested_cursor="\${argument#endCursor=}" ;;
+              esac
+            done
+            if [[ "$requested_cursor" == $'cursor-one\n' ]]; then
               cat "$SECOND_PAGE"
-            else
+            elif [[ -z "$requested_cursor" ]]; then
               cat "$FIRST_PAGE"
+            else
+              echo "unexpected cursor value received by fake gh" >&2
+              exit 29
             fi
             exit 0
           fi
