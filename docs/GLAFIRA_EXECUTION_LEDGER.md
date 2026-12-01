@@ -932,7 +932,7 @@ A subsequent independent review against head `edc6edf4692eda8de2e30db40c5faad24c
 
 | Work Item ID | Registered parent | Step / executable leaf | Owner | Scope | Status | Evidence / next action |
 |---|---|---|---|---|---|---|
-| GLAFIRA-S000-W10 | `1.1.7.1.1.1` | `1.1.7.1.1.1.1` (subtask `1.1.7.1.1.1`) | GLAFIRA (active assignment after fresh scan) | Core pending-delivery recovery guard; issue #828 | PROPOSED | PR #834; branch `wbs/GLAFIRA-S000-W10-pending-delivery-journal-guard`; base `06b9bfdee05c9cc626b5fafb7446870b53a0cc5c`; changed files WBS §17 + W10 row/detail only; implementation files `PendingDelivery.kt` and new `PendingDeliveryInstrumentedTest.kt` remain blocked pending #827 merge and exact Main/path pin |
+| GLAFIRA-S000-W10 | `1.1.7.1.1.1` | `1.1.7.1.1.1.1` (subtask `1.1.7.1.1.1`) | GLAFIRA (one-time owner authorization 2026-12-01) | Core pending-delivery recovery acceptance; issue #828 | IN_PROGRESS | PR #834 merged at `3ae8aaa600cda8bee5276de3ce95baa472b4d2bb`; current Main already contains shared fail-closed guard; one-time owner authorization activates focused acceptance test on branch `fix/core-w10-pending-delivery-test-20261201`; test commit `f29e55990a4578d7403bf8d0a196de6ab9d240c3`; no production duplicate guard edit; no tests/CI run |
 
 ### GLAFIRA-S000-W10 — detailed WBS record
 
@@ -1050,3 +1050,12 @@ This is a W08-only registration. PR #801 registers Bridge pairing UX only; it do
 - **Acceptance:** complete state/screen/control inventory; no trust based on device name or arbitrary LAN endpoint; SAS and ephemeral QR/manual-code proof are visible only in the controlled owner-approved enrollment flow; no reusable credentials or secrets logged/persisted; distinct paired/connected/offline/pending/revoked states; independent review and owner approval. No live LAN/two-PC acceptance is implied.
 - **Out of scope:** TLS, cryptography, protocol, permissions, runtime, database/schema, Android HTTPS server, Hub authority and security-policy changes.
 - **Lifecycle:** PR #801 merged successfully at `995c143c252fc93454c45c646af18a0657c9235e`; W08 READY → RESERVED is recorded against that exact merge SHA. The future design file remains blocked until a separate exact post-merge Main/path pin is recorded.
+
+
+### W10 lifecycle event — owner-authorized implementation start — 2026-12-01
+
+- **Sequence:** `0001` (first implementation lifecycle event; prior proposal/merge provenance remains unchanged).
+- **Unique event ID:** `WBS-2026-12-01-GLAFIRA-S000-W10-RESERVED-IN_PROGRESS-001`.
+- **Transition:** `RESERVED → IN_PROGRESS` under the owner's one-time explicit authorization to activate the previously merged W10 reservation and pin its paths for this repair cycle.
+- **Evidence:** PR #834 merge SHA `3ae8aaa600cda8bee5276de3ce95baa472b4d2bb`; Main source recheck in issue #828 comments 7279523035 and 7300530888 confirms the production guard is already present; implementation branch `fix/core-w10-pending-delivery-test-20261201`; test file commit `f29e55990a4578d7403bf8d0a196de6ab9d240c3`.
+- **Scope:** add only `PendingDeliveryInstrumentedTest.kt`; no duplicate production guard change. No tests/build/CI were run, and no merge is claimed.
