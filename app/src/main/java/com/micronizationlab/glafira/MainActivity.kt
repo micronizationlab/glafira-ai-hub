@@ -87,17 +87,52 @@ class MainActivity : FragmentActivity() {
 @Composable
 fun App() {
     val context = LocalContext.current
-    var needsRecovery by remember { mutableStateOf(GlafiraCoreBackupCoordinator.hasInterruptedRestore(context)) }
-    if (needsRecovery) {
-        Column(Modifier.fillMaxSize().background(Bg).padding(16.dp).verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+    val scope = rememberCoroutineScope()
+    var needsRecovery by remember { mutableStateOf(false) }
+    var recoveryProbeComplete by remember { mutableStateOf(false) }
+    var recoveryProbeRunning by remember { mutableStateOf(false) }
+
+    // The recovery probe walks durable files. Never run it synchronously during
+    // composition or from a button callback on the main thread; fail closed until
+    // the first IO probe completes so WorkspaceApp cannot briefly start early.
+    LaunchedEffect(context) {
+        recoveryProbeRunning = true
+        needsRecovery = withContext(Dispatchers.IO) {
+            GlafiraCoreBackupCoordinator.hasInterruptedRestore(context)
+        }
+        recoveryProbeComplete = true
+        recoveryProbeRunning = false
+    }
+
+    when {
+        !recoveryProbeComplete -> Column(
+            Modifier.fillMaxSize().background(Bg).padding(16.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text("Проверка восстановления…", color = Gr, fontSize = 16.sp)
+        }
+        needsRecovery -> Column(Modifier.fillMaxSize().background(Bg).padding(16.dp).verticalScroll(androidx.compose.foundation.rememberScrollState())) {
             Text("Восстановление было прервано", color = Red, fontSize = 20.sp)
             Text("Введите пароль прерванного восстановления и выполните откат ниже. Рабочие данные и отправка задач заблокированы до завершения отката.", color = Tx)
             BackupSettingsSection()
-            Button(onClick = { needsRecovery = GlafiraCoreBackupCoordinator.hasInterruptedRestore(context) }) {
-                Text("ПРОВЕРИТЬ И ПРОДОЛЖИТЬ")
+            Button(
+                enabled = !recoveryProbeRunning,
+                onClick = {
+                    scope.launch {
+                        recoveryProbeRunning = true
+                        needsRecovery = withContext(Dispatchers.IO) {
+                            GlafiraCoreBackupCoordinator.hasInterruptedRestore(context)
+                        }
+                        recoveryProbeRunning = false
+                    }
+                }
+            ) {
+                Text(if (recoveryProbeRunning) "ПРОВЕРКА…" else "ПРОВЕРИТЬ И ПРОДОЛЖИТЬ")
             }
         }
-    } else WorkspaceApp()
+        else -> WorkspaceApp()
+    }
 }
 
 @Composable
