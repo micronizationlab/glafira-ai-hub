@@ -153,6 +153,7 @@ jobs:
                         type == "object"
                         and (
                           (.__typename == "CheckRun"
+                            and (.databaseId | type) == "number"
                             and (.name | type) == "string" and .name != ""
                             and (.status | type) == "string"
                             and (.conclusion == null or (.conclusion | type) == "string")
@@ -226,6 +227,7 @@ jobs:
                         type == "object"
                         and (
                           ( .__typename == "CheckRun"
+                            and (.databaseId | type) == "number"
                             and (.name | type) == "string" and .name != ""
                             and (.status | type) == "string"
                             and (.conclusion == null or (.conclusion | type) == "string")
