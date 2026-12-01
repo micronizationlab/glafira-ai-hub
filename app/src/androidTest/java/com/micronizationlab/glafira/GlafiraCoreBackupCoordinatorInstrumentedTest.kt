@@ -801,6 +801,49 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
+    fun replacedNoBackupParentIsDetectedAfterDirectorySync() = runBlocking {
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
+        val noBackup = context.noBackupFilesDir
+        val movedOriginal = File(noBackup.parentFile, "no-backup-original-$testRunId")
+        val source = File(context.cacheDir, "rollback-parent-race-source-$testRunId").apply { writeText("source") }
+        val encrypted = File(context.cacheDir, "rollback-parent-race-encrypted-$testRunId")
+        try {
+            val failure = assertThrows(IllegalStateException::class.java) {
+                runBlocking {
+                    withOwnedRollbackKey(
+                        syncParentDirectory = { parent ->
+                            check(noBackup.renameTo(movedOriginal))
+                            check(noBackup.mkdir())
+                            File(noBackup, "replacement-canary").writeText("must-survive")
+                            syncMarkerDirectory(parent)
+                        }
+                    ) {
+                        check(journal.mkdir())
+                        File(journal, "restore.pending").writeText("owned-journal")
+                        rollbackCipher.encrypt(source, encrypted)
+                    }
+                }
+            }
+            assertTrue("Replaced no-backup parent is rejected", failure.message.orEmpty().contains("No-backup directory was replaced"))
+            assertEquals("must-survive", File(noBackup, "replacement-canary").readText())
+            assertTrue("Rollback key is preserved after parent replacement", rollbackKeyExists())
+            assertTrue("Owner proof remains in the moved original parent", File(movedOriginal, rollbackOwnerMarker().name).isFile)
+        } finally {
+            if (noBackup.exists() && !Files.isSymbolicLink(noBackup.toPath())) {
+                deleteTreeWithoutFollowingLinks(noBackup.toPath())
+            }
+            if (movedOriginal.exists()) {
+                check(!noBackup.exists())
+                Files.move(movedOriginal.toPath(), noBackup.toPath(), StandardCopyOption.ATOMIC_MOVE)
+            }
+            withOwnedRollbackKey { }
+            if (movedOriginal.exists()) deleteTreeWithoutFollowingLinks(movedOriginal.toPath())
+            source.delete()
+            encrypted.delete()
+        }
+    }
+
+    @Test
     fun replacedJournalDirectoryIsPreservedBeforeKeyDeletion() = runBlocking {
         val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
         val movedOriginal = File(context.noBackupFilesDir, "glafira-restore-journal-original-$testRunId")
