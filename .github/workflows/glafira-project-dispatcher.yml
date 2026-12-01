@@ -681,6 +681,31 @@ jobs:
           jq -e 'length == 3 and .[0].number == 3 and .[1].number == 1 and .[2].number == 2 and .[1].baseRefOid == "b1" and .[1].statusCheckRollup[0].name == "Android CI" and .[1].statusCheckRollup[0].conclusion == "SUCCESS"' <<< "$stable_boundary_prs" >/dev/null
           [[ "$(cat "$tmp/stable-boundary.log.scan-count")" == "2" ]]
           [[ "$(cat "$tmp/stable-boundary.log.boundary-count")" == "2" ]]
+          # A successful two-page inventory must retain every PR and its head-Commit check rollup.
+          cat > "$tmp/fake-bin/gh" <<'GH_TWO_PAGES'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          if [[ "$1" == "api" && "$2" == "graphql" && "$3" == "--paginate" ]]; then
+            [[ "$5" == *"headRef { target"* && "$5" == *"... on Commit"* ]] || exit 90
+            cat <<'JSON'
+          {"data":{"repository":{"pullRequests":{"totalCount":2,"pageInfo":{"hasNextPage":true,"endCursor":"page-two"},"nodes":[{"number":1,"title":"first","headRefName":"a","headRefOid":"head-a","baseRefOid":"base-a","isDraft":false,"url":"https://example.test/1","headRef":{"target":{"oid":"head-a","statusCheckRollup":{"contexts":{"nodes":[{"__typename":"CheckRun","name":"Android CI","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/android"}]}}}}}]}}}}
+          {"data":{"repository":{"pullRequests":{"totalCount":2,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":2,"title":"second","headRefName":"b","headRefOid":"head-b","baseRefOid":"base-b","isDraft":true,"url":"https://example.test/2","headRef":{"target":{"oid":"head-b","statusCheckRollup":{"contexts":{"nodes":[{"__typename":"CheckRun","name":"Windows CI","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/windows"}]}}}}}]}}}}
+          JSON
+            exit 0
+          elif [[ "$1" == "api" && "$2" == "graphql" && "$3" == "-f" ]]; then
+            printf '%s\n' '{"data":{"repository":{"pullRequests":{"totalCount":2,"nodes":[{"number":1}]}}}}'
+            exit 0
+          fi
+          exit 99
+          GH_TWO_PAGES
+          chmod +x "$tmp/fake-bin/gh"
+          two_page_prs="$(GLAFIRA_GH_BIN="$tmp/fake-bin/gh" env -u 'BASH_FUNC_gh%%' PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub)"
+          jq -e 'length == 2
+            and .[0].number == 1 and .[0].baseRefOid == "base-a"
+            and .[0].statusCheckRollup[0].name == "Android CI"
+            and .[1].number == 2 and .[1].baseRefOid == "base-b"
+            and .[1].statusCheckRollup[0].name == "Windows CI"' <<< "$two_page_prs" >/dev/null
+
           # A later-page GraphQL failure must discard partial stdout and never call REST.
           cat > "$tmp/fake-bin/gh" <<'GH'
           #!/usr/bin/env bash
