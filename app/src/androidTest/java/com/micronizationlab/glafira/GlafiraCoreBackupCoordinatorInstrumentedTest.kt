@@ -471,6 +471,26 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         }
     }
 
+    private fun syncDirectoryWithoutFollowingLinks(directory: File) {
+        val path = directory.toPath()
+        val before = Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS).fileKey()
+            ?: throw IOException("Directory identity is unavailable before fsync.")
+        val descriptor = Os.open(
+            path.toString(),
+            OsConstants.O_RDONLY or OsConstants.O_DIRECTORY or OsConstants.O_NOFOLLOW,
+            0
+        )
+        try {
+            val afterOpen = Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS).fileKey()
+            check(afterOpen == before) { "Directory path was replaced while opening its fsync handle." }
+            Os.fsync(descriptor)
+            val afterSync = Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS).fileKey()
+            check(afterSync == before) { "Directory path was replaced during fsync." }
+        } finally {
+            Os.close(descriptor)
+        }
+    }
+
     private fun rollbackJournalDirectoryPresent(journal: File): Boolean {
         val path = journal.toPath()
         val exists = Files.exists(path, LinkOption.NOFOLLOW_LINKS)
@@ -1116,7 +1136,6 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         beforeFixtureHandleValidation: () -> Unit = {},
         beforeJournalPathValidation: () -> Unit = {},
         beforeJournalDelete: () -> Unit = {},
-        syncParentDirectory: (File) -> Unit = ::syncMarkerDirectory,
         block: suspend () -> T
     ): T {
         assertNoActiveCoreWork()
@@ -1174,15 +1193,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                 } else if (rollbackKeyExists()) {
                                     // A prior attempt may have durably removed the journal but failed
                                     // to delete the key. The matching owner marker is the retry proof.
-                                    val noBackupPath = context.noBackupFilesDir.toPath()
-                                    val beforeSync = Files.readAttributes(
-                                        noBackupPath, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS
-                                    ).fileKey() ?: throw IOException("No-backup directory identity is unavailable before retry sync.")
-                                    syncParentDirectory(context.noBackupFilesDir)
-                                    val afterSync = Files.readAttributes(
-                                        noBackupPath, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS
-                                    ).fileKey() ?: throw IOException("No-backup directory identity is unavailable after retry sync.")
-                                    check(beforeSync == afterSync) { "No-backup directory was replaced during retry sync." }
+                                    syncDirectoryWithoutFollowingLinks(context.noBackupFilesDir)
                                     deleteKey()
                                 }
                                 clearRollbackOwnerMarker(runId)
