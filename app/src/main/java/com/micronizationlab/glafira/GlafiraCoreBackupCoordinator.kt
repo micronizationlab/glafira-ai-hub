@@ -550,6 +550,40 @@ class GlafiraCoreBackupCoordinator internal constructor(
         // Portable Core exports contain decrypted task/result data. Remove a crash-left
         // export before deleting the rollback evidence that makes recovery safe.
         deleteCommittedPortableSnapshot()
+        // Resolve the journal-owned key before deleting any evidence. For V3 journals
+        // without an alias record, use the historical coordinator alias; V2 plaintext
+        // snapshots do not authorize deletion of a Keystore key.
+        val aliasPath = File(journal, ROLLBACK_KEY_ALIAS_FILE).toPath()
+        val aliasPresence = pathPresenceNoFollow(aliasPath)
+        val pendingPresence = pathPresenceNoFollow(marker.toPath())
+        val hasV3PendingMarker = pendingPresence == PathPresence.PRESENT &&
+            Files.isRegularFile(marker.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+            markerMatches(marker, "GLAFIRA_RESTORE_ROLLBACK_V3")
+        val journalCipher = when {
+            aliasPresence == PathPresence.PRESENT -> rollbackCipherForJournal()
+            aliasPresence == PathPresence.UNKNOWN -> throw IOException("Не удалось определить alias ключа отката; журнал сохранён.")
+            hasV3PendingMarker -> rollbackCipher
+            else -> null
+        }
+        if (journalCipher != null && journalCipher.keyExists()) {
+            val databasePresence = pathPresenceNoFollow(safetyDatabase.toPath())
+            if (databasePresence != PathPresence.PRESENT ||
+                !Files.isRegularFile(safetyDatabase.toPath(), LinkOption.NOFOLLOW_LINKS)
+            ) {
+                throw IOException("Нельзя удалить ключ отката без доступного зашифрованного снимка для проверки владения; журнал сохранён.")
+            }
+            // Authenticate the exact encrypted snapshot with this alias before deleting the
+            // key. If cleanup is interrupted after key deletion, the next pass sees the key
+            // absent and can safely finish removing the already-authenticated rollback files.
+            val verification = File(app.cacheDir, "glafira-rollback-key-proof-${UUID.randomUUID()}.tmp")
+            try {
+                journalCipher.decrypt(safetyDatabase, verification)
+                taskStore.verifyConsistentSnapshot(verification)
+            } finally {
+                Files.deleteIfExists(verification.toPath())
+            }
+            journalCipher.deleteKey()
+        }
         check(!safetyArchive.exists() || safetyArchive.delete()) {
             "Не удалось удалить архив отката; журнал завершения сохранён."
         }
@@ -557,18 +591,6 @@ class GlafiraCoreBackupCoordinator internal constructor(
             "Не удалось удалить снимок отката; журнал завершения сохранён."
         }
         syncDirectory(journal)
-        // Read the journal-owned alias before removing its evidence. For legacy journals
-        // without an alias record, use the coordinator's historical production/test alias.
-        val journalCipher = when {
-            pathPresenceNoFollow(File(journal, ROLLBACK_KEY_ALIAS_FILE).toPath()) == PathPresence.PRESENT ->
-                rollbackCipherForJournal()
-            pathPresenceNoFollow(safetyDatabase.toPath()) != PathPresence.ABSENT ||
-                pathPresenceNoFollow(safetyArchive.toPath()) != PathPresence.ABSENT -> rollbackCipher
-            else -> null // rollback material was already removed by an earlier cleanup pass
-        }
-        // The rollback key is no longer needed because the restored DB was checkpointed before
-        // the durable commit marker was published. A key-delete failure leaves COMMITTED_MARKER.
-        journalCipher?.deleteKey()
         deleteKnownJournalFile(marker)
         deleteKnownJournalFile(File(journal, ROLLBACK_KEY_ALIAS_FILE))
         deleteKnownJournalFile(File(journal, PREPARATION_OWNER_MARKER))
