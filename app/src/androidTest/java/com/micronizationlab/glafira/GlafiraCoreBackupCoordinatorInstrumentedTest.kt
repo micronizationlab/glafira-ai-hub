@@ -749,21 +749,27 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val runId = testRunId
         val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
         val outside = File(context.cacheDir, "journal-link-outside-$runId").apply { check(mkdir()) }
-        val canary = File(outside, "must-survive.txt").apply { writeText("outside") }
+        val allowedJournalEntry = File(outside, "restore.pending").apply {
+            writeText("GLAFIRA_RESTORE_ROLLBACK_V3")
+        }
+        val canary = File(context.cacheDir, "journal-link-outside-canary-$runId").apply { writeText("outside") }
         var callbackRan = false
-        writeRollbackOwnerMarker(runId)
         try {
+            writeRollbackOwnerMarker(runId)
             Files.createSymbolicLink(journal.toPath(), outside.toPath())
-            assertThrows(IllegalStateException::class.java) {
+            val failure = assertThrows(IllegalStateException::class.java) {
                 deleteOwnedRollbackJournalWithoutFollowingLinks(journal, runId) { callbackRan = true }
             }
+            assertEquals("Refusing to delete a missing or linked rollback journal.", failure.message)
             assertFalse("Linked journal must be rejected before key deletion", callbackRan)
             assertTrue("Journal symlink remains for inspection", Files.isSymbolicLink(journal.toPath()))
+            assertTrue("Allowed-looking target entry must survive", allowedJournalEntry.isFile)
             assertEquals("outside", canary.readText())
         } finally {
             if (Files.isSymbolicLink(journal.toPath())) Files.delete(journal.toPath())
             clearRollbackOwnerMarker(runId)
             deleteTreeWithoutFollowingLinks(outside.toPath())
+            canary.delete()
         }
     }
 
@@ -772,17 +778,23 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val runId = testRunId
         val journal = File(context.noBackupFilesDir, "glafira-restore-journal").apply { check(mkdir()) }
         File(journal, "restore.pending").writeText("GLAFIRA_RESTORE_ROLLBACK_V3")
-        val outside = File(context.cacheDir, "owner-marker-link-outside-$runId").apply { writeText("must-survive") }
+        val outside = File(context.cacheDir, "owner-marker-link-outside-$runId").apply {
+            writeText(runId, Charsets.UTF_8)
+        }
         val ownerMarker = rollbackOwnerMarker()
         var callbackRan = false
         try {
             Files.createSymbolicLink(ownerMarker.toPath(), outside.toPath())
-            assertThrows(IllegalStateException::class.java) {
+            val failure = assertThrows(IllegalStateException::class.java) {
                 deleteOwnedRollbackJournalWithoutFollowingLinks(journal, runId) { callbackRan = true }
             }
+            assertEquals(
+                "Refusing to delete a rollback journal without an external owner marker.",
+                failure.message
+            )
             assertFalse("Linked owner marker must be rejected before key deletion", callbackRan)
             assertTrue("Rollback journal remains intact", File(journal, "restore.pending").isFile)
-            assertEquals("must-survive", outside.readText())
+            assertEquals("The symlink target contains a valid owner proof", runId, outside.readText())
         } finally {
             if (Files.isSymbolicLink(ownerMarker.toPath())) Files.delete(ownerMarker.toPath())
             if (rollbackJournalPathPresent(journal)) deleteTreeWithoutFollowingLinks(journal.toPath())
