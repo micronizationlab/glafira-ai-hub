@@ -339,7 +339,7 @@ jobs:
               echo "command substitution probe returned unexpected exit $probe_status" >&2; exit 1
             fi
           fi
-          assert_probe_diagnostic "$tmp/dispatcher-command-substitution-probe.err" "Probe command substitution failure (value=\"\"; value=\"$(false; printf hidden)\"; printf \"%s\" \"$value\") returned exit 1"
+          assert_probe_diagnostic "$tmp/dispatcher-command-substitution-probe.err" 'Probe command substitution failure (value=""; value="$(false; printf hidden)"; printf "%s" "$value") returned exit 1'
           if [[ "${GLAFIRA_FIXTURE_FORCE_PROBE_FAILURE:-0}" == "1" ]]; then
             if force_probe_failure; then
               echo "Injected probe failure unexpectedly succeeded." >&2
