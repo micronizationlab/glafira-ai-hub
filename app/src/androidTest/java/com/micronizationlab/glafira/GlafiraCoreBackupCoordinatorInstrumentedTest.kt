@@ -510,7 +510,6 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         beforeFixtureHandleValidation: () -> Unit = {},
         beforeJournalPathValidation: () -> Unit = {},
         beforeJournalDelete: () -> Unit = {},
-        syncParentDirectory: (File) -> Unit = ::syncMarkerDirectory,
         fixtureOwnerRunId: String = runId,
         additionalAllowedNames: Set<String> = emptySet()
     ) {
@@ -1145,8 +1144,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                         },
                                         beforeFixtureHandleValidation = beforeFixtureHandleValidation,
                                         beforeJournalPathValidation = beforeJournalPathValidation,
-                                        beforeJournalDelete = beforeJournalDelete,
-                                        syncParentDirectory = syncParentDirectory
+                                        beforeJournalDelete = beforeJournalDelete
                                     )
                                 } else if (rollbackKeyExists()) {
                                     // A prior attempt may have durably removed the journal but failed
