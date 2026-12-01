@@ -1411,9 +1411,13 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 assertTrue("Original Core task remains present after failed restore",
                     store.getTask("restore-failure-existing-task") != null)
                 fixtureRuntimeHooks.failPauseForRestoreCount = 0
-                assertThrows(IOException::class.java) {
+                val recoveryFailure = assertThrows(IllegalStateException::class.java) {
                     runBlocking { isolatedCoordinator().recover(passphrase) }
                 }
+                assertTrue(
+                    "Unknown snapshot siblings block committed journal cleanup with an I/O cause",
+                    generateSequence(recoveryFailure as Throwable?) { it.cause }.any { it is IOException }
+                )
                 assertTrue("Recovery preserves unknown owner data instead of deleting it", unknown.isFile)
                 assertTrue("Recovery keeps the journal until unknown staging data is handled", journal.exists())
                 check(unknown.delete())
