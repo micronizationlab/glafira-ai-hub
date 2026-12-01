@@ -53,6 +53,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         var pauseCount = 0
         var failPauseForRestoreCount = 0
         var failPlaintextSnapshotDirectorySyncOnce = false
+        var beforeRollbackJournalReservation: (() -> Unit)? = null
         var plaintextSnapshotDirectorySyncCalls = 0
         var plaintextSnapshotDirectorySyncCompletedCalls = 0
         var failCommittedMarkerSyncCount = 0
@@ -70,6 +71,9 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 failPauseForRestoreCount--
                 throw IOException("injected pause failure after restore")
             }
+        }
+        override fun beforeRollbackJournalReservation() {
+            beforeRollbackJournalReservation?.invoke()
         }
         override fun beforeCommittedJournalCleanup() {
             committedCleanupCalls++
@@ -2222,6 +2226,31 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
+    fun markerlessJournalCanBePreservedForOwnerReviewWithoutDiscardingEvidence() = runBlocking {
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal").apply { check(mkdirs()) }
+        val rollbackDatabase = File(journal, "database.db").apply { writeText("partial-database-stage") }
+        val rollbackArchive = File(journal, "files.glb").apply { writeText("partial-archive-stage") }
+        val rollbackTemp = File(context.cacheDir, "glafira-rollback-recovery-owner-review-$testRunId.tmp")
+            .apply { writeText("stale-temp") }
+        var preserved: File? = null
+        try {
+            assertTrue(GlafiraCoreBackupCoordinator.hasUnmarkedRollbackJournal(context))
+            preserved = isolatedCoordinator().preserveUnmarkedRollbackJournalForOwnerReview()
+            assertFalse("Active journal path is released", journal.exists())
+            assertEquals("partial-database-stage", File(preserved, "database.db").readText())
+            assertEquals("partial-archive-stage", File(preserved, "files.glb").readText())
+            isolatedCoordinator().recover(CharArray(0))
+            assertFalse("Stale plaintext cleanup completes after quarantine", rollbackTemp.exists())
+            assertFalse("Recovery is no longer blocked by the preserved journal", 
+                GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
+        } finally {
+            preserved?.let { if (it.exists()) deleteTreeWithoutFollowingLinks(it.toPath()) }
+            if (journal.exists()) deleteTreeWithoutFollowingLinks(journal.toPath())
+            Files.deleteIfExists(rollbackTemp.toPath())
+        }
+    }
+
+    @Test
     fun recoveryRejectsMarkerlessNonemptyJournalAndPreservesEvidence() = runBlocking {
         val journal = File(context.noBackupFilesDir, "glafira-restore-journal").apply { check(mkdirs()) }
         val rollbackDatabase = File(journal, "database.db").apply { writeText("partial-database-stage") }
@@ -2243,6 +2272,32 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             passphrase.fill(0.toChar())
             Files.deleteIfExists(rollbackTemp.toPath())
             if (journal.exists()) check(journal.deleteRecursively())
+        }
+    }
+
+    @Test
+    fun rollbackJournalReservationNeverReplacesAConcurrentDirectory() {
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
+        val sentinel = File(journal, "concurrent-owner-sentinel")
+        val passphrase = "no-replace-journal-publication".toCharArray()
+        try {
+            fixtureRuntimeHooks.beforeRollbackJournalReservation = {
+                check(journal.mkdir())
+                sentinel.writeText("must-survive")
+            }
+            assertThrows(java.nio.file.FileAlreadyExistsException::class.java) {
+                isolatedCoordinator().prepareRollback(passphrase)
+            }
+            assertEquals("must-survive", sentinel.readText())
+            assertTrue("The concurrently-created journal is preserved", journal.isDirectory)
+            val staging = context.noBackupFilesDir.listFiles { file ->
+                file.name.startsWith(".glafira-restore-journal-staging-")
+            }.orEmpty()
+            assertTrue("Failed publication removes only its own staging directory", staging.isEmpty())
+        } finally {
+            fixtureRuntimeHooks.beforeRollbackJournalReservation = null
+            passphrase.fill(0.toChar())
+            if (journal.exists()) deleteTreeWithoutFollowingLinks(journal.toPath())
         }
     }
 
