@@ -13,6 +13,7 @@ internal interface GlafiraBackupRuntimeHooks {
     suspend fun <T> withPaused(block: () -> T): T
     fun pauseForRestore(context: Context)
     fun beforeCommittedJournalCleanup()
+    fun beforeCommittedMarkerPublication(journal: File) = Unit
     fun beforeDirectorySync(directory: File) = Unit
     fun afterDirectorySync(directory: File) = Unit
 }
@@ -346,6 +347,7 @@ class GlafiraCoreBackupCoordinator internal constructor(
     }
 
     private fun publishCommittedMarker(onCommitted: () -> Unit = {}) {
+        runtimeHooks.beforeCommittedMarkerPublication(journal)
         val markerPath = committedMarker.toPath()
         val markerExists = Files.exists(markerPath, LinkOption.NOFOLLOW_LINKS)
         val markerAbsent = Files.notExists(markerPath, LinkOption.NOFOLLOW_LINKS)
