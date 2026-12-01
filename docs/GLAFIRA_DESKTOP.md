@@ -6,7 +6,7 @@ Status: project started; specification only until implementation and acceptance 
 
 - Android and Desktop are independent, first-class clients. Neither is the permanent master; either can continue work and both use the same Glafira Core authority and synchronized project memory.
 - Glafira Core is the single logical authority for policy, project isolation, provider routing, permissions and audit. Multiple physical Core replicas, if introduced later, must use explicit synchronization and conflict rules rather than silently diverging.
-- The next development priority after required backup acceptance is GLAFIRA Core hardening and the ChatGPT integration path. Desktop UI implementation follows the Core/Bridge contracts; do not let the desktop shell displace Core work.
+- Delivery priority is P1 GLAFIRA Core hardening, P2 Backup & Recovery, then P3 Bridge and Windows Desktop integration. Desktop UI follows accepted Core/Bridge contracts and must not displace Core or recovery work. iOS implementation follows a usable Windows Desktop milestone.
 - Desktop is Windows-first and ICQ-inspired, with opt-in background tray operation.
 
 ## Product goal

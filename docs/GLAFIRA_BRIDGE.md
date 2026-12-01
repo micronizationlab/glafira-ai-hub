@@ -5,7 +5,7 @@ Status: architecture started; no live connection is deployed yet.
 ## Owner-approved decisions
 
 - Android and Desktop are equal, independent clients sharing one logical Glafira Core and common project memory.
-- Core hardening and the ChatGPT connection path take priority over desktop UI implementation.
+- Delivery priority is P1 GLAFIRA Core hardening, P2 Backup & Recovery, then P3 Bridge and Windows Desktop integration. Bridge protocol work must follow the Core authority and recovery contracts; desktop UI must not displace either priority.
 - Bridge must serve both device-to-Core synchronization and the explicitly authorized ChatGPT integration; these are separate interfaces with separate identities and scopes.
 - No rented server, paid relay or public endpoint is deployed without the owner's separate approval.
 
