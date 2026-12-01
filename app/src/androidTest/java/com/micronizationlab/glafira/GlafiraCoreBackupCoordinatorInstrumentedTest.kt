@@ -26,6 +26,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -875,10 +876,10 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 pending,
                 "test prompt",
                 networkCapabilitiesProvider = {
-                    android.net.NetworkCapabilities().apply {
-                        addCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                        addCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-                    }
+                    android.net.NetworkCapabilities.Builder()
+                        .addCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                        .addCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                        .build()
                 },
                 claimPending = { _, _ ->
                     claimAttempts += 1
