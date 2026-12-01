@@ -172,7 +172,7 @@ jobs:
               and ([.[].data.repository.pullRequests.pageInfo.endCursor] as $cursors | (reduce $cursors[] as $cursor ({}; .[$cursor | tostring] = true) | length) == ($cursors | length))
             ' >/dev/null 2>"$graphql_validation_error" <<< "$pages"; then
               pr_nodes="$(jq -s '[.[].data.repository.pullRequests.nodes[]]' <<< "$pages")"
-              check_query='query($number: Int!, $expectedHead: GitObjectID!, $cursor: String!) { repository(owner: "micronizationlab", name: "glafira-ai-hub") { pullRequest(number: $number) { number headRefOid statusCheckRollup { contexts(first: 100, after: $cursor) { pageInfo { hasNextPage endCursor } nodes { __typename ... on CheckRun { name status conclusion detailsUrl } ... on StatusContext { context state targetUrl } } } } } } }'
+              check_query='query($number: Int!, $expectedHead: GitObjectID!, $cursor: String!) { repository(owner: "micronizationlab", name: "glafira-ai-hub") { pullRequest(number: \$number) { number headRefOid statusCheckRollup { contexts(first: 100, after: \$cursor) { pageInfo { hasNextPage endCursor } nodes { __typename ... on CheckRun { name status conclusion detailsUrl } ... on StatusContext { context state targetUrl } } } } } } }'
               normalized_prs_file="$(mktemp "$RUNNER_TEMP/glafira-normalized-prs.XXXXXX")"
               pr_rows_file="$(mktemp "$RUNNER_TEMP/glafira-pr-rows.XXXXXX")"
               : > "$normalized_prs_file"
