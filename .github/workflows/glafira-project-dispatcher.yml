@@ -416,33 +416,41 @@ jobs:
             printf '[]\n' > "$runs"
           fi
 
-          # Refresh after Actions history retrieval. Render only against this final
-          # identity snapshot so a changed head/base cannot inherit stale CI success.
-          : > "$final" || fail "Cannot open final PR snapshot '$final'."
-          if ! bash "$RUNNER_TEMP/fetch-open-prs.sh" "$repo" > "$final"; then
-            fail "Final PR inventory refresh after Actions history retrieval failed."
+          if [[ "$history_fetched" == "true" ]]; then
+            # Refresh only after a required Actions-history request. When history is
+            # skipped, the already reconciled full-membership snapshot is authoritative.
+            : > "$final" || fail "Cannot open final PR snapshot '$final'."
+            if ! bash "$RUNNER_TEMP/fetch-open-prs.sh" "$repo" > "$final"; then
+              fail "Final PR inventory refresh after Actions history retrieval failed."
+            fi
+            if ! jq -e 'type == "array"' "$final" >/dev/null; then
+              fail "Final PR snapshot is malformed or is not a JSON array."
+            fi
+            set +e
+            bash "$RUNNER_TEMP/compare-pr-inventory.sh" "$reconciled" "$final"
+            final_comparison_status=$?
+            set -e
+            if ! final_count="$(jq -er 'length' "$final")"; then
+              fail "Final PR inventory count could not be computed; current identity is UNKNOWN."
+            fi
+            case "$final_comparison_status" in
+              0) final_note="PR inventory remained stable during Actions history retrieval." ;;
+              1)
+                if [[ "$latest_count" -eq 0 && "$final_count" -gt 0 ]]; then
+                  final_note="PRs appeared after the initially empty inventory; fetching their Actions history and confirming a second stable snapshot."
+                else
+                  fail "PR identity changed during Actions history retrieval; the fetched Actions history may be stale. Current identity is UNKNOWN."
+                fi
+                ;;
+              *) fail "Final PR inventory comparison failed (exit $final_comparison_status)." ;;
+            esac
+          else
+            cp "$reconciled" "$final" || fail "Cannot reuse the reconciled PR snapshot."
+            if ! final_count="$(jq -er 'length' "$final")"; then
+              fail "Reconciled PR inventory count could not be computed; current identity is UNKNOWN."
+            fi
+            final_note="Actions history was not needed; using the reconciled full-membership snapshot."
           fi
-          if ! jq -e 'type == "array"' "$final" >/dev/null; then
-            fail "Final PR snapshot is malformed or is not a JSON array."
-          fi
-          set +e
-          bash "$RUNNER_TEMP/compare-pr-inventory.sh" "$reconciled" "$final"
-          final_comparison_status=$?
-          set -e
-          if ! final_count="$(jq -er 'length' "$final")"; then
-            fail "Final PR inventory count could not be computed; current identity is UNKNOWN."
-          fi
-          case "$final_comparison_status" in
-            0) final_note="PR inventory remained stable during Actions history retrieval." ;;
-            1)
-              if [[ "$latest_count" -eq 0 && "$final_count" -gt 0 ]]; then
-                final_note="PRs appeared after the initially empty inventory; fetching their Actions history and confirming a second stable snapshot."
-              else
-                fail "PR identity changed during Actions history retrieval; the fetched Actions history may be stale. Current identity is UNKNOWN."
-              fi
-              ;;
-            *) fail "Final PR inventory comparison failed (exit $final_comparison_status)." ;;
-          esac
 
           # The final refresh can lose a previously usable check rollup without
           # changing PR identity. If history was not fetched for the reconciled
