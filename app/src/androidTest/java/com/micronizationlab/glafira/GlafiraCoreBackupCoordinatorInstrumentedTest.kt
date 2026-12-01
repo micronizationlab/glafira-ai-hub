@@ -506,7 +506,11 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         }
         check(Files.isDirectory(dataRoot, LinkOption.NOFOLLOW_LINKS))
         check(Files.isDirectory(fixtureRoot, LinkOption.NOFOLLOW_LINKS))
-        check(Files.isDirectory(expectedNoBackupRoot, LinkOption.NOFOLLOW_LINKS))
+        check(!Files.isSymbolicLink(expectedNoBackupRoot) &&
+            Files.isDirectory(expectedNoBackupRoot, LinkOption.NOFOLLOW_LINKS)
+        ) {
+            "Refusing to traverse a linked no-backup fixture parent."
+        }
         check(Files.isDirectory(expectedJournal, LinkOption.NOFOLLOW_LINKS)) {
             "Refusing to delete a missing or linked rollback journal."
         }
@@ -833,24 +837,29 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val journal = File(noBackupRoot, "glafira-restore-journal").apply { check(mkdir()) }
         File(journal, "restore.pending").writeText("GLAFIRA_RESTORE_ROLLBACK_V3")
         val outside = File(context.cacheDir, "no-backup-link-outside-$runId").apply { check(mkdir()) }
+        val outsideJournal = File(outside, "glafira-restore-journal").apply { check(mkdir()) }
+        File(outsideJournal, "restore.pending").writeText("GLAFIRA_RESTORE_ROLLBACK_V3")
+        File(outside, "glafira-backup-instrumentation-owner").writeText(runId, Charsets.UTF_8)
         val canary = File(outside, "must-survive.txt").apply { writeText("outside") }
         val source = File(context.cacheDir, "no-backup-link-key-source-$runId").apply { writeText("key-canary") }
         val encrypted = File(context.cacheDir, "no-backup-link-key-$runId")
         var callbackRan = false
-        writeRollbackOwnerMarker(runId)
         try {
+            writeRollbackOwnerMarker(runId)
             rollbackCipher.encrypt(source, encrypted)
             assertTrue(rollbackCipher.keyExists())
             check(noBackupRoot.renameTo(originalNoBackup))
             Files.createSymbolicLink(noBackupRoot.toPath(), outside.toPath())
-            assertThrows(IllegalStateException::class.java) {
+            val failure = assertThrows(IllegalStateException::class.java) {
                 deleteOwnedRollbackJournalWithoutFollowingLinks(File(noBackupRoot, "glafira-restore-journal"), runId) {
                     callbackRan = true
                     rollbackCipher.deleteKey()
                 }
             }
+            assertEquals("Refusing to traverse a linked no-backup fixture parent.", failure.message)
             assertFalse("Linked no-backup parent must be rejected before key deletion", callbackRan)
             assertTrue("Rollback key remains", rollbackCipher.keyExists())
+            assertTrue("Valid-looking journal target remains", File(outsideJournal, "restore.pending").isFile)
             assertEquals("outside", canary.readText())
         } finally {
             if (Files.isSymbolicLink(noBackupRoot.toPath())) Files.delete(noBackupRoot.toPath())
