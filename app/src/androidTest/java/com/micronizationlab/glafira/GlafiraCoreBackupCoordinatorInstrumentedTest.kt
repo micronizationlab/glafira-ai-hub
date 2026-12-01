@@ -727,6 +727,27 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
+    fun unclaimedFixtureDirectoryCleanupNeverDeletesAnExistingKeystoreAlias() {
+        val runId = UUID.randomUUID().toString()
+        val alias = "glafira_test_rollback_" + runId.replace("-", "")
+        val root = File(appContext.cacheDir, "glafira-backup-test-$runId").apply { check(mkdir()) }
+        val cipher = GlafiraRollbackSnapshotCipher(alias)
+        val source = File(appContext.cacheDir, "unclaimed-key-source-$runId").apply { writeText("keep-key") }
+        val encrypted = File(appContext.cacheDir, "unclaimed-key-encrypted-$runId")
+        try {
+            cipher.encrypt(source, encrypted)
+            cleanupUnclaimedFixtureRoot(root, createdByThisSetup = true, runId = runId)
+            assertFalse("The exclusively created unclaimed directory may be removed", root.exists())
+            assertTrue("Directory ownership does not authorize deletion of a preexisting key", cipher.keyExists())
+        } finally {
+            if (cipher.keyExists()) cipher.deleteKey()
+            if (root.exists()) deleteTreeWithoutFollowingLinks(root.toPath())
+            source.delete()
+            encrypted.delete()
+        }
+    }
+
+    @Test
     fun rootOwnerMarkerAloneNeverAuthorizesKeystoreKeyDeletion() {
         val runId = UUID.randomUUID().toString()
         val alias = "glafira_test_rollback_" + runId.replace("-", "")
