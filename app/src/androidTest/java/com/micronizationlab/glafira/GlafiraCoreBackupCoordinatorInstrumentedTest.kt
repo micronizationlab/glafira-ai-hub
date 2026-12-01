@@ -507,6 +507,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         journal: File,
         runId: String,
         afterJournalDeletion: () -> Unit = {},
+        beforeFixtureHandleValidation: () -> Unit = {},
         beforeJournalPathValidation: () -> Unit = {},
         syncParentDirectory: (File) -> Unit = ::syncMarkerDirectory,
         fixtureOwnerRunId: String = runId,
@@ -534,6 +535,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             "Refusing to delete a missing or linked rollback journal."
         }
         checkFixtureRootOwnership(fixtureOwnerRunId, testRoot)
+        beforeFixtureHandleValidation()
         val ownerMarker = rollbackOwnerMarker()
         check(Files.isRegularFile(ownerMarker.toPath(), LinkOption.NOFOLLOW_LINKS)) {
             "Refusing to delete a rollback journal without an external owner marker."
@@ -1032,6 +1034,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
 
     private suspend fun <T> withOwnedRollbackKey(
         deleteKey: () -> Unit = ::deleteFixtureRollbackKey,
+        beforeFixtureHandleValidation: () -> Unit = {},
         beforeJournalPathValidation: () -> Unit = {},
         syncParentDirectory: (File) -> Unit = ::syncMarkerDirectory,
         block: suspend () -> T
@@ -1084,6 +1087,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                         afterJournalDeletion = {
                                             if (rollbackKeyExists()) deleteKey()
                                         },
+                                        beforeFixtureHandleValidation = beforeFixtureHandleValidation,
                                         beforeJournalPathValidation = beforeJournalPathValidation,
                                         syncParentDirectory = syncParentDirectory
                                     )
