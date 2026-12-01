@@ -2297,15 +2297,11 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             text = "must not be claimed after connectivity disappears",
             time = "12:00"
         )
-        val online = android.net.NetworkCapabilities.Builder()
-            .addCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
-            .addCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-            .build()
         var networkChecks = 0
         var claims = 0
-        val provider: (Context) -> android.net.NetworkCapabilities? = {
+        val provider: (Context) -> Boolean = {
             networkChecks++
-            if (networkChecks == 1) online else null
+            networkChecks == 1
         }
         val claim: suspend (PendingMessageStore, String) -> PendingMessage? = { _, _ ->
             claims++
@@ -2316,7 +2312,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 context,
                 pending,
                 "network test",
-                networkCapabilitiesProvider = provider,
+                networkAvailableProvider = provider,
                 claimPending = claim
             )
         }
