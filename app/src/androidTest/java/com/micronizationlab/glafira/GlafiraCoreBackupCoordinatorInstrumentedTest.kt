@@ -770,6 +770,25 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
+    fun orphanCleanupPreservesFixtureWhenNoBackupParentIsSymlinked() {
+        val runId = UUID.randomUUID().toString()
+        val alias = "glafira_test_rollback_" + runId.replace("-", "")
+        val root = File(appContext.cacheDir, "glafira-backup-test-$runId").apply { check(mkdir()) }
+        val noBackup = File(root, "no-backup")
+        val missingTarget = File(appContext.cacheDir, "missing-no-backup-parent-$runId")
+        try {
+            writeFixtureRootOwnerMarker(runId, root, alias)
+            Files.createSymbolicLink(noBackup.toPath(), missingTarget.toPath())
+            cleanupOwnedLeftoverRollbackFixture()
+            assertTrue("A symlinked no-backup parent is occupied evidence", Files.isSymbolicLink(noBackup.toPath()))
+            assertTrue("Fixture root is preserved when its recovery parent is unsafe", root.isDirectory)
+        } finally {
+            if (Files.isSymbolicLink(noBackup.toPath())) Files.delete(noBackup.toPath())
+            if (root.exists()) deleteTreeWithoutFollowingLinks(root.toPath())
+        }
+    }
+
+    @Test
     fun orphanCleanupPreservesFixtureWhenJournalPathIsDanglingSymlink() {
         val runId = UUID.randomUUID().toString()
         val alias = "glafira_test_rollback_" + runId.replace("-", "")
