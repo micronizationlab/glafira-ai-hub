@@ -1823,6 +1823,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val committed = File(target, "restore.committed").apply { writeText("GLAFIRA_RESTORE_COMMITTED_V1") }
         val database = File(target, "database.db").apply { writeText("must-survive") }
         val archive = File(target, "files.glb").apply { writeText("must-survive-too") }
+        val rollbackTemp = File(context.cacheDir, "glafira-rollback-recovery-$runId.tmp")
+            .apply { writeText("rollback-temp-must-survive") }
         val passphrase = "GLAFIRA-committed-journal-link".toCharArray()
         try {
             Files.createSymbolicLink(journal.toPath(), target.toPath())
@@ -1834,8 +1836,10 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             assertTrue("Committed marker in the symlink target is preserved", committed.isFile)
             assertEquals("must-survive", database.readText())
             assertEquals("must-survive-too", archive.readText())
+            assertTrue("Recovery must not clear rollback temp files before rejecting the journal symlink", rollbackTemp.isFile)
         } finally {
             if (Files.isSymbolicLink(journal.toPath())) Files.delete(journal.toPath())
+            check(rollbackTemp.delete())
             check(target.deleteRecursively())
             passphrase.fill(0.toChar())
         }
