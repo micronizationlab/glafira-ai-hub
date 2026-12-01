@@ -1007,6 +1007,37 @@ jobs:
           grep -Fq 'HEAD-ONLY / BASE NOT VERIFIED: Android CI: COMPLETED/SUCCESS' "$tmp/rollup-only-report.md"
           [[ ! -s "$tmp/rollup-history-calls.log" ]]
           echo "dispatcher usable-rollup fallback suppression: PASS"
+          # A stable PR with no usable rollup must fail closed if required Actions history is unavailable.
+          cat > "$tmp/fake-bin/gh" <<'GH_HISTORY_FAIL'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          if [[ "$1" == "api" && "$2" == "graphql" && "$3" == "--paginate" ]]; then
+            printf '%s\n' '{"data":{"repository":{"pullRequests":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":7002,"title":"history-required","headRefName":"main","headRefOid":"head-history","baseRefOid":"base-history","isDraft":false,"url":"https://example.test/7002","headRef":{"target":{"oid":"head-history","statusCheckRollup":{"contexts":{"nodes":[]}}}}}]}}}}'
+            exit 0
+          elif [[ "$1" == "api" && "$2" == "graphql" && "$3" == "-f" ]]; then
+            printf '%s\n' '{"data":{"repository":{"pullRequests":{"totalCount":1,"nodes":[{"number":7002}]}}}}'
+            exit 0
+          elif [[ "$1" == "api" && "$2" == repos/*/actions/runs* ]]; then
+            echo history >> "$CALL_LOG"
+            echo "injected required Actions history outage" >&2
+            exit 31
+          fi
+          exit 99
+          GH_HISTORY_FAIL
+          chmod +x "$tmp/fake-bin/gh"
+          : > "$tmp/history-required-calls.log"
+          if GH_REPO="micronizationlab/glafira-ai-hub" CALL_LOG="$tmp/history-required-calls.log" GITHUB_STEP_SUMMARY="$tmp/history-required-failure.md" GLAFIRA_GH_BIN="$tmp/fake-bin/gh" env -u 'BASH_FUNC_gh%%' PATH="$tmp/fake-bin:$PATH" bash "$RUNNER_TEMP/build-dispatcher-status-report.sh" 2>"$tmp/history-required-failure.err"; then
+            echo "production report accepted unavailable required Actions history" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          grep -Fq "Actions run inventory fetch failed for PRs without usable check rollups" "$tmp/history-required-failure.md"
+          grep -Fq "Current identity is UNKNOWN" "$tmp/history-required-failure.md"
+          [[ "$(cat "$tmp/history-required-calls.log")" == "history" ]]
+          if grep -Fq "| PR |" "$tmp/history-required-failure.md"; then
+            echo "PR table was published after required Actions history failure" >&2; exit 1
+          fi
+
           : > "$tmp/dash-comparator-fetch.log"
           if FETCH_CALL_LOG="$tmp/dash-comparator-fetch.log" bash "$reconcile" "$tmp/large-prs.json" "$tmp/dash-comparator-latest.json" "$tmp/fetch-same-prs.sh" -- "$tmp/large-prs.json" 2>"$tmp/dash-comparator.err"; then
             echo "option-like comparator path was incorrectly accepted" >&2; exit 1
