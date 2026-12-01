@@ -2252,6 +2252,45 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
+    fun manualRecoveryRemovesAnEmptyMarkerlessJournal() = runBlocking {
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal").apply { check(mkdirs()) }
+        val passphrase = "GLAFIRA-empty-markerless-journal".toCharArray()
+        try {
+            assertTrue(GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
+            isolatedCoordinator().recover(passphrase)
+            assertFalse("Recovery removes the exact empty markerless journal", journal.exists())
+            assertFalse("The empty journal no longer blocks owner recovery",
+                GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
+        } finally {
+            passphrase.fill(0.toChar())
+            if (journal.exists()) deleteTreeWithoutFollowingLinks(journal.toPath())
+        }
+    }
+
+    @Test
+    fun manualRecoveryPreservesNonemptyMarkerlessJournalAndReportsBlockedState() = runBlocking {
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal").apply { check(mkdirs()) }
+        val unknown = File(journal, "unexpected-recovery-evidence.bin").apply {
+            writeText("must-survive")
+        }
+        val passphrase = "GLAFIRA-nonempty-markerless-journal".toCharArray()
+        try {
+            val failure = assertThrows(IOException::class.java) {
+                runBlocking { isolatedCoordinator().recover(passphrase) }
+            }
+            assertTrue("Recovery explains why the markerless journal remains blocked",
+                failure.message.orEmpty().contains("неизвестные данные"))
+            assertTrue("Unknown journal evidence remains intact", unknown.isFile)
+            assertEquals("must-survive", unknown.readText())
+            assertTrue("Owner recovery remains visible while evidence is present",
+                GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
+        } finally {
+            passphrase.fill(0.toChar())
+            if (journal.exists()) deleteTreeWithoutFollowingLinks(journal.toPath())
+        }
+    }
+
+    @Test
     fun committedCleanupRejectsSymlinkedPendingMarkerBeforeDeletingRollbackEvidence() = runBlocking {
         val journal = File(context.noBackupFilesDir, "glafira-restore-journal").apply { check(mkdirs()) }
         val committed = File(journal, "restore.committed").apply {
