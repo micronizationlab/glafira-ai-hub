@@ -392,13 +392,23 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             Files.move(temporary.toPath(), marker.toPath(), StandardCopyOption.ATOMIC_MOVE)
             syncMarkerDirectory(parent)
         } catch (error: Throwable) {
-            if (temporary.exists()) {
-                try {
+            try {
+                if (Files.isRegularFile(marker.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+                    marker.readText(Charsets.UTF_8) == runId
+                ) {
+                    check(marker.delete()) { "Could not remove failed published rollback owner marker." }
+                    syncMarkerDirectory(parent)
+                }
+            } catch (cleanup: Throwable) {
+                error.addSuppressed(cleanup)
+            }
+            try {
+                if (temporary.exists()) {
                     check(temporary.delete()) { "Could not remove failed temporary owner marker." }
                     syncMarkerDirectory(parent)
-                } catch (cleanup: Throwable) {
-                    error.addSuppressed(cleanup)
                 }
+            } catch (cleanup: Throwable) {
+                error.addSuppressed(cleanup)
             }
             throw error
         }
@@ -447,7 +457,23 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             Files.move(temporary.toPath(), marker.toPath(), StandardCopyOption.ATOMIC_MOVE)
             syncMarkerDirectory(root)
         } catch (error: Throwable) {
-            if (temporary.exists()) temporary.delete()
+            try {
+                if (Files.isRegularFile(marker.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+                    marker.readText(Charsets.UTF_8) == "$runId\n$alias"
+                ) {
+                    check(marker.delete()) { "Could not remove failed published fixture root owner marker." }
+                    syncMarkerDirectory(root)
+                }
+            } catch (cleanup: Throwable) {
+                error.addSuppressed(cleanup)
+            }
+            try {
+                if (temporary.exists()) check(temporary.delete()) {
+                    "Could not remove failed temporary fixture root owner marker."
+                }
+            } catch (cleanup: Throwable) {
+                error.addSuppressed(cleanup)
+            }
             throw error
         }
     }
@@ -615,9 +641,33 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             if (::testRunId.isInitialized && runId == testRunId) return@forEach
             val owner = fixtureRootOwnerMarker(root)
             val alias = "glafira_test_rollback_" + runId.replace("-", "")
-            if (!owner.isFile || Files.isSymbolicLink(owner.toPath()) ||
-                owner.readText(Charsets.UTF_8) != "$runId\n$alias"
+            val expectedOwnerRecord = "$runId\n$alias"
+            if (owner.isFile && !Files.isSymbolicLink(owner.toPath()) &&
+                owner.readText(Charsets.UTF_8) == expectedOwnerRecord
+            ) {
+                if (Files.exists(File(root, "no-backup/glafira-restore-journal").toPath(), LinkOption.NOFOLLOW_LINKS)) return@forEach
+                GlafiraRollbackSnapshotCipher(alias).deleteKey()
+                deleteTreeWithoutFollowingLinks(root.toPath())
+                syncMarkerDirectory(appContext.cacheDir)
+                return@forEach
+            }
+            // A process may stop after syncing the temporary owner record but before
+            // publishing fixture.owner. The exact run-scoped record is sufficient to
+            // reclaim only this abandoned staging root while the lifetime lock is held.
+            val abandonedOwnerTemps = root.listFiles { file ->
+                file.name == ".fixture.owner.$runId.tmp" &&
+                    Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS)
+            }.orEmpty()
+            val hasValidAbandonedOwner = abandonedOwnerTemps.any { temporary ->
+                runCatching { temporary.readText(Charsets.UTF_8) == expectedOwnerRecord }.getOrDefault(false)
+            }
+            if (!hasValidAbandonedOwner ||
+                Files.exists(File(root, "no-backup/glafira-restore-journal").toPath(), LinkOption.NOFOLLOW_LINKS)
             ) return@forEach
+            deleteTreeWithoutFollowingLinks(root.toPath())
+            syncMarkerDirectory(appContext.cacheDir)
+            return@forEach
+            /* old owner-record cleanup path removed */ 
             if (Files.exists(File(root, "no-backup/glafira-restore-journal").toPath(), LinkOption.NOFOLLOW_LINKS)) return@forEach
             GlafiraRollbackSnapshotCipher(alias).deleteKey()
             deleteTreeWithoutFollowingLinks(root.toPath())
