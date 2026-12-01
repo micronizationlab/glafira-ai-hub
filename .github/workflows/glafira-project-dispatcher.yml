@@ -273,10 +273,10 @@ jobs:
                 and (.data.repository.pullRequests.nodes | length) > 0
               )
               and .[-1].data.repository.pullRequests.pageInfo.hasNextPage == false
-              and (
-                ([.[].data.repository.pullRequests.nodes[].number] | length) ==
-                ([.[].data.repository.pullRequests.nodes[].number] | unique | length)
-              )
+              and ((reduce (.[].data.repository.pullRequests.nodes[].number) as $number
+                ({}; ($number | tostring) as $key |
+                  if has($key) then error("duplicate PR number")
+                  else .[$key] = true end) | type) == "object")
             ' "$pages_file" >/dev/null 2>"$validation_error"; then
               if jq -s '[
                 .[].data.repository.pullRequests.nodes[] |
