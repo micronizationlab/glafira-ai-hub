@@ -224,7 +224,8 @@ class GlafiraCoreBackupCoordinator internal constructor(
             "Обнаружена символическая ссылка вместо журнала восстановления; чтение и очистка остановлены."
         }
         cleanupStaleDecryptedRollbackSnapshots()
-        if (committedMarker.exists()) {
+        val committedMarkerExists = Files.exists(committedMarker.toPath(), LinkOption.NOFOLLOW_LINKS)
+        if (committedMarkerExists) {
             require(
                 Files.isRegularFile(committedMarker.toPath(), LinkOption.NOFOLLOW_LINKS) &&
                     !Files.isSymbolicLink(committedMarker.toPath()) &&
@@ -239,7 +240,27 @@ class GlafiraCoreBackupCoordinator internal constructor(
             cleanupCommittedJournal()
             return true
         }
-        if (!marker.exists()) return false
+        val pendingMarkerExists = Files.exists(marker.toPath(), LinkOption.NOFOLLOW_LINKS)
+        if (!pendingMarkerExists) {
+            val journalExists = Files.exists(journal.toPath(), LinkOption.NOFOLLOW_LINKS)
+            if (journalExists) {
+                require(
+                    Files.isDirectory(journal.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+                        !Files.isSymbolicLink(journal.toPath())
+                ) {
+                    "Некорректный каталог журнала восстановления; он сохранён."
+                }
+                val isEmpty = Files.newDirectoryStream(journal.toPath()).use { entries ->
+                    !entries.iterator().hasNext()
+                }
+                if (!isEmpty) {
+                    throw IOException("В журнале восстановления остались неизвестные данные без маркеров; они сохранены.")
+                }
+                Files.delete(journal.toPath())
+                syncDirectory(app.noBackupFilesDir)
+            }
+            return false
+        }
         require(safetyArchive.isFile && safetyDatabase.isFile) { "Повреждён журнал восстановления; Core заблокирован." }
         val markerVersion = marker.readText(Charsets.UTF_8).trim()
         val encryptedRollback = markerVersion == "GLAFIRA_RESTORE_ROLLBACK_V3"
