@@ -1922,10 +1922,17 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 check(snapshotDirectory.isDirectory)
                 unexpected.writeText("preserve-this-unexpected-data")
             }
+            // Block the best-effort finalizer so this test can prove that committed
+            // cleanup itself rejects the unexpected sibling before unlinking the export.
+            fixtureRuntimeHooks.blockPortableSnapshotFinallyCleanup = true
+            fixtureRuntimeHooks.portableSnapshotFinallyCleanupBlocked = false
 
             coordinator.restore(archive, passphrase)
 
-            assertFalse("Committed cleanup must remove the known plaintext export", plaintextExport.exists())
+            assertTrue("The restore-finally cleanup hook must have been blocked",
+                fixtureRuntimeHooks.portableSnapshotFinallyCleanupBlocked)
+            assertTrue("Committed cleanup must preserve the export when unexpected staging data blocks it",
+                plaintextExport.isFile)
             assertTrue("Restore-finally cleanup must preserve unexpected staging data", unexpected.isFile)
             assertEquals("preserve-this-unexpected-data", unexpected.readText(Charsets.UTF_8))
             assertTrue("The staging directory remains while unexpected data is present", snapshotDirectory.isDirectory)
@@ -1936,6 +1943,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             assertNull("Restore must still apply the selected archive", store.getTask("created-after-backup"))
 
             check(unexpected.delete())
+            fixtureRuntimeHooks.blockPortableSnapshotFinallyCleanup = false
             coordinator.recover(passphrase)
 
             assertFalse("Empty staging directory is removed after recovery", snapshotDirectory.exists())
@@ -1945,6 +1953,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             )
         } finally {
             fixtureRuntimeHooks.beforeCommittedCleanupAction = null
+            fixtureRuntimeHooks.blockPortableSnapshotFinallyCleanup = false
             archive.delete()
             passphrase.fill(0.toChar())
         }
