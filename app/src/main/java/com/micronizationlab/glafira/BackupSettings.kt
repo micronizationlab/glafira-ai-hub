@@ -60,10 +60,25 @@ fun BackupSettingsSection() {
         mutableStateOf(prefs.getString(GlafiraBackupWorker.KEY_LAST_STATUS, "Резервная копия ещё не создавалась.") ?: "")
     }
     var busy by remember { mutableStateOf(false) }
-    // Recovery status walks rollback artifacts; never perform the full probe on Compose's UI thread.
-    val interruptedRestore by produceState(initialValue = true, context, busy) {
-        value = withContext(Dispatchers.IO) {
-            GlafiraCoreBackupCoordinator.hasInterruptedRestore(context)
+    var recoveryProbeRevision by remember { mutableStateOf(0) }
+    var manualBackupRunning by remember { mutableStateOf(false) }
+    var dailyBackupRunning by remember { mutableStateOf(false) }
+    var restoreInProgress by remember { mutableStateOf(false) }
+    val backupWorkActive = manualBackupRunning || dailyBackupRunning
+    // Never interpret a live backup's staging directory as a crashed restore. Re-run
+    // the read-only probe after each WorkManager attempt and after restore completion.
+    val interruptedRestore by produceState(
+        initialValue = true, context, recoveryProbeRevision, backupWorkActive, restoreInProgress
+    ) {
+        if (backupWorkActive) {
+            value = false
+        } else if (restoreInProgress) {
+            value = true
+        } else {
+            value = true
+            value = withContext(Dispatchers.IO) {
+                GlafiraCoreBackupCoordinator.hasInterruptedRestore(context)
+            }
         }
     }
     var pendingRestoreUri by remember { mutableStateOf<Uri?>(null) }
@@ -81,6 +96,8 @@ fun BackupSettingsSection() {
         val manualWork = workManager.getWorkInfosForUniqueWorkLiveData(BackupScheduler.MANUAL_WORK_NAME)
         val manualObserver = Observer<List<WorkInfo>> { infos ->
             val work = infos?.lastOrNull() ?: return@Observer
+            manualBackupRunning = work.state == WorkInfo.State.RUNNING
+            if (work.state.isFinished) recoveryProbeRevision += 1
             status = BackupWorkStatus.message(work.state, work.runAttemptCount)
             persistedStatus = prefs.getString(GlafiraBackupWorker.KEY_LAST_STATUS, null)
             lastError = prefs.getString(GlafiraBackupWorker.KEY_LAST_ERROR, null)
@@ -89,6 +106,8 @@ fun BackupSettingsSection() {
         val dailyWork = workManager.getWorkInfosForUniqueWorkLiveData(BackupScheduler.DAILY_WORK_NAME)
         val dailyObserver = Observer<List<WorkInfo>> { infos ->
             val work = infos?.lastOrNull() ?: return@Observer
+            dailyBackupRunning = work.state == WorkInfo.State.RUNNING
+            if (work.state.isFinished) recoveryProbeRevision += 1
             lastError = prefs.getString(GlafiraBackupWorker.KEY_LAST_ERROR, null)
             persistedStatus = prefs.getString(GlafiraBackupWorker.KEY_LAST_STATUS, null)
             lastSuccess = prefs.getLong(GlafiraBackupWorker.KEY_LAST_SUCCESS, 0L)
@@ -380,6 +399,8 @@ fun BackupSettingsSection() {
                     val uri = pendingRestoreUri
                     pendingRestoreUri = null
                     if (uri != null) {
+                        restoreInProgress = true
+                        recoveryProbeRevision += 1
                         busy = true
                         status = "Проверяю архив перед восстановлением…"
                         val recoveryPassphrase = passphrase.toCharArray()
@@ -401,6 +422,8 @@ fun BackupSettingsSection() {
                             }
                             status = result.getOrElse { "Ошибка восстановления: ${it.message ?: "неизвестная ошибка"}" }
                             busy = false
+                            restoreInProgress = false
+                            recoveryProbeRevision += 1
                         }
                     }
                 }) { Text("ВОССТАНОВИТЬ") }
