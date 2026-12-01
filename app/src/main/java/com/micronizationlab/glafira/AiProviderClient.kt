@@ -141,7 +141,7 @@ suspend fun callAiProviderResult(context: Context, providerId: ProviderId, histo
                 .getJSONObject("message").getString("content")
             if (text.isBlank()) AiProviderResult.Failure(AiProviderError(
                 AiProviderErrorCategory.INVALID_RESPONSE, "Модель вернула пустой ответ."))
-            else AiProviderResult.Success(text)
+            else classifyProviderRefusal(providerId, text)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
