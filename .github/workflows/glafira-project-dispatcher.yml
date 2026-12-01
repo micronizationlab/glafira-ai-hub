@@ -128,6 +128,10 @@ jobs:
             fi
             printf '%s' "$detail" | tr '\n' ' ' | sed -E 's/(gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_-]{20,}|[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+[-A-Za-z0-9._~+\/]*[A-Za-z0-9_~+\/-])={0,}/[REDACTED]/g; s/[[:space:]]+$//' | cut -c1-700 || true
           }
+          redacted_value() {
+            printf '%s' "$1" | tr '\n' ' ' | sed -E 's/(gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_-]{20,}|[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+[-A-Za-z0-9._~+\/]*[A-Za-z0-9_~+\/-])={0,}/[REDACTED]/g; s/[[:space:]]+$//' | cut -c1-700 || true
+          }
+
 
           fetch_graphql_pages() {
             seen_cursors_file="$(mktemp "$RUNNER_TEMP/glafira-open-prs-cursors.XXXXXX")" || {
@@ -304,13 +308,15 @@ jobs:
               fi
             else
               jq_status=$?
+              response_detail="$(jq -r -s '[.[].errors[]?.message?] | map(select(type == "string")) | join("; ") | .[0:1000]' "$pages_file" 2>/dev/null || true)"
+              response_safe="$(redacted_value "$response_detail")"
               graphql_detail="$(redacted_detail "$validation_error")"
               transport_detail="$(redacted_detail "$graphql_error")"
-              if [[ -z "$graphql_detail$transport_detail" ]]; then
+              if [[ -z "$response_safe$graphql_detail$transport_detail" ]]; then
                 graphql_detail="jq rejected the GraphQL response without stderr."
               fi
-              printf 'UNKNOWN: GraphQL response validation failed (jq exit %s); REST offset fallback is disabled. validation: %s; transport: %s\n' \
-                "$jq_status" "${graphql_detail:-No jq validation stderr was captured.}" "${transport_detail:-No GraphQL transport warning was captured.}" >&2
+              printf 'UNKNOWN: GraphQL response validation failed (jq exit %s); REST offset fallback is disabled. response: %s; validation: %s; transport: %s\n' \
+                "$jq_status" "${response_safe:-No GraphQL error message was returned.}" "${graphql_detail:-No jq validation stderr was captured.}" "${transport_detail:-No GraphQL transport warning was captured.}" >&2
               exit 1
             fi
           else
