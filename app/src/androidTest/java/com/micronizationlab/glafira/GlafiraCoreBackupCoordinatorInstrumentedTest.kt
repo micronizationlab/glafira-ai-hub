@@ -842,11 +842,15 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val passphrase = disposablePassphrase()
         val parent = context.noBackupFilesDir
         val stale = File(parent, ".glafira-restore-journal.preparing-${UUID.randomUUID()}")
+        val interruptedOwnerTemp = File(stale, ".preparation-owner.tmp")
         val journal = File(parent, "glafira-restore-journal")
         try {
             assertTrue(stale.mkdir()) // process death immediately after exclusive mkdir
+            assertTrue(interruptedOwnerTemp.createNewFile())
+            interruptedOwnerTemp.writeText("partial owner sentinel")
             isolatedCoordinator().prepareRollback(passphrase)
-            assertFalse("An empty interrupted staging directory is reclaimed", stale.exists())
+            assertFalse("An interrupted owner-marker temp is safely reclaimed", stale.exists())
+            assertFalse("The incomplete owner-marker temp is removed before publication", interruptedOwnerTemp.exists())
             assertTrue("Only a complete pending journal is published", File(journal, "restore.pending").isFile)
             isolatedCoordinator().recover(passphrase)
             assertFalse(journal.exists())
