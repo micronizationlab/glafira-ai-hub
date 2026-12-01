@@ -2018,8 +2018,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
         check(journal.mkdir())
         try {
-            assertFalse(
-                "An empty journal has no rollback evidence and does not require owner recovery",
+            assertTrue(
+                "A surviving empty journal must expose cleanup recovery",
                 GlafiraCoreBackupCoordinator.hasInterruptedRestore(context)
             )
             isolatedCoordinator().recover(CharArray(0))
@@ -2568,8 +2568,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     fun emptyRestoreJournalDoesNotRequireOwnerRecoveryAndCanBeCleaned() = runBlocking {
         val journal = File(context.noBackupFilesDir, "glafira-restore-journal").apply { check(mkdirs()) }
         try {
-            assertFalse(
-                "An empty journal contains no rollback evidence and must not prompt for the owner password",
+            assertTrue(
+                "A surviving empty journal must expose cleanup recovery",
                 GlafiraCoreBackupCoordinator.hasInterruptedRestore(context)
             )
             isolatedCoordinator().recover(CharArray(0))
