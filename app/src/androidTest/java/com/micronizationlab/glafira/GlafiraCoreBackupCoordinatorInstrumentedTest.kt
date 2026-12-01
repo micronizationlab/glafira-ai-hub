@@ -793,6 +793,37 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
+    fun interruptedSharedContainerCleanupResumesAfterOwnerMarkerRemoval() {
+        val parent = appContext.cacheDir
+        val suffix = UUID.randomUUID().toString()
+        val name = "glafira-backup-test-fixtures-cleanup-$suffix"
+        val reservationName = ".$name.reservation"
+        val stagingName = ".$name.staging-$suffix"
+        val reservation = File(parent, reservationName)
+        val staging = File(parent, stagingName).apply { check(mkdir()) }
+        val payload = File(staging, "partially-cleaned-payload.txt").apply { writeText("owned-cleanup") }
+        val final = File(parent, name)
+        reservation.writeText("GLAFIRA_BACKUP_TEST_ROOT_CONTAINER_V1\n$stagingName\nCLEANUP")
+        try {
+            val recovered = ensureOwnedTestDirectory(
+                parent = parent,
+                directoryName = name,
+                ownerValue = "GLAFIRA_BACKUP_TEST_ROOT_CONTAINER_V1",
+                reservationName = reservationName
+            )
+            assertTrue(recovered.isDirectory)
+            assertTrue(File(recovered, "directory.owner").isFile)
+            assertFalse("A CLEANUP reservation resumes deletion without the already-removed owner marker", staging.exists())
+            assertFalse("The reservation is cleared after cleanup and republishing", reservation.exists())
+        } finally {
+            if (final.exists()) deleteTreeWithoutFollowingLinks(final.toPath())
+            if (staging.exists()) deleteTreeWithoutFollowingLinks(staging.toPath())
+            if (reservation.exists()) reservation.delete()
+            syncMarkerDirectory(parent)
+        }
+    }
+
+    @Test
     fun interruptedSharedContainerPublicationIsReclaimedFromDurableReservation() {
         val parent = appContext.cacheDir
         val suffix = UUID.randomUUID().toString()
