@@ -1044,6 +1044,27 @@ jobs:
             and any(.[]; .headSha == "older-head" and .workflowPath == ".github/workflows/security-scan.yml" and any(.pullRequests[]; .number == 800 and .base.sha == "older-base"))
             and all(.[]; .url != "https://example.test/run/stale-base")
             and all(.[]; .headSha != "old-head" or all(.pullRequests[]; .number != 779))' "$tmp/targeted-runs.json" >/dev/null
+          # The API's 1,000-result cap must never be mistaken for complete history.
+          printf '%s\\n' '[{"number":999,"headRefOid":"head-overflow","baseRefOid":"base-overflow"}]' > "$tmp/overflow-prs.json"
+          cat > "$tmp/fake-bin/gh" <<'GH'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          if [[ "$1" == "api" && "$2" == *"head_sha=head-overflow"* ]]; then
+            printf '%s\\n' '{"total_count":1001,"workflow_runs":[]}'
+            exit 0
+          fi
+          if [[ "$1" == "api" && "$2" == *"actions/runs?per_page=100"* ]]; then
+            printf '%s\\n' '{"total_count":0,"workflow_runs":[]}'
+            exit 0
+          fi
+          echo "unexpected overflow fixture request: $*" >&2
+          exit 2
+          GH
+          chmod +x "$tmp/fake-bin/gh"
+          if PATH="$tmp/fake-bin:$PATH" bash "$fetch_runs" micronizationlab/glafira-ai-hub "$tmp/overflow-prs.json" > "$tmp/overflow-runs.json" 2> "$tmp/overflow-error.log"; then
+            echo "targeted history above 1,000 runs must fail closed" >&2; exit 1
+          fi
+          grep -Fq "1,000-result cap" "$tmp/overflow-error.log"
           cat > "$tmp/raw-workflow-runs.json" <<'JSON'
           {"workflow_runs":[
             {"head_sha":"head-one","name":"CI","display_title":"METADATA_ONLY - sample title","status":"completed","conclusion":"success","created_at":"2026-11-24T12:00:00Z","html_url":"https://example.test/run/one","pull_requests":[{"number":999,"base":{"sha":"base-999"}}]},
