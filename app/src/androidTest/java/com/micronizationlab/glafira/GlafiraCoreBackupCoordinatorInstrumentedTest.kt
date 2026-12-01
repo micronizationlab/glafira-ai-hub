@@ -2117,21 +2117,31 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val rollbackTemp = File(context.cacheDir, "glafira-rollback-recovery-$testRunId.tmp")
             .apply { writeText("rollback-temp-must-survive") }
         val passphrase = "dangling-committed-marker".toCharArray()
+        var primaryFailure: Throwable? = null
         try {
             Files.createSymbolicLink(committed.toPath(), missingTarget.toPath())
             assertThrows(IllegalArgumentException::class.java) {
                 runBlocking { isolatedCoordinator().recover(passphrase) }
             }
+            assertTrue("The rejected dangling committed marker remains untouched", Files.isSymbolicLink(committed.toPath()))
             assertTrue(
                 "A dangling committed marker must be rejected before stale rollback temps are cleaned",
                 rollbackTemp.isFile
             )
             assertEquals("rollback-temp-must-survive", rollbackTemp.readText())
+        } catch (error: Throwable) {
+            primaryFailure = error
+            throw error
         } finally {
-            if (Files.isSymbolicLink(committed.toPath())) Files.delete(committed.toPath())
-            if (journal.exists()) check(journal.delete())
-            check(rollbackTemp.delete())
-            passphrase.fill(0.toChar())
+            try {
+                if (Files.isSymbolicLink(committed.toPath())) Files.delete(committed.toPath())
+                if (journal.exists()) Files.deleteIfExists(journal.toPath())
+                Files.deleteIfExists(rollbackTemp.toPath())
+            } catch (cleanup: Throwable) {
+                primaryFailure?.addSuppressed(cleanup) ?: throw cleanup
+            } finally {
+                passphrase.fill(0.toChar())
+            }
         }
     }
 
