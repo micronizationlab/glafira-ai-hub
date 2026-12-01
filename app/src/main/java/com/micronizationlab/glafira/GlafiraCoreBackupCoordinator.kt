@@ -217,7 +217,7 @@ class GlafiraCoreBackupCoordinator internal constructor(
     private fun cleanupAbandonedRollbackStagingDirectories() {
         val candidates = app.noBackupFilesDir.listFiles { file ->
             file.name.startsWith(ROLLBACK_STAGING_PREFIX)
-        }.orEmpty()
+        } ?: throw IOException("Could not inspect no-backup directory for abandoned rollback staging.")
         candidates.forEach { staging ->
             check(Files.isDirectory(staging.toPath(), LinkOption.NOFOLLOW_LINKS) &&
                 !Files.isSymbolicLink(staging.toPath())
@@ -229,7 +229,7 @@ class GlafiraCoreBackupCoordinator internal constructor(
     private fun cleanupStaleDecryptedRollbackSnapshots() {
         val stale = app.cacheDir.listFiles { file ->
             file.name.startsWith("glafira-rollback-recovery-") && file.name.endsWith(".tmp")
-        }.orEmpty()
+        } ?: throw IOException("Could not inspect cache directory for stale decrypted rollback snapshots.")
         stale.forEach { file ->
             check(!file.exists() || file.delete()) {
                 "Не удалось удалить временный расшифрованный снимок; Core остаётся заблокирован."
