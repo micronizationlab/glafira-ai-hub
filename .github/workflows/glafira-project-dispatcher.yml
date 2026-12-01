@@ -129,9 +129,9 @@ jobs:
             local error_file="$1"
             local detail=""
             if [[ -r "$error_file" ]]; then
-              detail="$(tail -n 3 "$error_file" 2>/dev/null || true)"
+              detail="$(head -c 8192 "$error_file" 2>/dev/null || true)"
             fi
-            printf '%s' "$detail" | tr '\n' ' ' | sed -E 's/(gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_-]{20,}|Bearer[[:space:]]+[A-Za-z0-9._~+\/-]+=*)/[REDACTED]/g; s/[[:space:]]+$//' || true
+            printf '%s' "$detail" | tr '\n' ' ' | sed -E 's/(gh[pousr]_[A-Za-z0-9_-]*|github_pat_[A-Za-z0-9_-]*|[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+[^[:space:]]*)/[REDACTED]/g; s/[[:space:]]+$//' | cut -c1-512 || true
           }
 
           if gh api graphql --paginate -f query="$query" >"$pages_file" 2>"$graphql_error"; then
@@ -202,9 +202,10 @@ jobs:
               fi
             else
               jq_status=$?
-              graphql_detail="$(redacted_detail "$validation_error")"
-              printf 'UNKNOWN: GraphQL response validation failed (jq exit %s); REST offset fallback is disabled. %s\n' \
-                "$jq_status" "${graphql_detail:-jq rejected the GraphQL response without stderr.}" >&2
+              validation_detail="$(redacted_detail "$validation_error")"
+              graphql_detail="$(redacted_detail "$graphql_error")"
+              printf 'UNKNOWN: GraphQL response validation failed (jq exit %s); REST offset fallback is disabled. jq: %s; gh: %s\n' \
+                "$jq_status" "${validation_detail:-jq rejected the GraphQL response without stderr.}" "${graphql_detail:-No gh stderr was captured.}" >&2
               exit 1
             fi
           else
