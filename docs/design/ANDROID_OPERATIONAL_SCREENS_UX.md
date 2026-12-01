@@ -7,11 +7,11 @@
 
 ## 1. Repository baseline and scope
 
-Current Android TaskQueueScreen.kt includes a project-scoped queue, pending owner approvals, task priority, add-task flow, and an approval decision showing task type, action details, requested scopes, and the exact task ID/action hash. It also warns that adding a task creates a draft and does not execute external actions, publications or payments without separate owner confirmation.
+Current TaskQueueScreen.kt shows task type, action details and requested scopes in approval detail, but its visible card does not expose the exact task ID and action hash. Treat those identifiers as required additions to the proposed approval detail, not as existing behavior. Adding a task creates a draft; it does not execute external actions, publications or payments without separate owner confirmation.
 
 Current SettingsScreen.kt is a long mixed page containing provider API-key configuration, primary coordinator model, project-scoped peer consultation grants, biometric entry, sound/voice controls, microphone permission education, password vault, project export/delete/history, app version and GitHub integration. This document proposes a clearer information architecture; it does not assert every item is available or functional in every build.
 
-This package owns detailed UX for Projects, Tasks, Settings and permission education. Chat shell is #711; model/provider selection and disclosure is #680; shared tokens are #679; pairing is #677; backup/recovery flow is #678.
+This package owns detailed UX for Projects, Tasks, Settings and permission education. Chat shell/workspace predecessor #711/#714 remains a sequencing dependency; model/provider selection is #680; shared tokens #679 remain provisional; pairing is #677; Backup & Recovery route is owned by #678 and must remain accessible.
 
 ## 2. Navigation and page grouping
 
@@ -66,11 +66,11 @@ Project deletion/history deletion must be visually and semantically distinct. Th
 4. Add-task action.
 5. Empty state when no tasks exist.
 
-The queue must always be scoped to the selected project. Show the project name near the header and repeat it in any approval sheet where ambiguity is possible.
+Apply the selected-project predicate in the data query before sorting and pagination, not after loading a global page. The selected project name remains visible in the header and approval detail. Pending approvals are also filtered by project; a task from another project must never leak into this queue. If the selected project changes while loading, discard the stale result and request the new project page.
 
 ### Task row
 
-Show task title, concise status, priority and reason/result metadata where available. Keep raw IDs, hashes and diagnostic payloads out of the primary row; place them in a details view. Do not invent progress percentages or completion timestamps.
+Show task title, concise status, priority and reason/result metadata where available. Keep raw IDs, hashes and diagnostic payloads out of the primary row; place them in a details view. Approval detail must expose the exact task ID and action hash, with a copy affordance for each, so the owner can verify what is being approved. Do not invent progress percentages or completion timestamps.
 
 ### Add task flow
 
@@ -84,29 +84,25 @@ Before submission, state plainly: “Задача сохраняется как 
 
 ### Owner approval detail
 
-Approval is a separate, high-attention review surface. It must show:
-- Exact task ID and project.
-- Tool/action type and human-readable action details.
-- Requested permission scopes, individually listed.
-- Exact action-hash binding and confirmation explanation.
-- Separate explicit “Подтвердить” and “Отклонить” actions.
-
-Do not compress scopes behind a generic “Разрешить” label. If task identity or action hash changes, the previous approval must not appear applicable. Biometric re-authentication wording must reflect the actual runtime requirement; do not promise a biometric prompt if it is not invoked.
+Approval is a separate, high-attention review surface. It must show the exact task ID, project, action type/details, every requested scope, exact action hash, expiry time and separate “Подтвердить” / “Отклонить” actions. The ID and hash must be visible and copyable; they are not currently both exposed by the baseline card. Never compress scopes behind a generic allow label. A changed task, action hash, owner generation or expired approval invalidates the old confirmation; hide/disable confirmation and explain that a fresh request is required. Biometric wording must match the actual runtime prompt.
 
 ### Queue states
 
 | State | Visible wording / behavior |
 |---|---|
 | Empty | “Очередь пока пуста” with add-task action |
-| Waiting for owner | “Требуется подтверждение владельца”; open exact approval detail |
-| Running | Show confirmed execution state only; no invented percentage |
-| Completed | Show success only after confirmed terminal result |
-| Failed | Show known reason and safe next action |
-| Unknown outcome | “Требуется сверка”; no generic retry or duplicate execution |
-| Offline/stale | Label data freshness and connection state separately |
-| Rejected | Record that owner declined; do not present as technical failure |
+| QUEUED | “В очереди”; no approval action unless a matching pending-approval record exists |
+| WAITING_FOR_NETWORK | “Ожидает подключения”; offer retry only when the operation is known not to have been sent |
+| RETRY_SCHEDULED | “Повтор запланирован”; show next attempt only when the scheduler supplies it |
+| WAITING_FOR_OWNER + pending approval | “Требуется подтверждение”; open the matching, unexpired approval by ID |
+| WAITING_FOR_OWNER without approval | “Ожидает решения владельца”; show the reason-specific Dry Run / restore review, or reconciliation action; never route blindly to approval detail |
+| CORE_EXECUTION_OUTCOME_UNKNOWN | “Требуется сверка”; no generic retry or duplicate execution |
+| RUNNING | Show confirmed execution state only; no invented percentage |
+| COMPLETED / FAILED | Show success only for confirmed completion; otherwise show known failure and safe next action |
+| CANCELLED / REJECTED | Show cancellation or owner rejection distinctly; neither is a technical failure |
+| OFFLINE / stale data | Label connectivity and data freshness separately |
 
-**Critical distinction:** WAITING_FOR_OWNER is an approval state. CORE_EXECUTION_OUTCOME_UNKNOWN is a reconciliation state. They must never share one generic “Ожидание” chip or a generic retry button.
+**Critical distinction:** WAITING_FOR_OWNER is an umbrella state, not proof that an approval exists. Resolve the reason and join to a pending-approval record before showing approval actions. Dry-run review, restore review and unknown execution outcome use their own details/actions. CORE_EXECUTION_OUTCOME_UNKNOWN always requires reconciliation; never offer generic retry. Expired, missing or hash-mismatched approvals cannot be confirmed.
 
 ## 5. Settings information architecture
 
@@ -117,7 +113,7 @@ Replace the current long mixed page with grouped sections. Keep one page with an
 | Section | Contains | UX guardrail |
 |---|---|---|
 | Аккаунт и безопасность | Owner identity, biometric entry, security status | Never display secrets |
-| Провайдеры ИИ | Provider key setup and configured state | Mask keys; blank input must not erase saved value |
+| Провайдеры ИИ | Provider key setup and live health | Mask keys; show configured separately from reachable, authenticated, rate-limited, quota-exhausted and unavailable |
 | Главная модель | Primary coordinator selection | Explain that this is the coordinator model, not an agent role |
 | Консультации ИИ | Project-scoped providers allowed to receive context | Show current project and exact sharing scope |
 | Звук и голос | App sounds, chat notifications, spoken replies, voice input | Separate microphone permission from voice preference |
@@ -125,13 +121,9 @@ Replace the current long mixed page with grouped sections. Keep one page with an
 | Устройства и интеграции | GitHub connection and device links where supported | Show requested access and revoke path |
 | О приложении | Version and build information | Diagnostics must not expose secrets |
 
-### Provider key entry
+### Provider key entry and health
 
-- Show provider name and configured/not configured state.
-- Never echo a stored key back into the field.
-- Use masked entry; a blank field means “keep existing” only if that is the actual runtime behavior.
-- Save feedback must distinguish saved, rejected and not attempted.
-- Do not show a green success label until secure storage confirms the write.
+Show configuration and operational health as separate facts: Not configured, Configured / not checked, Reachable, Authentication rejected, Rate limited (with Retry-After when supplied), Quota exhausted, Offline/unavailable, and Unknown. A saved key is not proof that a request can be served. Never echo a stored key; blank input must not erase it. Distinguish saved, rejected and not attempted, and show success only after secure storage confirms the write. Do not automatically switch providers on quota/authentication failure unless a separately approved policy permits it.
 
 ### Project-scoped consultation grants
 
@@ -146,9 +138,17 @@ Separate three concepts:
 
 If permission is denied, explain that the operating system controls access and provide an “Открыть настройки Android” route only when appropriate. Do not imply that toggling voice preference itself grants OS permission. Never suggest background recording; current settings copy states microphone use begins only after the user's voice-input action.
 
-### Export and destructive history actions
+### Export, history and backup actions
 
-Export must show destination, progress, completion/failure and resulting file location only when known. History deletion must name the exact project and state that chats/pins are deleted while the project remains. Confirmation defaults to cancel. Do not combine export and delete into one menu item.
+Project export must use the Android Storage Access Framework (user-selected Create Document / document destination) or an explicitly approved share flow; an app-private file path alone is not a user-retrievable export. Show the chosen destination, progress, completion/failure and a working “Открыть / Поделиться” action only when the returned URI supports it. If an existing destination is retained, provide a way to select or change it and verify that its persisted grant remains valid.
+
+Copy history must operate only on the selected project's chats and pins; never select the globally most recently modified chat across projects. State the project and item count before copying. History deletion must name the exact project and state that chats/pins are deleted while the project remains; confirmation defaults to cancel.
+
+Keep the existing Backup & Recovery flow reachable from Settings through an explicit “Резервное копирование и восстановление” entry. Do not replace or hide its route when settings are regrouped. Backup export and project export are separate operations with separate destinations and consequences.
+
+### Password vault
+
+Keep the existing Password Vault reachable under “Аккаунт и безопасность” (or a clearly named “Хранилище паролей” subsection). Show its lock/availability state and entry route without exposing secrets or implying that ordinary provider-key settings are the vault. Preserve its existing authentication and recovery requirements.
 
 ### GitHub integration
 
@@ -185,12 +185,14 @@ Display connection state, connected account and requested repository access only
 ## 9. Implementation handoff checklist
 
 - [ ] Owner approves navigation and section grouping.
-- [ ] Approval screen displays exact task identity, action hash and all requested scopes.
-- [ ] Waiting-for-owner and reconciliation-required states remain distinct.
-- [ ] Provider keys remain masked and secure-storage feedback is truthful.
+- [ ] Queue filters by project before pagination and never leaks another project's tasks.
+- [ ] WAITING_FOR_OWNER is reason-resolved; only a matching, unexpired approval opens confirmation.
+- [ ] Approval detail exposes task ID, action hash, project, scopes and expiry.
+- [ ] QUEUED, WAITING_FOR_NETWORK, RETRY_SCHEDULED, CANCELLED and unknown-outcome states have distinct wording/actions.
+- [ ] Password Vault and Backup & Recovery retain explicit Settings routes.
+- [ ] Copy history is selected-project-only; export uses a user-accessible SAF destination.
+- [ ] Provider configuration and provider health are separate; quota/auth/network states are actionable.
 - [ ] Voice preference and Android microphone permission are separate.
-- [ ] Export/delete consequences and project scope are explicit.
-- [ ] Verify 360dp, keyboard open/close, large text, TalkBack and landscape.
-- [ ] Run functional/security acceptance separately; this UX document is not proof of behavior.
+- [ ] Verify 360dp, keyboard, large text, TalkBack and landscape; this proposal is not functional proof.
 
 **Non-claims:** no queue semantics, approvals, biometric flow, microphone permission, provider storage, export, deletion, GitHub access or settings behavior is changed by this document.

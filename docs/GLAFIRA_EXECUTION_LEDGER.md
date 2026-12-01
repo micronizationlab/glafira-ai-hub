@@ -591,3 +591,14 @@ This checkpoint updates the live integration state after the previous Outbox/res
 - **Numbered drafting / review procedure:** (1) inspect current Projects, Task Queue, Settings and provider/voice permission screens and record actual state/data boundaries; (2) draft the screen inventory and navigation handoffs; (3) specify approval, unknown-outcome, provider-unavailable, offline and OS-permission states separately; (4) add compact-phone, keyboard/inset and accessibility behavior; (5) mark unsupported actions as unavailable rather than promising implementation; (6) reconcile review findings and run Docs CI, Security Scan and Dispatcher on the exact head; (7) obtain independent review and owner acceptance.
 - **Acceptance:** screen inventories, state and action matrices, grouping/navigation, 360dp and keyboard behavior, approval scope visibility, reason-specific disabled/error explanations, accessible labels, owner decisions, exact-head docs/security CI, independent review and owner acceptance.
 - **Status:** RESERVED before design-document creation. No implementation or functional acceptance is claimed.
+
+
+## Append-only correction — Android operational screens UX review findings — 2026-12-01
+
+- **PR / branch:** #716, `design/android-operational-screens-ux-stacked-20261125`; this correction does not change its stacked base or authorize retargeting ahead of predecessor #714.
+- **Changed-file inventory:** `docs/design/ANDROID_OPERATIONAL_SCREENS_UX.md`; `docs/GLAFIRA_EXECUTION_LEDGER.md`.
+- **Program mapping:** WBS `1.11.1.2.2.1.1`; no Program 150 step is marked complete by this documentation correction.
+- **Independent review:** CodeRabbit review remains required; owner approval remains required.
+- **Correction:** queue project filtering is specified before pagination; WAITING_FOR_OWNER is resolved by reason and approval-record presence; task IDs/action hashes and approval expiry are explicit; all persisted queue states have distinct wording/actions; copy history is project-scoped; export uses a user-accessible SAF destination; Password Vault and Backup & Recovery retain Settings routes; provider health is distinct from key configuration.
+- **Procedure:** (1) correct repository baseline claims; (2) map persisted task states to reason-specific actions; (3) define project-filter-before-pagination; (4) specify approval identity, hash and expiry; (5) preserve vault/backup routes; (6) define export/history scope and provider health; (7) obtain independent and owner review.
+- **Status:** REVIEW_CORRECTIONS_APPLIED; predecessor #714 and owner acceptance remain gates. No runtime behavior or functional acceptance is claimed.
