@@ -61,6 +61,7 @@ class PendingDeliveryInstrumentedTest {
             time = "12:00"
         )
         val store = PendingMessageStore(files).apply { add(pending) }
+        val filesBefore = files.listFiles().orEmpty().associate { it.name to it.readBytes() }
         var claimCalls = 0
 
         executePendingMessage(
@@ -76,6 +77,8 @@ class PendingDeliveryInstrumentedTest {
 
         assertEquals("recovery guard must stop before queue claim/provider dispatch", 0, claimCalls)
         assertEquals(PendingDeliveryState.QUEUED, store.all().single().state)
+        assertEquals("blocked dispatch must not create history/result files", filesBefore.keys, files.listFiles().orEmpty().map { it.name }.toSet())
+        filesBefore.forEach { (name, bytes) -> assertArrayEquals(bytes, File(files, name).readBytes()) }
         assertTrue(Files.isSymbolicLink(journal.toPath()))
         assertArrayEquals(original, sentinel.readBytes())
     }
@@ -117,6 +120,7 @@ class PendingDeliveryInstrumentedTest {
             time = "12:02"
         )
         val store = PendingMessageStore(files).apply { add(pending) }
+        val filesBefore = files.listFiles().orEmpty().associate { it.name to it.readBytes() }
         var claimCalls = 0
 
         executePendingMessage(
@@ -132,5 +136,7 @@ class PendingDeliveryInstrumentedTest {
 
         assertEquals(0, claimCalls)
         assertEquals(PendingDeliveryState.QUEUED, store.all().single().state)
+        assertEquals(filesBefore.keys, files.listFiles().orEmpty().map { it.name }.toSet())
+        filesBefore.forEach { (name, bytes) -> assertArrayEquals(bytes, File(files, name).readBytes()) }
     }
 }
