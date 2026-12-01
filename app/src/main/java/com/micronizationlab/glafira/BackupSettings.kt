@@ -332,7 +332,7 @@ fun BackupSettingsSection() {
                                 }
                                 status = "Обслуживание восстановления завершено. Можно продолжить работу."
                             } catch (error: Exception) {
-                                status = "Ошибка отката: ${error.message}"
+                                status = "Не удалось завершить восстановление: ${error.message}"
                             } finally {
                                 recoveryPassphrase.fill('\u0000')
                                 busy = false
