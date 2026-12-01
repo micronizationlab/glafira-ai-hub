@@ -46,6 +46,11 @@ jobs:
             echo "pull request input must be a JSON array" >&2
             exit 2
           fi
+          prs_rows_file="$RUNNER_TEMP/dispatcher-pr-rows.jsonl"
+          if ! jq -c '.[]' <<< "$prs" > "$prs_rows_file"; then
+            echo "pull request inventory iterator failed; refusing partial rendering" >&2
+            exit 2
+          fi
           while IFS= read -r pr; do
             number="$(jq -r '.number' <<< "$pr")"
             # PR titles and branch names are contributor-controlled: strip Markdown syntax.
@@ -76,7 +81,8 @@ jobs:
             fi
             short_sha="$(cut -c1-12 <<< "$sha")"
             echo "| [#$number]($url) $title | <code>$branch</code> | <code>$short_sha</code> | $ci | $draft |"
-          done < <(jq -c '.[]' <<< "$prs")
+          done < "$prs_rows_file"
+          rm -f "$prs_rows_file"
           SCRIPT
 
           cat > "$RUNNER_TEMP/fetch-open-prs.sh" <<'FETCH'
@@ -149,7 +155,7 @@ jobs:
               and ([.[].data.repository.pullRequests.pageInfo.endCursor] as $cursors | (reduce $cursors[] as $cursor ({}; .[$cursor | tostring] = true) | length) == ($cursors | length))
             ' >/dev/null 2>"$graphql_validation_error" <<< "$pages"; then
               pr_nodes="$(jq -s '[.[].data.repository.pullRequests.nodes[]]' <<< "$pages")"
-              check_query='query($number: Int!, $cursor: String) { repository(owner: "micronizationlab", name: "glafira-ai-hub") { pullRequest(number: $number) { number statusCheckRollup { contexts(first: 100, after: $cursor) { pageInfo { hasNextPage endCursor } nodes { __typename ... on CheckRun { name status conclusion detailsUrl } ... on StatusContext { context state targetUrl } } } } } } }'
+              check_query='query($number: Int!, $expectedHead: GitObjectID!, $cursor: String!) { repository(owner: "micronizationlab", name: "glafira-ai-hub") { pullRequest(number: $number) { number headRefOid statusCheckRollup { contexts(first: 100, after: $cursor) { pageInfo { hasNextPage endCursor } nodes { __typename ... on CheckRun { name status conclusion detailsUrl } ... on StatusContext { context state targetUrl } } } } } } }'
               normalized_prs_file="$(mktemp "$RUNNER_TEMP/glafira-normalized-prs.XXXXXX")"
               : > "$normalized_prs_file"
               while IFS= read -r pr; do
@@ -168,21 +174,45 @@ jobs:
                       exit 1
                     fi
                     seen_cursors="$(jq -cn --argjson seen "$seen_cursors" --arg cursor "$cursor" '$seen + [$cursor]')"
-                    if ! check_page="$(gh api graphql -f query="$check_query" -F number="$number" -f cursor="$cursor" 2>>"$graphql_error")"; then
-                      echo "UNKNOWN: nested status-check page fetch failed for PR #$number." >&2
+                    if check_page="$(gh api graphql -f query="$check_query" -F number="$number" -f expectedHead="$head_sha" -f cursor="$cursor" 2>"$graphql_validation_error")"; then
+                      :
+                    else
+                      gh_status=$?
+                      transport_detail="$(tail -n 3 "$graphql_validation_error" 2>/dev/null || true)"
+                      transport_safe="$(redact_detail "$transport_detail" 700)"
+                      [[ -n "$transport_safe" ]] || transport_safe="No transport diagnostic was captured."
+                      echo "UNKNOWN: nested status-check page fetch failed for PR #$number; gh exit $gh_status. $transport_safe" >&2
                       exit 1
                     fi
-                    if ! jq -e --argjson number "$number" '
+                    if ! jq -e --argjson number "$number" --arg expected_head "$head_sha" '
                       ((.errors // []) | length) == 0
                       and .data.repository.pullRequest.number == $number
+                      and .data.repository.pullRequest.headRefOid == $expected_head
                       and (.data.repository.pullRequest.statusCheckRollup.contexts.nodes | type) == "array"
+                      and all(.data.repository.pullRequest.statusCheckRollup.contexts.nodes[];
+                        type == "object"
+                        and (
+                          (. __typename == "CheckRun" and (.name | type) == "string" and .name != "" and (.status | type) == "string")
+                          or (. __typename == "StatusContext" and (.context | type) == "string" and .context != "" and (.state | type) == "string")
+                        )
+                      )
                       and (.data.repository.pullRequest.statusCheckRollup.contexts.pageInfo.hasNextPage | type) == "boolean"
                       and (if .data.repository.pullRequest.statusCheckRollup.contexts.pageInfo.hasNextPage then
                         ((.data.repository.pullRequest.statusCheckRollup.contexts.pageInfo.endCursor | type) == "string"
                           and .data.repository.pullRequest.statusCheckRollup.contexts.pageInfo.endCursor != "")
                         else true end)
-                    ' >/dev/null <<< "$check_page"; then
-                      echo "UNKNOWN: nested status-check page was incomplete or malformed for PR #$number." >&2
+                    ' >/dev/null 2>"$graphql_validation_error" <<< "$check_page"; then
+                      :
+                    else
+                      jq_status=$?
+                      response_detail="$(jq -r '[.errors[]?.message?] | map(select(type == "string")) | join("; ") | .[0:1000]' <<< "$check_page" 2>/dev/null || true)"
+                      validation_detail="$(tail -n 3 "$graphql_validation_error" 2>/dev/null || true)"
+                      response_safe="$(redact_detail "$response_detail" 500)"
+                      validation_safe="$(redact_detail "$validation_detail" 500)"
+                      if [[ -z "$response_safe$validation_safe" ]]; then
+                        validation_safe="No GraphQL or jq validation detail was captured."
+                      fi
+                      echo "UNKNOWN: nested status-check page rejected for PR #$number; jq exit $jq_status. GraphQL: $response_safe; validator: $validation_safe" >&2
                       exit 1
                     fi
                     jq -c '.data.repository.pullRequest.statusCheckRollup.contexts.nodes[]?' <<< "$check_page" >> "$contexts_file"
@@ -217,8 +247,11 @@ jobs:
               response_safe="$(redact_detail "$response_detail" 700)"
               validation_safe="$(redact_detail "$validation_detail" 700)"
               transport_safe="$(redact_detail "$transport_detail" 600)"
-              graphql_detail="response: $response_safe; validation: $validation_safe; transport: $transport_safe"
-              if [[ -z "$graphql_detail" ]]; then graphql_detail="jq rejected the GraphQL response without a diagnostic."; fi
+              if [[ -z "$response_safe$validation_safe$transport_safe" ]]; then
+                graphql_detail="jq rejected the GraphQL response without a diagnostic."
+              else
+                graphql_detail="response: $response_safe; validation: $validation_safe; transport: $transport_safe"
+              fi
               echo "UNKNOWN: GraphQL response validation failed; jq exit $jq_status; REST offset fallback is disabled. $graphql_detail" >&2
               exit 1
             fi
