@@ -632,7 +632,7 @@ class GlafiraPortableSnapshotInstrumentedTest {
         val journal = File(parent, ".${file.name}.transaction")
         assertTrue(file.copyTo(backup).exists())
         file.writeBytes(byteArrayOf(1, 2, 3))
-        journal.writeText("PREPARED\\nPRESENT")
+        journal.writeText("PREPARED\nPRESENT")
 
         val recovered = FixtureSharedPreferences(file)
         assertEquals("committed", recovered.getString("state", null))
