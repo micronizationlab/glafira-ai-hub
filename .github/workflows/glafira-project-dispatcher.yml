@@ -158,17 +158,17 @@ jobs:
 
             if pages="$("$gh_bin" api graphql --paginate -f query="$query" 2>"$graphql_error")"; then
               if ! exec {validation_fd}>"$validation_error"; then
-              printf 'UNKNOWN: cannot open GraphQL response validation diagnostic log; jq was not run.\\n' >&2
-              exit 1
-            fi
-            if jq -s -e '
+                printf 'UNKNOWN: cannot open GraphQL response validation diagnostic log; jq was not run.\n' >&2
+                exit 1
+              fi
+              if jq -s -e '
                 length > 0
                 and all(.[]; (.data.repository.pullRequests.nodes | type) == "array"
                   and .data.repository.pullRequests.pageInfo != null
                   and (.data.repository.pullRequests.totalCount | type) == "number")
                 and (.[-1].data.repository.pullRequests.pageInfo.hasNextPage == false)
               ' >/dev/null 2>&"$validation_fd" <<< "$pages"; then
-              exec {validation_fd}>&-
+                exec {validation_fd}>&-
                 if jq -s -e '
                   . as $pages
                   | ($pages[0].data.repository.pullRequests.totalCount) as $total
@@ -207,7 +207,7 @@ jobs:
                     if boundary="$("$gh_bin" api graphql -f query="$boundary_query" 2>"$boundary_error")"; then
                       boundary_validation_error="$tmp/boundary-validation-$attempt.log"
                       if ! exec {boundary_validation_fd}>"$boundary_validation_error"; then
-                        printf 'UNKNOWN: cannot open GraphQL boundary validation diagnostic log; jq was not run.\\n' >&2
+                        printf 'UNKNOWN: cannot open GraphQL boundary validation diagnostic log; jq was not run.\n' >&2
                         exit 1
                       fi
                       if jq -s -e --argjson total "$expected_total" --argjson boundary "$expected_boundary" '
@@ -262,10 +262,10 @@ jobs:
                     "$count_status" "${count_detail:-Inventory counts changed or did not match the returned nodes.}" >&2
                   exit 1
                 fi
-            else
-              validation_status=$?
-              exec {validation_fd}>&-
-              validation_detail="$(redact_diagnostic "$validation_error")"
+              else
+                validation_status=$?
+                exec {validation_fd}>&-
+                validation_detail="$(redact_diagnostic "$validation_error")"
                 printf 'UNKNOWN: GraphQL open-PR response failed schema/completeness validation (jq exit %s). %s\n' \
                   "$validation_status" "${validation_detail:-No jq validation stderr was captured.}" >&2
                 exit 1
@@ -635,7 +635,9 @@ jobs:
           exit 2
           GH
           chmod +x "$tmp/fake-bin/gh"
-          if output="$(GLAFIRA_GH_BIN="$tmp/fake-bin/gh" env -u 'BASH_FUNC_gh%%' PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub 2>"$tmp/graphql-validation.err")"; then
+          validation_runner_temp="$tmp/validation-runner-temp"
+          mkdir -p "$validation_runner_temp"
+          if output="$(RUNNER_TEMP="$validation_runner_temp" GLAFIRA_GH_BIN="$tmp/fake-bin/gh" env -u 'BASH_FUNC_gh%%' PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub 2>"$tmp/graphql-validation.err")"; then
             echo "incomplete cursor chain was incorrectly accepted" >&2; exit 1
           else
             [[ "$?" -eq 1 ]]
@@ -799,7 +801,9 @@ jobs:
           GH
           chmod +x "$tmp/fake-bin/gh"
           : > "$tmp/gh-calls.log"
-          if output="$(CALL_LOG="$tmp/gh-calls.log" GLAFIRA_GH_BIN="$tmp/fake-bin/gh" env -u 'BASH_FUNC_gh%%' PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub 2>"$tmp/graphql-outage.err")"; then
+          transport_runner_temp="$tmp/transport-runner-temp"
+          mkdir -p "$transport_runner_temp"
+          if output="$(RUNNER_TEMP="$transport_runner_temp" CALL_LOG="$tmp/gh-calls.log" GLAFIRA_GH_BIN="$tmp/fake-bin/gh" env -u 'BASH_FUNC_gh%%' PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub 2>"$tmp/graphql-outage.err")"; then
             echo "GraphQL outage was incorrectly accepted" >&2; exit 1
           else
             [[ "$?" -eq 1 ]]
