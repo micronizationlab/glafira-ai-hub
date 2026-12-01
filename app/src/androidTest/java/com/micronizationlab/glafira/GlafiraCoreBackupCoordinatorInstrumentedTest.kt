@@ -875,12 +875,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 context,
                 pending,
                 "test prompt",
-                networkCapabilitiesProvider = {
-                    android.net.NetworkCapabilities.Builder()
-                        .addCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                        .addCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-                        .build()
-                },
+                networkCheckPassed = true,
                 claimPending = { _, _ ->
                     claimAttempts += 1
                     null
