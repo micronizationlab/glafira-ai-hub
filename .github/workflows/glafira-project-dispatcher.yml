@@ -660,12 +660,13 @@ jobs:
           # must also fail closed rather than publish a partial check inventory.
           cat > "$tmp/fake-bin/gh" <<'GH'
           #!/usr/bin/env bash
+          set -euo pipefail
+          if [[ "$1" == "api" && "$2" == "graphql" ]]; then
             if [[ "$*" == *"pullRequest(number:"* ]]; then
               printf '%s\\n' '{"data":{"repository":{"pullRequest":{"number":9,"headRefOid":"hx","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":true,"endCursor":"check-cursor"},"nodes":[]}}}}}}'
             else
               printf '%s\\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":9,"state":"OPEN","title":"truncated checks","headRefName":"x","headRefOid":"hx","baseRefOid":"bx","isDraft":false,"url":"https://example.test/9"}]}}}}'
             fi
-            exit 0
             exit 0
           fi
           exit 2
