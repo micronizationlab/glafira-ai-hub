@@ -239,7 +239,9 @@ class GlafiraCoreBackupCoordinator internal constructor(
 
     /** Returns true when journal recovery already performed portable-snapshot cleanup. */
     private fun recoverInterruptedRestore(passphrase: CharArray, onCommitted: () -> Unit = {}): Boolean {
-        cleanupAbandonedRollbackStagingDirectories()
+        if (Files.notExists(journal.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+            cleanupAbandonedRollbackStagingDirectories()
+        }
         check(!Files.isSymbolicLink(journal.toPath())) {
             "Обнаружена символическая ссылка вместо журнала восстановления; чтение и очистка остановлены."
         }
