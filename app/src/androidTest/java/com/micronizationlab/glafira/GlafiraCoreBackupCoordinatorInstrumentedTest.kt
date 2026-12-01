@@ -1600,9 +1600,13 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                 }
                                 assertEquals("Неполный набор таблиц Core.", failure.message)
                                 assertEquals("must-survive-invalid-snapshot", store.getTask("must-survive-invalid-snapshot")?.taskId)
-                                val sentinelAttributes = journalDirectory
-                                    .getFileAttributeView(sentinelName, BasicFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS)
-                                    ?.readAttributes()
+                                val sentinelAttributes = try {
+                                    journalDirectory
+                                        .getFileAttributeView(sentinelName, BasicFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS)
+                                        ?.readAttributes()
+                                } catch (_: NoSuchFileException) {
+                                    null
+                                }
                                 assertTrue(
                                     "Validation must reject before prepareRollback can clear the journal directory.",
                                     sentinelAttributes != null &&
