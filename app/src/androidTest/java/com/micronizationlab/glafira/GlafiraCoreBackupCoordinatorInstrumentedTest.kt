@@ -374,7 +374,11 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         }
     }
 
-    private fun writeRollbackOwnerMarker(runId: String, beforePublish: () -> Unit = {}) {
+    private fun writeRollbackOwnerMarker(
+        runId: String,
+        beforePublish: () -> Unit = {},
+        syncDirectory: (File) -> Unit = ::syncMarkerDirectory
+    ) {
         val marker = rollbackOwnerMarker()
         val parent = checkNotNull(marker.parentFile)
         check(!Files.exists(marker.toPath(), LinkOption.NOFOLLOW_LINKS)) {
@@ -390,7 +394,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             // Fault injection occurs only after the complete temporary marker is synced.
             beforePublish()
             Files.move(temporary.toPath(), marker.toPath(), StandardCopyOption.ATOMIC_MOVE)
-            syncMarkerDirectory(parent)
+            syncDirectory(parent)
         } catch (error: Throwable) {
             try {
                 if (Files.isRegularFile(marker.toPath(), LinkOption.NOFOLLOW_LINKS) &&
@@ -849,6 +853,24 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         }
         assertFalse(marker.exists())
         assertTrue(marker.parentFile?.listFiles { file -> file.name.startsWith(".${marker.name}.") }?.isEmpty() != false)
+    }
+
+    @Test
+    fun markerDirectorySyncFailureRemovesPublishedMarkerAndTemporaryFile() {
+        val marker = rollbackOwnerMarker()
+        assertFalse(marker.exists())
+        var syncCalls = 0
+        assertThrows(IOException::class.java) {
+            writeRollbackOwnerMarker(testRunId, syncDirectory = {
+                syncCalls++
+                if (syncCalls == 1) throw IOException("injected after atomic publish")
+                syncMarkerDirectory(it)
+            })
+        }
+        assertEquals("publish sync and cleanup sync are both attempted", 2, syncCalls)
+        assertFalse("failed publication must not leave an active marker", marker.exists())
+        assertTrue("failed publication must not leave a temporary marker",
+            marker.parentFile?.listFiles { file -> file.name.startsWith("." + marker.name + ".") }?.isEmpty() != false)
     }
 
     @Test
