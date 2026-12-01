@@ -506,7 +506,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     private fun deleteOwnedRollbackJournalWithoutFollowingLinks(
         journal: File,
         runId: String,
-        afterJournalDeletion: () -> Unit = {}
+        afterJournalDeletion: () -> Unit = {},
+        syncParentDirectory: (File) -> Unit = ::syncMarkerDirectory
     ) {
         check(fixtureLifetimeFileLock?.isValid == true) {
             "Rollback-journal cleanup requires the fixture lifetime lock."
@@ -609,7 +610,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                 "Rollback journal path remained occupied after secure deletion."
                             }
                         }
-                        syncMarkerDirectory(expectedNoBackupRoot.toFile())
+                        syncParentDirectory(expectedNoBackupRoot.toFile())
                         val fixtureName = dataRoot.fileSystem.getPath(fixtureRoot.fileName.toString())
                         val currentFixture = cache.getFileAttributeView(
                             fixtureName, BasicFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS
@@ -885,14 +886,29 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         }
     }
 
-    private suspend fun <T> withOwnedRollbackKey(block: suspend () -> T): T {
+    private suspend fun <T> withOwnedRollbackKey(
+        deleteKey: () -> Unit = ::deleteFixtureRollbackKey,
+        syncParentDirectory: (File) -> Unit = ::syncMarkerDirectory,
+        block: suspend () -> T
+    ): T {
         assertNoActiveCoreWork()
         val runId = testRunId
         var markerPublished = false
         var primaryFailure: Throwable? = null
         try {
             withFixtureLocks {
-                writeRollbackOwnerMarker(runId)
+                val owner = rollbackOwnerMarker()
+                val ownerPath = owner.toPath()
+                val ownerExists = Files.exists(ownerPath, LinkOption.NOFOLLOW_LINKS)
+                val ownerAbsent = Files.notExists(ownerPath, LinkOption.NOFOLLOW_LINKS)
+                check(ownerExists || ownerAbsent) { "Cannot determine fixture rollback owner-marker state." }
+                if (ownerExists) {
+                    check(Files.isRegularFile(ownerPath, LinkOption.NOFOLLOW_LINKS) &&
+                        !Files.isSymbolicLink(ownerPath) && owner.readText(Charsets.UTF_8) == runId
+                    ) { "Existing rollback owner proof does not authorize this fixture retry." }
+                } else {
+                    writeRollbackOwnerMarker(runId)
+                }
                 markerPublished = true
             }
             return block()
@@ -916,14 +932,20 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                         "Preserving fixture root, journal and fixture key after a failed test."
                                     )
                                 }
-                                if (rollbackJournalPathPresent(journal)) {
-                                    deleteOwnedRollbackJournalWithoutFollowingLinks(journal, runId) {
-                                        if (rollbackKeyExists()) deleteFixtureRollbackKey()
-                                    }
-                                } else {
-                                    check(!rollbackKeyExists()) {
-                                        "A fixture owner marker without its journal cannot authorize deletion of its fixture key."
-                                    }
+                                if (rollbackJournalDirectoryPresent(journal)) {
+                                    deleteOwnedRollbackJournalWithoutFollowingLinks(
+                                        journal,
+                                        runId,
+                                        afterJournalDeletion = {
+                                            if (rollbackKeyExists()) deleteKey()
+                                        },
+                                        syncParentDirectory = syncParentDirectory
+                                    )
+                                } else if (rollbackKeyExists()) {
+                                    // A prior attempt may have durably removed the journal but failed
+                                    // to delete the key. The matching owner marker is the retry proof.
+                                    syncParentDirectory(context.noBackupFilesDir)
+                                    deleteKey()
                                 }
                                 clearRollbackOwnerMarker(runId)
                             }
