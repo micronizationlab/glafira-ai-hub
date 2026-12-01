@@ -235,11 +235,15 @@ class GlafiraPortableSnapshotInstrumentedTest {
         }
     }
 
-    @Test fun hasInterruptedRestoreCleansOrphanedDecryptedRollbackTemporary() {
+    @Test fun hasInterruptedRestoreIsReadOnlyAndRecoveryCleansOrphanedDecryptedRollbackTemporary() = runBlocking {
         val stale = File(context.cacheDir, "glafira-rollback-recovery-orphan.tmp")
         stale.writeText("sensitive plaintext")
+        assertTrue("The read-only probe reports stale decrypted rollback data as pending",
+            GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
+        assertTrue("The read-only probe must not mutate the stale file", stale.isFile)
+        coordinator().recover(CharArray(0))
+        assertFalse("Explicit recovery removes the verified stale decrypted rollback temporary", stale.exists())
         assertFalse(GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
-        assertFalse(stale.exists())
     }
 
     @Test fun missingTablesAreRejectedBeforeAnyReplacement() {
