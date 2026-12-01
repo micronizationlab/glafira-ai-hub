@@ -77,8 +77,10 @@ class GlafiraPortableSnapshotInstrumentedTest {
 
     @Before fun prepare() {
         val runId = java.util.UUID.randomUUID().toString()
-        testRoot = File(appContext.cacheDir, "glafira-portable-snapshot-$runId")
-        check(testRoot.mkdir()) { "Could not create isolated portable snapshot fixture." }
+        val candidateRoot = File(appContext.cacheDir, "glafira-portable-snapshot-$runId")
+        check(candidateRoot.mkdir()) { "Could not create isolated portable snapshot fixture." }
+        // Teardown owns only a directory this fixture successfully created exclusively.
+        testRoot = candidateRoot
         context = IsolatedSnapshotContext(appContext, testRoot)
         rollbackCipher = GlafiraRollbackSnapshotCipher("glafira_test_portable_rollback_" + runId.replace("-", ""))
         store = GlafiraTaskStore(context)
