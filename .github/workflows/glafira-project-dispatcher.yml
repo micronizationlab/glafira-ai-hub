@@ -396,16 +396,18 @@ jobs:
                   end
                 )
                 );
-            $prs[0][] as $pr
-            | select(($pr.headRefOid | type) == "string" and $pr.headRefOid != ""
-                     and ($pr.baseRefOid | type) == "string" and $pr.baseRefOid != "")
-            | select(
-                ([ $runs[]?
-                   | select(.headSha == $pr.headRefOid and eligible(.))
-                   | select(any(.pullRequests[]?; .number == $pr.number and .base.sha == $pr.baseRefOid))
-                 ] | length) == 0
-              )
-            | {headRefOid, prs: [{number, baseRefOid}]}
+            [
+              $prs[0][] as $pr
+              | select(($pr.headRefOid | type) == "string" and $pr.headRefOid != ""
+                       and ($pr.baseRefOid | type) == "string" and $pr.baseRefOid != "")
+              | select(
+                  ([ $runs[]?
+                     | select(.headSha == $pr.headRefOid and eligible(.))
+                     | select(any(.pullRequests[]?; .number == $pr.number and .base.sha == $pr.baseRefOid))
+                   ] | length) == 0
+                )
+              | {headRefOid: $pr.headRefOid, prs: [{number: $pr.number, baseRefOid: $pr.baseRefOid}]}
+            ]
             | group_by(.headRefOid)
             | map({head: .[0].headRefOid, prs: (map(.prs[]) | unique_by([.number, .baseRefOid]))})
           ' > "$missing_prs"
