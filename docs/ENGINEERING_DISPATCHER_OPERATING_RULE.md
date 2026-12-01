@@ -51,18 +51,17 @@ Continuously revisit the oldest open issues, draft PRs, abandoned branches, unme
 
 Never abandon an item merely because it is old, difficult, or outside the current feature. Keep its issue/PR updated with the reason and next concrete action. Rebase/port stale work carefully; do not blindly merge old branches or overwrite newer mainline code.
 
-## 5. External project work — Project Token / Clover
+## 5. Deferred Project Token / Clover scope
 
-When repository work is blocked or has no safe next action, continue with non-repository work, especially Project Token/Clover:
-- research current AI-provider API and subscription prices, token units, input/output/cached/reasoning billing, discounts, access restrictions and quality-adjusted cost;
-- compare Yandex, Grok/xAI, DeepSeek, GigaChat and other relevant providers using dated primary sources where possible;
-- research user-acquisition and voluntary device-compute contribution models (DePIN, distributed compute, bandwidth/rewards), including real participation friction, payout evidence, retention, abuse and community reviews;
-- compare the proposed Russian launch bundle of 300 RUB/month VPN + 500 RUB/month full GLAFIRA access (800 RUB/month combined), plus separate verified compute-contribution rewards, against Russian VPN and AI alternatives;
-- distinguish promotional launch pricing from sustainable unit economics; model compute, bandwidth, support, payment fees, taxes, fraud, device wear, electricity and reward liability;
-- investigate how to motivate voluntary participation without meaningless tapping, coercive lock-in, misleading token promises or requiring always-on device access;
-- study token transferability, utility, redemption, legal/tax/payment constraints and transparent issuance/settlement.
+Project Token/Clover is P5 and is not the default fallback when repository work is blocked. First rescan all P1–P4 dependency-ready implementation, repair, review, intake, merge and post-merge work. Do not let Token research or calculator work displace those lanes.
 
-Do not assume token rewards are guaranteed income. Reward only measured, consented, verified and accepted work; disclose resource use, data, battery, bandwidth and device controls. Keep GCU measurement separate from GLF settlement and do not assume a fixed 1:1 conversion.
+Until separate written owner approval changes the scope, the only eligible Token/GCU work is non-issuing calculator/specification work:
+- model device contribution and compute-unit measurement without assigning cash value or promising rewards;
+- document opt-in, visible, bounded, pausable and revocable resource contribution;
+- distinguish GCU measurement from any future GLF settlement concept without implementing a wallet, ledger or settlement path;
+- record assumptions and unresolved questions without inventing rates, prices or guaranteed returns.
+
+Wallets, authoritative ledgers, token issuance, transfers, redemption, contribution rewards, VPN tariffs/billing, settlement, production provisioning and commercial launch work are DEFERRED. Do not dispatch or implement them without separate written owner approval. Do not use the deferred commercial backlog as a substitute for available P1–P4 work.
 
 ## 6. Truthfulness and safety
 
