@@ -101,7 +101,7 @@ jobs:
                   number state title headRefName headRefOid baseRefOid isDraft url
                   statusCheckRollup { contexts(first: 100) { pageInfo { hasNextPage endCursor } nodes {
                     __typename
-                    ... on CheckRun { name status conclusion detailsUrl }
+                    ... on CheckRun { databaseId name status conclusion detailsUrl }
                     ... on StatusContext { context state targetUrl }
                   } } }
                 }
@@ -268,6 +268,24 @@ jobs:
                     has_next="$(jq -r '.data.repository.pullRequest.statusCheckRollup.contexts.pageInfo.hasNextPage' <<< "$check_page")"
                     cursor="$(jq -r '.data.repository.pullRequest.statusCheckRollup.contexts.pageInfo.endCursor // empty' <<< "$check_page")"
                   done
+                fi
+                if ! jq -s -e '
+                  (map(
+                    if .__typename == "CheckRun" then
+                      "checkrun:" + (.databaseId | tostring)
+                    elif .__typename == "StatusContext" then
+                      "status:" + .context + ":" + (.targetUrl // "")
+                    else error("unknown check context type") end
+                  ) | length) == (map(
+                    if .__typename == "CheckRun" then
+                      "checkrun:" + (.databaseId | tostring)
+                    else
+                      "status:" + .context + ":" + (.targetUrl // "")
+                    end
+                  ) | unique | length)
+                ' "$contexts_file" >/dev/null; then
+                  echo "UNKNOWN: duplicate status-check identity across pages for PR #$number." >&2
+                  exit 1
                 fi
                 normalized_pr="$(jq -c --slurpfile contexts "$contexts_file" '{
                   number, title, headRefName, headRefOid, baseRefOid, isDraft, url,
