@@ -179,8 +179,12 @@ class GlafiraCoreBackupCoordinator internal constructor(
         check(!Files.exists(marker.toPath(), LinkOption.NOFOLLOW_LINKS) &&
             !Files.exists(committedMarker.toPath(), LinkOption.NOFOLLOW_LINKS)
         ) { "Незавершённый журнал восстановления должен быть обработан до подготовки нового отката." }
+        // A process can die before publishing the staged journal. Reclaim only
+        // uniquely named staging directories while the Core/file-maintenance locks are held.
+        cleanupAbandonedRollbackStagingDirectories()
         if (Files.exists(journal.toPath(), LinkOption.NOFOLLOW_LINKS)) {
             deleteTreeWithoutFollowingLinks(journal.toPath())
+            syncDirectory(app.noBackupFilesDir)
         }
 
         // Never expose a partially written journal at the live recovery path. A process
@@ -280,20 +284,52 @@ class GlafiraCoreBackupCoordinator internal constructor(
     }
 
     private fun cleanupStaleDecryptedRollbackSnapshots() {
+        // Both rollback recovery and committed-key verification decrypt the database
+        // into cache. A process death can leave either plaintext file behind.
         val stale = app.cacheDir.listFiles { file ->
-            file.name.startsWith("glafira-rollback-recovery-") && file.name.endsWith(".tmp")
+            file.name.endsWith(".tmp") && (
+                file.name.startsWith("glafira-rollback-recovery-") ||
+                    file.name.startsWith("glafira-committed-rollback-verify-")
+                )
         }.orEmpty()
         stale.forEach { file ->
-            check(!file.exists() || file.delete()) {
+            check(!Files.isSymbolicLink(file.toPath()) &&
+                (!Files.exists(file.toPath(), LinkOption.NOFOLLOW_LINKS) || file.delete())
+            ) {
                 "Не удалось удалить временный расшифрованный снимок; Core остаётся заблокирован."
             }
         }
+    }
+
+    /** Remove only unpublished staging directories owned by this coordinator. */
+    private fun cleanupAbandonedRollbackStagingDirectories() {
+        val staging = app.noBackupFilesDir.listFiles { file ->
+            file.name.startsWith(".$JOURNAL_DIRECTORY.staging-")
+        }.orEmpty()
+        var removed = false
+        staging.forEach { directory ->
+            val path = directory.toPath()
+            check(!Files.isSymbolicLink(path) &&
+                Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)
+            ) { "Небезопасный staging-каталог отката; Core заблокирован." }
+            deleteTreeWithoutFollowingLinks(path)
+            removed = true
+        }
+        if (removed) syncDirectory(app.noBackupFilesDir)
     }
 
     private fun recoverInterruptedRestore(
         passphrase: CharArray,
         onCommitted: () -> Unit = {}
     ): GlafiraBackupRecoveryResult {
+        // Even when the journal directory is already absent, retry the parent fsync:
+        // a prior process may have removed the directory and died before making that
+        // removal durable.
+        if (!Files.exists(journal.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+            cleanupStaleDecryptedRollbackSnapshots()
+            syncDirectory(app.noBackupFilesDir)
+            return GlafiraBackupRecoveryResult.NO_RECOVERY_NEEDED
+        }
         requireSafeJournalDirectory()
         cleanupStaleDecryptedRollbackSnapshots()
         if (Files.exists(committedMarker.toPath(), LinkOption.NOFOLLOW_LINKS)) {
@@ -310,6 +346,18 @@ class GlafiraCoreBackupCoordinator internal constructor(
             return GlafiraBackupRecoveryResult.COMMITTED_CLEANUP_COMPLETED
         }
         if (!Files.exists(marker.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+            // A markerless journal is not automatically clean: cleanup may have
+            // removed its markers and then been interrupted. Only an empty directory
+            // is safe to finish deleting; unknown children remain recovery evidence.
+            val remaining = journal.listFiles()
+                ?: throw IOException("Не удалось проверить содержимое журнала восстановления; Core заблокирован.")
+            check(remaining.isEmpty()) {
+                "Журнал восстановления не содержит маркера, но сохраняет данные; Core заблокирован."
+            }
+            check(journal.delete()) {
+                "Не удалось удалить пустой журнал восстановления; Core заблокирован."
+            }
+            syncDirectory(app.noBackupFilesDir)
             return GlafiraBackupRecoveryResult.NO_RECOVERY_NEEDED
         }
         check(Files.isRegularFile(marker.toPath(), LinkOption.NOFOLLOW_LINKS) &&
@@ -604,13 +652,21 @@ class GlafiraCoreBackupCoordinator internal constructor(
             ) return true
             val marker = File(journal, JOURNAL_MARKER)
             val committed = File(journal, COMMITTED_MARKER)
-            if (Files.exists(marker.toPath(), LinkOption.NOFOLLOW_LINKS) ||
-                Files.exists(committed.toPath(), LinkOption.NOFOLLOW_LINKS)
-            ) return true
+            if (Files.exists(journalPath, LinkOption.NOFOLLOW_LINKS)) {
+                // Markerless or empty journals require an explicit recovery pass.
+                return true
+            }
             val stale = app.cacheDir.listFiles { file ->
-                file.name.startsWith("glafira-rollback-recovery-") && file.name.endsWith(".tmp")
+                file.name.endsWith(".tmp") && (
+                    file.name.startsWith("glafira-rollback-recovery-") ||
+                        file.name.startsWith("glafira-committed-rollback-verify-")
+                    )
             }.orEmpty()
-            return stale.any { Files.exists(it.toPath(), LinkOption.NOFOLLOW_LINKS) }
+            val staging = app.noBackupFilesDir.listFiles { file ->
+                file.name.startsWith(".$JOURNAL_DIRECTORY.staging-")
+            }.orEmpty()
+            return stale.any { Files.exists(it.toPath(), LinkOption.NOFOLLOW_LINKS) } ||
+                staging.any { Files.exists(it.toPath(), LinkOption.NOFOLLOW_LINKS) }
         }
     }
 }
