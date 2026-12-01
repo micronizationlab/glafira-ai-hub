@@ -501,7 +501,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val path = journal.toPath()
         val exists = Files.exists(path, LinkOption.NOFOLLOW_LINKS)
         val absent = Files.notExists(path, LinkOption.NOFOLLOW_LINKS)
-        check(exists || absent) { "Cannot determine whether the rollback journal directory exists." }
+        if (!exists && !absent) throw IOException("Cannot determine whether the rollback journal directory exists.")
         return exists
     }
 
@@ -509,7 +509,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val path = journal.toPath()
         val exists = Files.exists(path, LinkOption.NOFOLLOW_LINKS)
         val absent = Files.notExists(path, LinkOption.NOFOLLOW_LINKS)
-        check(exists || absent) { "Cannot determine whether the rollback journal exists." }
+        if (!exists && !absent) throw IOException("Cannot determine whether the rollback journal exists.")
         if (absent) return false
         if (Files.isSymbolicLink(path) || !Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) return true
         return try {
@@ -649,18 +649,17 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         }
         try {
         beforeFixtureHandleValidation()
-        val ownerMarker = rollbackOwnerMarker()
-        check(Files.isRegularFile(ownerMarker.toPath(), LinkOption.NOFOLLOW_LINKS)) {
-            "Refusing to delete a rollback journal without an external owner marker."
-        }
-
+        // Validate ownership relative to the pinned no-backup directory below. A
+        // pathname preflight here would mask fixture-root replacement diagnostics.
         val dataDirectory = openSecureDirectory(dataRoot)
         dataDirectory.use { data ->
             data.newDirectoryStream(dataRoot.fileSystem.getPath("cache"), LinkOption.NOFOLLOW_LINKS).use { cache ->
                 cache.newDirectoryStream(fixtureRoot.fileName, LinkOption.NOFOLLOW_LINKS).use { fixture ->
                     val fixtureKey = fixture.getFileAttributeView(BasicFileAttributeView::class.java)
                         ?.readAttributes()?.fileKey() ?: throw IOException("Opened fixture directory identity is unavailable.")
-                    check(fixtureKey == expectedFixtureKey) { "Fixture root was replaced before its secure handle opened." }
+                    if (fixtureKey != expectedFixtureKey) {
+                        throw IOException("Fixture root was replaced before its secure handle opened.")
+                    }
                     val fixtureOwnerName = dataRoot.fileSystem.getPath("fixture.owner")
                     val fixtureOwnerAttributes = fixture.getFileAttributeView(
                         fixtureOwnerName, BasicFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS
@@ -972,9 +971,22 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 ) return@forEach
             }
             val journal = File(root, "no-backup/glafira-restore-journal")
-            if (rollbackJournalDirectoryPresent(journal)) return@forEach
+            val journalPresent = try {
+                rollbackJournalDirectoryPresent(journal)
+            } catch (_: IOException) {
+                true // Indeterminate state is evidence to preserve, never permission to reclaim.
+            }
+            if (journalPresent) return@forEach
+            // Secondary aliases never own the fixture tree. Reclaim their marker
+            // independently; only the primary pass may remove the root and its proof.
+            if (kind != "primary") {
+                if (GlafiraRollbackSnapshotCipher(alias).keyExists()) return@forEach
+                check(marker.delete()) { "Could not remove stale secondary fixture-key owner marker." }
+                syncMarkerDirectory(ownerDirectory)
+                return@forEach
+            }
             // An external owner marker alone is not proof that rollback cleanup was
-            // validated. Preserve a surviving key when its journal retry record is absent.
+            // validated. Preserve a surviving primary key when its journal is absent.
             if (GlafiraRollbackSnapshotCipher(alias).keyExists()) return@forEach
             if (root.exists()) {
                 deleteTreeWithoutFollowingLinks(root.toPath())
@@ -1004,7 +1016,12 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             if (!owner.isFile || Files.isSymbolicLink(owner.toPath()) ||
                 owner.readText(Charsets.UTF_8) != "$runId\n$alias"
             ) return@forEach
-            if (rollbackJournalDirectoryPresent(File(root, "no-backup/glafira-restore-journal"))) return@forEach
+            val journalPresent = try {
+                rollbackJournalDirectoryPresent(File(root, "no-backup/glafira-restore-journal"))
+            } catch (_: IOException) {
+                true // An unreadable orphan must not block the sweep or be reclaimed.
+            }
+            if (journalPresent) return@forEach
             // Do not infer permission to delete a Keystore key from a missing journal.
             if (GlafiraRollbackSnapshotCipher(alias).keyExists()) return@forEach
             deleteTreeWithoutFollowingLinks(root.toPath())
@@ -1137,7 +1154,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                     }
                 }
             }
-            assertTrue("Replacement journal identity is rejected", failure.message.orEmpty().contains("replaced immediately before unlink"))
+            assertTrue("Replacement journal identity is rejected", failure.message.orEmpty().contains("replaced immediately before key cleanup"))
             assertEquals("replacement-canary", File(journal, "restore.pending").readText())
             assertTrue("Rollback key remains available after replacement detection", rollbackKeyExists())
             assertTrue("Owner proof remains available after replacement detection", rollbackOwnerMarker().isFile)
