@@ -2163,6 +2163,48 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
+    fun committedCleanupDoesNotDeleteAKeyThatCannotAuthenticateTheJournalSnapshot() = runBlocking {
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
+        val passphrase = "GLAFIRA-wrong-journal-alias".toCharArray()
+        val source = File(context.cacheDir, "wrong-journal-alias-source-$testRunId").apply {
+            writeText("secondary-key-canary")
+        }
+        val secondAlias = rollbackCipher.keyAlias + "_second"
+        val secondCipher = GlafiraRollbackSnapshotCipher(secondAlias)
+        val secondEncrypted = File(context.cacheDir, "wrong-journal-alias-second-$testRunId.enc")
+        val aliasFile = File(journal, "rollback-key.alias")
+        val database = File(journal, "database.db")
+        val committed = File(journal, "restore.committed")
+        try {
+            withFixtureLocks {
+                isolatedCoordinator().prepareRollback(passphrase)
+            }
+            secondCipher.encrypt(source, secondEncrypted)
+            assertTrue("Primary rollback key exists", rollbackCipher.keyExists())
+            assertTrue("Unrelated secondary rollback key exists", secondCipher.keyExists())
+            aliasFile.writeText(secondAlias, Charsets.UTF_8)
+            committed.writeText("GLAFIRA_RESTORE_COMMITTED_V1", Charsets.UTF_8)
+
+            assertThrows(Exception::class.java) {
+                runBlocking { isolatedCoordinator().recover(passphrase) }
+            }
+            assertTrue("Authenticated database evidence is retained after alias mismatch", database.isFile)
+            assertTrue("Committed recovery marker remains for safe retry", committed.isFile)
+            assertEquals("The journal alias remains unchanged", secondAlias, aliasFile.readText(Charsets.UTF_8))
+            assertTrue("The actual snapshot key is never deleted", rollbackCipher.keyExists())
+            assertTrue("The unrelated alias key is never deleted", secondCipher.keyExists())
+        } finally {
+            if (journal.exists()) deleteTreeWithoutFollowingLinks(journal.toPath())
+            File(context.noBackupFilesDir, ".glafira-restore-cleanup.pending").delete()
+            rollbackCipher.deleteKey()
+            secondCipher.deleteKey()
+            source.delete()
+            secondEncrypted.delete()
+            passphrase.fill(0.toChar())
+        }
+    }
+
+    @Test
     fun recoveryAcceptsCommittedMarkerWithHistoricalCrLfTerminator() = runBlocking {
         val journal = File(context.noBackupFilesDir, "glafira-restore-journal").apply { check(mkdirs()) }
         val committed = File(journal, "restore.committed").apply {
