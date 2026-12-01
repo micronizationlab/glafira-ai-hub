@@ -122,7 +122,9 @@ jobs:
           seen_pr_cursors_file=""
           seen_pr_numbers_file=""
           seen_check_cursors_file=""
-          trap 'rm -f "$graphql_error" "$graphql_validation_error" "$graphql_check_error" "$graphql_check_validation_error" "$normalized_prs_file" "$contexts_file" "$pr_rows_file" "$seen_pr_cursors_file" "$seen_pr_numbers_file" "$seen_check_cursors_file"' EXIT
+          pr_page_file=""
+          check_page_file=""
+          trap 'rm -f "$graphql_error" "$graphql_validation_error" "$graphql_check_error" "$graphql_check_validation_error" "$normalized_prs_file" "$contexts_file" "$pr_rows_file" "$seen_pr_cursors_file" "$seen_pr_numbers_file" "$seen_check_cursors_file" "$pr_page_file" "$check_page_file"' EXIT
           redact_detail() {
             local limit="${2:-2000}"
             printf '%s' "$1" | tr '\n' ' ' | sed -E 's/(gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_-]{20,}|[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+[^[:space:]]+)/[REDACTED]/g; s/[[:space:]]+$//' | cut -c1-"$limit" || true
@@ -143,9 +145,11 @@ jobs:
           printf '%s\\n' '{}' > "$seen_pr_numbers_file"
           total_page_bytes=0
           max_inventory_bytes=20971520
+          pr_page_file="$(mktemp "$RUNNER_TEMP/glafira-pr-page.XXXXXX")"
           while [[ "$has_next" == "true" ]]; do
+            : > "$pr_page_file"
             if [[ "$first_pr_page" == "true" ]]; then
-              if pr_page="$(gh api graphql -f query="$query" 2>"$graphql_error")"; then
+              if gh api graphql -f query="$query" > "$pr_page_file" 2>"$graphql_error"; then
                 first_pr_page="false"
               else
                 gh_status=$?
@@ -162,7 +166,7 @@ jobs:
               fi
               jq -cn --slurpfile seen "$seen_pr_cursors_file" --arg cursor "$cursor" '$seen[0] + {($cursor): true}' > "$seen_pr_cursors_file.next"
               mv -- "$seen_pr_cursors_file.next" "$seen_pr_cursors_file"
-              if pr_page="$(gh api graphql -f query="$query" -f endCursor="$cursor" 2>"$graphql_error")"; then
+              if gh api graphql -f query="$query" -f endCursor="$cursor" > "$pr_page_file" 2>"$graphql_error"; then
                 :
               else
                 gh_status=$?
@@ -173,12 +177,13 @@ jobs:
                 exit 1
               fi
             fi
-            page_bytes="$(printf '%s' "$pr_page" | wc -c | tr -d '[:space:]')"
+            page_bytes="$(wc -c < "$pr_page_file" | tr -d '[:space:]')"
             if [[ ! "$page_bytes" =~ ^[0-9]+$ ]] || (( total_page_bytes + page_bytes > max_inventory_bytes )); then
               echo "UNKNOWN: cumulative GraphQL PR inventory exceeded the 20 MiB response budget." >&2
               exit 1
             fi
             total_page_bytes=$((total_page_bytes + page_bytes))
+            pr_page="$(cat "$pr_page_file")"
             if ! jq -s -e '
               length == 1
               and ((.[0].errors // []) | length) == 0
@@ -244,11 +249,13 @@ jobs:
                 cursor=""
                 first_check_page="true"
                 seen_check_cursors_file="$(mktemp "$RUNNER_TEMP/glafira-seen-check-cursors.XXXXXX")"
+                check_page_file="$(mktemp "$RUNNER_TEMP/glafira-check-page.XXXXXX")"
                 printf '%s\\n' '{}' > "$seen_check_cursors_file"
                 while [[ "$has_next" == "true" ]]; do
+                  : > "$check_page_file"
                   check_page_is_initial="$first_check_page"
                   if [[ "$first_check_page" == "true" ]]; then
-                    if check_page="$(gh api graphql -f query="$check_query" -f headOid="$sha" 2>"$graphql_check_error")"; then
+                    if gh api graphql -f query="$check_query" -f headOid="$sha" > "$check_page_file" 2>"$graphql_check_error"; then
                       first_check_page="false"
                     else
                       gh_status=$?
@@ -265,7 +272,7 @@ jobs:
                     fi
                     jq -cn --slurpfile seen "$seen_check_cursors_file" --arg cursor "$cursor" '$seen[0] + {($cursor): true}' > "$seen_check_cursors_file.next"
                     mv -- "$seen_check_cursors_file.next" "$seen_check_cursors_file"
-                    if check_page="$(gh api graphql -f query="$check_query" -f headOid="$sha" -f cursor="$cursor" 2>"$graphql_check_error")"; then
+                    if gh api graphql -f query="$check_query" -f headOid="$sha" -f cursor="$cursor" > "$check_page_file" 2>"$graphql_check_error"; then
                       :
                     else
                       gh_status=$?
@@ -276,12 +283,13 @@ jobs:
                       exit 1
                     fi
                   fi
-                  check_page_bytes="$(printf '%s' "$check_page" | wc -c | tr -d '[:space:]')"
+                  check_page_bytes="$(wc -c < "$check_page_file" | tr -d '[:space:]')"
                   if [[ ! "$check_page_bytes" =~ ^[0-9]+$ ]] || (( total_page_bytes + check_page_bytes > max_inventory_bytes )); then
                     echo "UNKNOWN: cumulative PR and status-check inventory exceeded the 20 MiB response budget." >&2
                     exit 1
                   fi
                   total_page_bytes=$((total_page_bytes + check_page_bytes))
+                  check_page="$(cat "$check_page_file")"
                   if ! jq -s -e 'length == 1' >/dev/null 2>&1 <<< "$check_page"; then
                     echo "UNKNOWN: status-check query returned multiple or malformed JSON envelopes for PR #$number." >&2
                     exit 1
