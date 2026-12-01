@@ -138,6 +138,21 @@ jobs:
                     if .statusCheckRollup == null then true
                     else
                       (.statusCheckRollup.contexts.nodes | type) == "array"
+                      and all(.statusCheckRollup.contexts.nodes[];
+                        type == "object"
+                        and (
+                          (.__typename == "CheckRun"
+                            and (.name | type) == "string" and .name != ""
+                            and (.status | type) == "string"
+                            and (.conclusion == null or (.conclusion | type) == "string")
+                            and (.detailsUrl == null or (.detailsUrl | type) == "string"))
+                          or
+                          (.__typename == "StatusContext"
+                            and (.context | type) == "string" and .context != ""
+                            and (.state | type) == "string"
+                            and (.targetUrl == null or (.targetUrl | type) == "string"))
+                        )
+                      )
                       and (.statusCheckRollup.contexts.pageInfo.hasNextPage | type) == "boolean"
                       and (
                         if .statusCheckRollup.contexts.pageInfo.hasNextPage then
@@ -200,8 +215,15 @@ jobs:
                       and all(.data.repository.pullRequest.statusCheckRollup.contexts.nodes[];
                         type == "object"
                         and (
-                          ( .__typename == "CheckRun" and (.name | type) == "string" and .name != "" and (.status | type) == "string")
-                          or ( .__typename == "StatusContext" and (.context | type) == "string" and .context != "" and (.state | type) == "string")
+                          ( .__typename == "CheckRun"
+                            and (.name | type) == "string" and .name != ""
+                            and (.status | type) == "string"
+                            and (.conclusion == null or (.conclusion | type) == "string")
+                            and (.detailsUrl == null or (.detailsUrl | type) == "string"))
+                          or ( .__typename == "StatusContext"
+                            and (.context | type) == "string" and .context != ""
+                            and (.state | type) == "string"
+                            and (.targetUrl == null or (.targetUrl | type) == "string"))
                         )
                       )
                       and (.data.repository.pullRequest.statusCheckRollup.contexts.pageInfo.hasNextPage | type) == "boolean"
@@ -560,8 +582,12 @@ jobs:
           #!/usr/bin/env bash
           set -euo pipefail
           if [[ "$1" == "api" && "$2" == "graphql" ]]; then
-            if [[ "$*" == *"pullRequest(number:"* ]]; then
-              printf '%s\n' '{"data":{"repository":{"pullRequest":{"number":11,"statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false,"endCursor":"checks-end"},"nodes":[{"__typename":"CheckRun","name":"Second check","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check-two"}]}}}}}}'
+            if [[ "$*" == *"pullRequest(number: $number)"* &&
+                  "$*" == *"after: $cursor"* &&
+                  "$*" == *"number=11"* &&
+                  "$*" == *"expectedHead=hm"* &&
+                  "$*" == *"cursor=checks-cursor-one"* ]]; then
+              printf '%s\n' '{"data":{"repository":{"pullRequest":{"number":11,"headRefOid":"hm","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false,"endCursor":"checks-end"},"nodes":[{"__typename":"CheckRun","name":"Second check","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check-two"}]}}}}}}'
               exit 0
             fi
             printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":"prs-end"},"nodes":[{"number":11,"state":"OPEN","title":"many checks","headRefName":"many","headRefOid":"hm","baseRefOid":"bm","isDraft":false,"url":"https://example.test/11","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":true,"endCursor":"checks-cursor-one"},"nodes":[{"__typename":"CheckRun","name":"First check","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check-one"}]}}}]}}}}'
@@ -571,7 +597,10 @@ jobs:
           GH
           chmod +x "$tmp/fake-bin/gh"
           paginated_checks="$(PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub)"
-          jq -e 'length == 1 and .[0].number == 11 and (.[0].statusCheckRollup | length == 2) and .[0].statusCheckRollup[0].name == "First check" and .[0].statusCheckRollup[1].name == "Second check"' <<< "$paginated_checks" >/dev/null
+          jq -e 'length == 1 and .[0].number == 11
+            and (.[0].statusCheckRollup | length == 2)
+            and .[0].statusCheckRollup[0] == {name:"First check",status:"COMPLETED",conclusion:"SUCCESS",detailsUrl:"https://example.test/check-one"}
+            and .[0].statusCheckRollup[1] == {name:"Second check",status:"COMPLETED",conclusion:"SUCCESS",detailsUrl:"https://example.test/check-two"}' <<< "$paginated_checks" >/dev/null
           # A successful, empty terminal page is a valid empty inventory.
           cat > "$tmp/fake-bin/gh" <<'GH'
           #!/usr/bin/env bash
