@@ -546,7 +546,9 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
 
                         val journalName = dataRoot.fileSystem.getPath("glafira-restore-journal")
                         noBackup.newDirectoryStream(journalName, LinkOption.NOFOLLOW_LINKS).use { journalDirectory ->
-                            val entries = journalDirectory.toList()
+                            // Stable ordering makes the no-partial-delete regression deterministic:
+                            // known entries sort before the unexpected-canary fixture entry.
+                            val entries = journalDirectory.toList().sortedBy { it.fileName.toString() }
                             val allowedNames = setOf(
                                 "restore.pending",
                                 "restore.pending.tmp",
@@ -1598,7 +1600,9 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                     ?.readAttributes()
                                 assertTrue(
                                     "Validation must reject before prepareRollback can clear the journal directory.",
-                                    sentinelAttributes?.isRegularFile == true && sentinelAttributes.isSymbolicLink.not()
+                                    sentinelAttributes != null &&
+                                        sentinelAttributes.isRegularFile &&
+                                        !sentinelAttributes.isSymbolicLink
                                 )
                                 val readChannel = journalDirectory.newByteChannel(
                                     sentinelName,
