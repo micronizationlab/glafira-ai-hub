@@ -577,7 +577,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         }
         val ownerDirectory = appContext.noBackupFilesDir
         val rollbackMarkerTemporaryPattern = Regex(
-            """\\.glafira-backup-instrumentation-owner\\.([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\\.tmp"""
+            """\.glafira-backup-instrumentation-owner\.([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.tmp"""
         )
         val publishedRollbackMarker = rollbackOwnerMarker()
         if (!publishedRollbackMarker.exists()) {
