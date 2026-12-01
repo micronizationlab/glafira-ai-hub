@@ -15,6 +15,14 @@ The target authority model and secure tool-execution roadmap are documented in
 
 The Core memory model, agent contracts, independent Reviewer, Trace/Audit format, policy invariants and acceptance gates are specified in [GLAFIRA_CORE_FOUNDATION_SPEC.md](docs/GLAFIRA_CORE_FOUNDATION_SPEC.md).
 
+## Glafira Bridge
+
+Device pairing, Android/Desktop synchronization, secure command exchange, OpenAI API access and optional ChatGPT MCP connectivity are specified in [GLAFIRA_BRIDGE.md](docs/GLAFIRA_BRIDGE.md).
+
+## GLAFIRA Desktop
+
+The Windows-first desktop companion, background tray behavior, shared Core boundary and delivery phases are specified in [GLAFIRA_DESKTOP.md](docs/GLAFIRA_DESKTOP.md).
+
 ## Optional Voice Assistant Plugin
 
 The separately enabled speech input/output module, voice and delivery profiles, consent safeguards, and implementation phases are described in [VOICE_ASSISTANT_PLUGIN.md](docs/VOICE_ASSISTANT_PLUGIN.md).
