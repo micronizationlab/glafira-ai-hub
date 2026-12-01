@@ -63,6 +63,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         var failCommittedMarkerSyncCount = 0
         var committedMarkerSyncCalls = 0
         var committedMarkerSyncCompletedCalls = 0
+        var committedMarkerSyncCompletedCallsAtCleanup = 0
         var committedCleanupCalls = 0
         override suspend fun <T> withPaused(block: () -> T): T {
             pauseCount++
@@ -77,6 +78,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             }
         }
         override fun beforeCommittedJournalCleanup() {
+            committedMarkerSyncCompletedCallsAtCleanup = committedMarkerSyncCompletedCalls
             committedCleanupCalls++
             if (failCommittedCleanupOnce || failCommittedCleanupCount > 0) {
                 failCommittedCleanupOnce = false
@@ -247,24 +249,6 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     private fun isolatedCoordinator() =
         GlafiraCoreBackupCoordinator(context, store, rollbackCipher, fixtureRuntimeHooks)
 
-    /**
-     * Production restore pauses the real Core scheduler. This fixture injects a recorder/no-op
-     * runtime hook and must not cancel app-owned work. Skip while any known unique Core queue
-     * work is unfinished so the isolated fixture cannot race the application's active work.
-     */
-    private fun assertNoActiveCoreWork() {
-        val workManager = androidx.work.WorkManager.getInstance(appContext)
-        listOf("glafira-core-queue-drain", "glafira-core-queue-retry", "glafira-core-queue-network")
-            .forEach { uniqueName ->
-                val active = workManager.getWorkInfosForUniqueWork(uniqueName).get()
-                    .filterNot { it.state.isFinished }
-                org.junit.Assume.assumeTrue(
-                    "Skip isolated backup test while app-owned Core work is active: $uniqueName",
-                    active.isEmpty()
-                )
-            }
-    }
-
     private class IsolatedBackupTestContext(base: Context, private val root: File) : ContextWrapper(base) {
         private val databases = File(root, "databases").apply { mkdirs() }
         private val files = File(root, "files").apply { mkdirs() }; private val noBackup = File(root, "no-backup").apply { mkdirs() }; private val cache = File(root, "cache").apply { mkdirs() }
@@ -317,10 +301,11 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             override fun apply() { commit() }
         }
     }
+    // This fixture owns an isolated Context, database, key alias and lifetime file lock.
+    // Do not acquire the process-wide Core maintenance gate: app-owned workers use that
+    // gate too, so holding it during backup instrumentation stalls unrelated WorkManager work.
     private suspend fun <T> withFixtureLocks(block: () -> T): T = withTimeout(MAINTENANCE_TIMEOUT_MILLIS) {
-        GlafiraCoreMaintenanceGate.withExclusive {
-            block()
-        }
+        block()
     }
     /**
      * Read persisted enablement without constructing GlafiraCoreRuntimeOwner: its constructor
@@ -986,7 +971,6 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     private suspend fun <T> withOwnedRollbackKey(block: suspend () -> T): T {
-        assertNoActiveCoreWork()
         val runId = testRunId
         var markerPublished = false
         var primaryFailure: Throwable? = null
@@ -1877,6 +1861,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             withOwnedRollbackKey {
                 fixtureRuntimeHooks.committedMarkerSyncCalls = 0
                 fixtureRuntimeHooks.committedMarkerSyncCompletedCalls = 0
+                fixtureRuntimeHooks.committedMarkerSyncCompletedCallsAtCleanup = 0
                 fixtureRuntimeHooks.failCommittedMarkerSyncCount = 2
                 assertThrows(IOException::class.java) {
                     runBlocking { coordinator.restore(archive, passphrase) }
@@ -1889,8 +1874,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 assertTrue("Rollback evidence remains until a later re-sync", File(journal, "database.db").isFile)
                 fixtureRuntimeHooks.failCommittedMarkerSyncCount = 0
                 isolatedCoordinator().recover(passphrase)
-                assertEquals("Later recovery completes the real marker-directory fsync", 1,
-                    fixtureRuntimeHooks.committedMarkerSyncCompletedCalls)
+                assertTrue("Recovery completes the marker-directory fsync before cleanup begins",
+                    fixtureRuntimeHooks.committedMarkerSyncCompletedCallsAtCleanup > 0)
                 assertFalse("Later recovery removes the committed journal", journal.exists())
                 assertEquals("The archive task is restored only after a successful re-sync",
                     GlafiraTaskState.WAITING_FOR_OWNER, store.getTask(taskId)?.state)
