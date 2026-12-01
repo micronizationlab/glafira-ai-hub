@@ -444,6 +444,17 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         syncMarkerDirectory(appContext.cacheDir)
     }
 
+    private fun fixtureJournalDefinitelyAbsent(root: File): Boolean {
+        val parent = File(root, "no-backup").toPath()
+        val parentExists = Files.exists(parent, LinkOption.NOFOLLOW_LINKS)
+        val parentAbsent = Files.notExists(parent, LinkOption.NOFOLLOW_LINKS)
+        if (!parentExists && parentAbsent) return true
+        if (!parentExists || Files.isSymbolicLink(parent) ||
+            !Files.isDirectory(parent, LinkOption.NOFOLLOW_LINKS)
+        ) return false
+        return Files.notExists(parent.resolve("glafira-restore-journal"), LinkOption.NOFOLLOW_LINKS)
+    }
+
     private fun fixtureRootOwnerMarker(root: File): File = File(root, "fixture.owner")
 
     private fun writeFixtureRootOwnerMarker(
@@ -699,8 +710,9 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                     rootOwner.readText(Charsets.UTF_8) != "$runId\n$expected"
                 ) return@forEach
             }
-            val journal = File(root, "no-backup/glafira-restore-journal")
-            if (Files.exists(journal.toPath(), LinkOption.NOFOLLOW_LINKS)) return@forEach
+            // The no-backup parent must itself be a real directory; a dangling or
+            // redirected parent makes a final-path notExists check insufficient.
+            if (!fixtureJournalDefinitelyAbsent(root)) return@forEach
             GlafiraRollbackSnapshotCipher(alias).deleteKey()
             if (root.exists() && kind == "primary") {
                 deleteTreeWithoutFollowingLinks(root.toPath())
@@ -728,9 +740,9 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             val owner = fixtureRootOwnerMarker(root)
             val alias = "glafira_test_rollback_" + runId.replace("-", "")
             val expectedOwnerRecord = "$runId\n$alias"
-            val fixtureJournalPath = File(root, "no-backup/glafira-restore-journal").toPath()
-            val fixtureJournalAbsent = Files.notExists(fixtureJournalPath, LinkOption.NOFOLLOW_LINKS)
-            if (owner.isFile && !Files.isSymbolicLink(owner.toPath()) &&
+            val fixtureJournalAbsent = fixtureJournalDefinitelyAbsent(root)
+            if (Files.isRegularFile(owner.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+                !Files.isSymbolicLink(owner.toPath()) &&
                 owner.readText(Charsets.UTF_8) == expectedOwnerRecord
             ) {
                 if (!fixtureJournalAbsent) return@forEach
@@ -882,6 +894,37 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         } finally {
             if (Files.isSymbolicLink(marker.toPath())) Files.delete(marker.toPath())
             temporary.delete()
+        }
+    }
+
+    @Test
+    fun orphanCleanupPreservesKeysWhenNoBackupParentIsSymlinked() {
+        val runId = UUID.randomUUID().toString()
+        val alias = "glafira_test_rollback_" + runId.replace("-", "")
+        val root = File(appContext.cacheDir, "glafira-backup-test-$runId").apply { check(mkdir()) }
+        val owner = fixtureRootOwnerMarker(root)
+        val noBackup = File(root, "no-backup")
+        val missingTarget = File(appContext.cacheDir, "missing-no-backup-parent-$runId")
+        val cipher = GlafiraRollbackSnapshotCipher(alias)
+        val source = File(appContext.cacheDir, "parent-symlink-key-source-$runId").apply { writeText("keep") }
+        val encrypted = File(appContext.cacheDir, "parent-symlink-key-encrypted-$runId")
+        try {
+            writeFixtureRootOwnerMarker(runId, root, alias)
+            registerFixtureKeyAlias(alias, runId)
+            cipher.encrypt(source, encrypted)
+            Files.createSymbolicLink(noBackup.toPath(), missingTarget.toPath())
+            cleanupOwnedLeftoverRollbackFixture()
+            assertTrue("Symlinked recovery parent preserves fixture root", root.isDirectory)
+            assertTrue("Symlinked recovery parent preserves the owned key", cipher.keyExists())
+            assertTrue("Symlinked recovery parent is not followed", Files.isSymbolicLink(noBackup.toPath()))
+            assertEquals("$runId\n$alias", owner.readText(Charsets.UTF_8))
+        } finally {
+            if (Files.isSymbolicLink(noBackup.toPath())) Files.delete(noBackup.toPath())
+            if (cipher.keyExists()) cipher.deleteKey()
+            fixtureKeyOwnerMarker(alias, runId).delete()
+            if (root.exists()) deleteTreeWithoutFollowingLinks(root.toPath())
+            source.delete()
+            encrypted.delete()
         }
     }
 
