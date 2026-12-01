@@ -2175,22 +2175,40 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     @Test
     fun recoveryRejectsMarkerlessNonemptyJournalAndPreservesEvidence() = runBlocking {
         val journal = File(context.noBackupFilesDir, "glafira-restore-journal").apply { check(mkdirs()) }
-        val unknown = File(journal, "unexpected-recovery-state.bin").apply { writeText("must-survive") }
+        val rollbackDatabase = File(journal, "database.db").apply { writeText("partial-database-stage") }
+        val rollbackArchive = File(journal, "files.glb").apply { writeText("partial-archive-stage") }
         val rollbackTemp = File(context.cacheDir, "glafira-rollback-recovery-markerless-$testRunId.tmp")
             .apply { writeText("temp-must-survive") }
         val passphrase = "markerless-journal-evidence".toCharArray()
         try {
             assertTrue("A nonempty markerless journal must expose owner recovery",
                 GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
-            assertThrows(Exception::class.java) {
-                runBlocking { isolatedCoordinator().recover(passphrase) }
+            assertThrows(java.io.IOException::class.java) {
+                isolatedCoordinator().recover(passphrase)
             }
-            assertTrue("Unknown journal directory remains", journal.isDirectory)
-            assertEquals("must-survive", unknown.readText())
+            assertTrue("Markerless staging journal remains", journal.isDirectory)
+            assertEquals("partial-database-stage", rollbackDatabase.readText())
+            assertEquals("partial-archive-stage", rollbackArchive.readText())
             assertEquals("temp-must-survive", rollbackTemp.readText())
         } finally {
             passphrase.fill(0.toChar())
             Files.deleteIfExists(rollbackTemp.toPath())
+            if (journal.exists()) check(journal.deleteRecursively())
+        }
+    }
+
+    @Test
+    fun emptyRestoreJournalDoesNotRequireOwnerRecoveryAndCanBeCleaned() = runBlocking {
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal").apply { check(mkdirs()) }
+        try {
+            assertFalse(
+                "An empty journal contains no rollback evidence and must not prompt for the owner password",
+                GlafiraCoreBackupCoordinator.hasInterruptedRestore(context)
+            )
+            isolatedCoordinator().recover(CharArray(0))
+            assertFalse("Empty journal is removed by password-free recovery", journal.exists())
+            assertFalse(GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
+        } finally {
             if (journal.exists()) check(journal.deleteRecursively())
         }
     }
