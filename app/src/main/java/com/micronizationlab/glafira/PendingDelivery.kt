@@ -72,10 +72,7 @@ internal suspend fun executePendingMessage(
     context: Context,
     pending: PendingMessage,
     prompt: String,
-    networkCapabilitiesProvider: (Context) -> android.net.NetworkCapabilities? = { app ->
-        val connectivity = app.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
-        connectivity?.getNetworkCapabilities(connectivity.activeNetwork)
-    },
+    networkAvailableProvider: (Context) -> Boolean = { app -> hasValidatedInternet(app) },
     claimPending: suspend (PendingMessageStore, String) -> PendingMessage? = { store, operationId ->
         withContext(Dispatchers.IO) { store.claim(operationId) }
     },
@@ -84,9 +81,7 @@ internal suspend fun executePendingMessage(
 ) {
     // Check connectivity before a full filesystem recovery scan for direct/offline dispatch.
     if (!networkCheckPassed) {
-        val capabilities = networkCapabilitiesProvider(context)
-        if (capabilities?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) != true ||
-            !capabilities.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)) return
+        if (!networkAvailableProvider(context)) return
     }
     val recoveryBlocked = if (recoveryCheckPassed) {
         GlafiraBackupRecoveryStatus.hasInterruptedRestoreFast(context)
