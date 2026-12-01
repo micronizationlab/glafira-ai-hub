@@ -601,6 +601,23 @@ class GlafiraCoreBackupCoordinator internal constructor(
         // Marker durability is re-confirmed by fsyncing its exact journal directory
         // whenever a committed marker is observed, including from a fresh coordinator.
 
+        /**
+         * Fast admission check for callers already protected by the Core maintenance lease.
+         * The full probe runs once before replay; while the lease is held, restore publishes
+         * its journal before mutating files, so journal/snapshot presence is sufficient.
+         */
+        fun hasInterruptedRestoreFast(context: Context): Boolean {
+            val app = context.applicationContext
+            val journal = File(app.noBackupFilesDir, JOURNAL_DIRECTORY).toPath()
+            val snapshot = File(app.filesDir, ".glafira-core-snapshot").toPath()
+            return try {
+                !Files.notExists(journal, LinkOption.NOFOLLOW_LINKS) ||
+                    !Files.notExists(snapshot, LinkOption.NOFOLLOW_LINKS)
+            } catch (_: Exception) {
+                true
+            }
+        }
+
         fun hasInterruptedRestore(context: Context): Boolean {
             val app = context.applicationContext
             // Status probes are read-only. Stale plaintext cleanup runs only inside recover()
