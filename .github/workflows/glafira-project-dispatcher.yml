@@ -152,6 +152,10 @@ jobs:
                   and .number == (.number | floor)
                   and (.headRefOid | type) == "string" and .headRefOid != ""
                   and (.baseRefOid | type) == "string" and .baseRefOid != ""
+                  and (.headRef.target.oid | type) == "string"
+                  and .headRef.target.oid == .headRefOid
+                  and (.headRef.target.statusCheckRollup == null
+                    or (.headRef.target.statusCheckRollup.contexts.nodes | type) == "array")
                 )
               )
               and all(.[0:-1][];
