@@ -727,7 +727,36 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             check(marker.delete()) { "Could not remove stale fixture-key owner marker." }
             syncMarkerDirectory(ownerDirectory)
         }
-        // Reclaim staging/final fixture roots whose process died before publishing the
+        // A final root can outlive its last secondary alias marker when the process stops
+        // between marker cleanup and root removal. Remove only roots with an exact published
+        // owner record, no recovery journal, and no remaining alias marker; this sweep never
+        // deletes a Keystore key because it has no independent alias proof.
+        appContext.cacheDir.listFiles { file ->
+            file.name.startsWith("glafira-backup-test-")
+        }.orEmpty().forEach { root ->
+            val runId = root.name.removePrefix("glafira-backup-test-")
+            val parsed = try { UUID.fromString(runId) } catch (_: IllegalArgumentException) { null }
+            if (parsed == null || parsed.toString() != runId) return@forEach
+            if (::testRunId.isInitialized && runId == testRunId) return@forEach
+            val rootPath = root.toPath()
+            if (Files.isSymbolicLink(rootPath) || !Files.isDirectory(rootPath, LinkOption.NOFOLLOW_LINKS)) {
+                return@forEach
+            }
+            val aliasPrefix = "glafira-test-key-owner-$runId-"
+            if (ownerDirectory.listFiles { marker -> marker.name.startsWith(aliasPrefix) }.orEmpty().isNotEmpty()) {
+                return@forEach
+            }
+            val expectedAlias = "glafira_test_rollback_" + runId.replace("-", "")
+            val owner = fixtureRootOwnerMarker(root)
+            if (Files.isSymbolicLink(owner.toPath()) ||
+                !Files.isRegularFile(owner.toPath(), LinkOption.NOFOLLOW_LINKS) ||
+                runCatching { owner.readText(Charsets.UTF_8) != "$runId\\n$expectedAlias" }.getOrDefault(true) ||
+                !fixtureJournalDefinitelyAbsent(root)
+            ) return@forEach
+            deleteTreeWithoutFollowingLinks(rootPath)
+            syncMarkerDirectory(appContext.cacheDir)
+        }
+        // Reclaim staging roots whose process died before publishing the
         // separate Keystore-alias marker. Their owner record was fsynced before atomic rename.
         val orphanRoots = appContext.cacheDir.listFiles { file ->
             file.name.startsWith(".glafira-backup-test-staging-") ||
@@ -767,9 +796,13 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 file.name == ".fixture.owner.$runId.tmp" &&
                     Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS)
             }.orEmpty()
-            val hasValidAbandonedOwner = abandonedOwnerTemps.any { temporary ->
-                runCatching { temporary.readText(Charsets.UTF_8) == expectedOwnerRecord }.getOrDefault(false)
-            }
+            val stagingEntries = root.listFiles()
+            val hasValidAbandonedOwner = stagingEntries?.size == 1 &&
+                abandonedOwnerTemps.size == 1 &&
+                stagingEntries.single().absoluteFile == abandonedOwnerTemps.single().absoluteFile &&
+                runCatching {
+                    abandonedOwnerTemps.single().readText(Charsets.UTF_8) == expectedOwnerRecord
+                }.getOrDefault(false)
             // A temporary record may authorize reclamation only when the published
             // marker is definitely absent; symlinks, mismatches and indeterminate states
             // remain occupied ownership evidence.
@@ -990,6 +1023,10 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val validRun = UUID.randomUUID().toString()
         val expectedValidAlias = "glafira_test_rollback_" + validRun.replace("-", "")
         val validTemp = File(appContext.noBackupFilesDir, ".glafira-test-key-owner-" + validRun + "-primary." + UUID.randomUUID() + ".tmp").apply { writeText(expectedValidAlias) }
+        val wrongPayload = File(
+            appContext.noBackupFilesDir,
+            ".glafira-test-key-owner-" + validRun + "-primary." + UUID.randomUUID() + ".tmp"
+        ).apply { writeText("glafira_test_rollback_wrong_alias") }
         val malformed = listOf(
             File(appContext.noBackupFilesDir, ".glafira-test-key-owner-abandoned-" + UUID.randomUUID() + ".tmp"),
             File(appContext.noBackupFilesDir, ".glafira-test-key-owner-" + validRun + "-unknown." + UUID.randomUUID() + ".tmp"),
@@ -1004,8 +1041,10 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             assertTrue("Current fixture root ownership record survives orphan reclamation", fixtureRootOwnerMarker(testRoot).exists())
             assertFalse("Canonical interrupted registration is reclaimed", validTemp.exists())
             malformed.forEach { assertTrue("Malformed unrelated marker is preserved", it.exists()) }
+            assertTrue("Canonical filename with a mismatched alias payload is preserved", wrongPayload.exists())
         } finally {
             validTemp.delete()
+            wrongPayload.delete()
             malformed.forEach { it.delete() }
         }
     }
@@ -2361,9 +2400,11 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
         val sentinel = File(journal, "concurrent-owner-sentinel")
         val passphrase = "no-replace-journal-publication".toCharArray()
+        var hookCreatedJournal = false
         try {
             fixtureRuntimeHooks.beforeRollbackJournalReservation = {
-                check(journal.mkdir())
+                hookCreatedJournal = journal.mkdir()
+                check(hookCreatedJournal)
                 sentinel.writeText("must-survive")
             }
             assertThrows(java.nio.file.FileAlreadyExistsException::class.java) {
@@ -2378,7 +2419,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         } finally {
             fixtureRuntimeHooks.beforeRollbackJournalReservation = null
             passphrase.fill(0.toChar())
-            if (journal.exists()) deleteTreeWithoutFollowingLinks(journal.toPath())
+            if (hookCreatedJournal && journal.exists()) deleteTreeWithoutFollowingLinks(journal.toPath())
         }
     }
 
@@ -2391,6 +2432,10 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         File(staging, "database.db").writeText("partial-encrypted-database")
         File(staging, "files.glb").writeText("partial-encrypted-archive")
         File(staging, "restore.pending.tmp").writeText("partial-marker")
+        val liveTaskId = "live-task-before-staging-recovery"
+        store.enqueue(task(liveTaskId))
+        val liveFile = File(context.filesDir, "live-file-before-staging-recovery.txt")
+            .apply { writeText("live-data-must-remain") }
         try {
             assertFalse(
                 "Unpublished rollback staging is not an active restore journal",
@@ -2400,7 +2445,10 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             assertFalse("Crash-left staging directory is reclaimed", staging.exists())
             assertFalse("No active recovery is exposed after staging cleanup",
                 GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
+            assertEquals("Live task is untouched by staging reclamation", liveTaskId, store.getTask(liveTaskId)?.taskId)
+            assertEquals("Live file is untouched by staging reclamation", "live-data-must-remain", liveFile.readText())
         } finally {
+            liveFile.delete()
             if (staging.exists()) check(staging.deleteRecursively())
         }
     }
