@@ -7,6 +7,9 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import java.nio.file.StandardOpenOption
 import java.nio.file.SimpleFileVisitor
 import java.nio.file.FileVisitResult
 import java.nio.file.attribute.BasicFileAttributes
@@ -415,9 +418,16 @@ class GlafiraCoreBackupCoordinator internal constructor(
             return
         }
         val temporary = File(journal, "$COMMITTED_MARKER.tmp")
-        FileOutputStream(temporary).use {
-            it.write(COMMITTED_VALUE.toByteArray(Charsets.UTF_8))
-            it.fd.sync()
+        // CREATE_NEW is atomic and does not follow an existing symlink. Never truncate
+        // an attacker-controlled or stale temporary marker before validating ownership.
+        FileChannel.open(
+            temporary.toPath(),
+            StandardOpenOption.CREATE_NEW,
+            StandardOpenOption.WRITE
+        ).use { channel ->
+            val bytes = ByteBuffer.wrap(COMMITTED_VALUE.toByteArray(Charsets.UTF_8))
+            while (bytes.hasRemaining()) channel.write(bytes)
+            channel.force(true)
         }
         check(temporary.renameTo(committedMarker)) {
             "Не удалось зафиксировать завершение восстановления; журнал сохранён."
