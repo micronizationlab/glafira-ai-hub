@@ -719,7 +719,29 @@ jobs:
           jq -e 'length == 1 and .[0].number == 11
             and (.[0].statusCheckRollup | length == 2)
             and .[0].statusCheckRollup[0] == {databaseId:201,name:"First check",status:"COMPLETED",conclusion:"SUCCESS",detailsUrl:"https://example.test/check-one"}
-            and .[0].statusCheckRollup[1] == {databaseId:202,name:"Second check",status:"COMPLETED",conclusion:"SUCCESS",detailsUrl:"https://example.test/check-two"}' <<< "$paginated_checks" >/dev/null
+            and .[0].statusCheckRollup[1] == {databaseId:202,name:"Second check",status:"COMTED",conclusion:"SUCCESS",detailsUrl:"https://example.test/check-two"}' <<< "$paginated_checks" >/dev/null
+
+          # Distinct StatusContext tuples must not collide when their fields contain colons.
+          cat > "$tmp/fake-bin/gh" <<'GH'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          if [[ "$1" == "api" && "$2" == "graphql" ]]; then
+            if [[ "$*" == *"object(oid:"* ]]; then
+              printf '%s\\n' '{"data":{"repository":{"object":{"oid":"tuple-head","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"__typename":"StatusContext","context":"a:b","state":"SUCCESS","targetUrl":"c"},{"__typename":"StatusContext","context":"a","state":"SUCCESS","targetUrl":"b:c"}]}}}}}}'
+            else
+              printf '%s\\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":12,"state":"OPEN","title":"tuple identities","headRefName":"tuple","headRefOid":"tuple-head","baseRefOid":"tuple-base","isDraft":false,"url":"https://example.test/12"}]}}}}'
+            fi
+            exit 0
+          fi
+          exit 2
+          GH
+          chmod +x "$tmp/fake-bin/gh"
+          tuple_checks="$(PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub)"
+          jq -e 'length == 1 and (.[0].statusCheckRollup | length) == 2
+            and .[0].statusCheckRollup[0].name == "a:b"
+            and .[0].statusCheckRollup[0].detailsUrl == "c"
+            and .[0].statusCheckRollup[1].name == "a"
+            and .[0].statusCheckRollup[1].detailsUrl == "b:c"' <<< "$tuple_checks" >/dev/null
 
           # A successful, empty terminal page is a valid empty inventory.
           cat > "$tmp/fake-bin/gh" <<'GH'
