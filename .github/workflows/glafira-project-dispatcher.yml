@@ -254,7 +254,7 @@ jobs:
                 and (.draft | type) == "boolean"
                 and (.number | type) == "number" and .number > 0 and .number == (.number | floor)
                 and (.head.sha | type) == "string" and .head.sha != ""
-                and ((.base.ref // "") | tostring | length > 0)
+                and (.base.ref | type) == "string" and .base.ref != ""
                 and (.base.sha | type) == "string" and .base.sha != ""
               ))
               and (
@@ -1045,16 +1045,16 @@ jobs:
             and all(.[]; .url != "https://example.test/run/stale-base")
             and all(.[]; .headSha != "old-head" or all(.pullRequests[]; .number != 779))' "$tmp/targeted-runs.json" >/dev/null
           # The API's 1,000-result cap must never be mistaken for complete history.
-          printf '%s\\n' '[{"number":999,"headRefOid":"head-overflow","baseRefOid":"base-overflow"}]' > "$tmp/overflow-prs.json"
+          printf '%s\n' '[{"number":999,"headRefOid":"head-overflow","baseRefOid":"base-overflow"}]' > "$tmp/overflow-prs.json"
           cat > "$tmp/fake-bin/gh" <<'GH'
           #!/usr/bin/env bash
           set -euo pipefail
           if [[ "$1" == "api" && "$2" == *"head_sha=head-overflow"* ]]; then
-            printf '%s\\n' '{"total_count":1001,"workflow_runs":[]}'
+            printf '%s\n' '{"total_count":1001,"workflow_runs":[]}'
             exit 0
           fi
           if [[ "$1" == "api" && "$2" == *"actions/runs?per_page=100"* ]]; then
-            printf '%s\\n' '{"total_count":0,"workflow_runs":[]}'
+            printf '%s\n' '{"total_count":0,"workflow_runs":[]}'
             exit 0
           fi
           echo "unexpected overflow fixture request: $*" >&2
@@ -1687,6 +1687,15 @@ jobs:
           printf '%s\n' '[{"number":7006,"state":"open","title":"stacked REST PR","head":{"ref":"feature/stacked","sha":"stacked-rest-head"},"base":{"ref":"feature/root","sha":"stacked-rest-base"},"draft":false,"html_url":"https://example.test/7006"}]' > "$tmp/rest-stacked.json"
           stacked_rest="$(DISPATCHER_GRAPHQL_EXIT=42 DISPATCHER_GRAPHQL_FIXTURE="$tmp/graphql-complete.jsonl" DISPATCHER_REST_FIXTURE="$tmp/rest-stacked.json" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub)"
           jq -e 'length == 1 and .[0].number == 7006 and .[0].baseRefName == "feature/root"' <<< "$stacked_rest" >/dev/null
+          # REST fallback must reject non-string base.ref values before stacked-PR classification.
+          printf '%s\\n' '[{"number":7007,"state":"open","title":"numeric base ref","head":{"ref":"feature/bad-base","sha":"bad-base-head"},"base":{"ref":7,"sha":"bad-base-sha"},"draft":false,"html_url":"https://example.test/7007"}]' > "$tmp/rest-numeric-base-ref.json"
+          if DISPATCHER_GRAPHQL_EXIT=42 DISPATCHER_GRAPHQL_FIXTURE="$tmp/graphql-complete.jsonl" DISPATCHER_REST_FIXTURE="$tmp/rest-numeric-base-ref.json" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub 2>"$tmp/rest-numeric-base-ref.err"; then
+            echo "numeric REST base.ref was incorrectly accepted" >&2; exit 1
+          else
+            status=$?; [[ "$status" -eq 2 ]]
+          fi
+          grep -Fq '"baseRefType":"number"' "$tmp/rest-numeric-base-ref.err"
+          grep -Fq 'malformed pages or records' "$tmp/rest-numeric-base-ref.err"
            graphql_string_draft_fallback="$(DISPATCHER_GRAPHQL_FIXTURE="$tmp/graphql-string-draft.jsonl" DISPATCHER_REST_FIXTURE="$tmp/rest-valid.json" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub)"
            jq -e 'length == 1 and .[0].number == 7001 and .[0].isDraft == false' <<< "$graphql_string_draft_fallback" >/dev/null
            # A GraphQL transport outage may emit a partial page before failing.
