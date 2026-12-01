@@ -73,13 +73,24 @@ jobs:
                   select(($number | type) == "number" and $number > 0 and $number == ($number | floor)) |
                   select(($base | type) == "string" and $base != "" and any((.pullRequests // [])[]?; (.number | type) == "number" and .number == $number and (.base.sha | type) == "string" and .base.sha != "" and .base.sha == $base)) |
                   select((.workflowName // .name // "") != "GLAFIRA Java Format Check" or ((.displayTitle // "") | startswith("METADATA_ONLY -") | not))
-                ] | sort_by(.createdAt // "") | reverse | group_by(
-                  ((.workflowPath // "") | if type == "string" then split("@")[0] else "" end) as $path
-                  | ((.workflowId // "") | tostring) as $id
-                  | if $path != "" then ("path:" + $path)
-                    elif $id != "" then ("id:" + $id)
-                    else ("name:" + (.workflowName // .name // "unknown")) end
-                ) | map(.[0])
+                ] as $filtered
+                | ([$filtered[] |
+                    select((.workflowId // "") != ""
+                      and ((.workflowPath // "") | type) == "string"
+                      and (.workflowPath // "") != "")
+                  ] | map({key: (.workflowId | tostring), value: (.workflowPath | split("@")[0])}) | from_entries) as $paths
+                | [$filtered[] |
+                    . + {normalizedWorkflowPath:
+                      (if ((.workflowPath // "") | type) == "string" and (.workflowPath // "") != ""
+                       then (.workflowPath | split("@")[0])
+                       else ($paths[(.workflowId // "") | tostring] // "") end)}]
+                | sort_by(.createdAt // "") | reverse | group_by(
+                    (.normalizedWorkflowPath // "") as $path
+                    | ((.workflowId // "") | tostring) as $id
+                    | if $path != "" then ("path:" + $path)
+                      elif $id != "" then ("id:" + $id)
+                      else ("name:" + (.workflowName // .name // "unknown")) end
+                  ) | map(.[0])
               ' <<< "$runs")"
               if [[ "$(jq 'length' <<< "$matching")" -eq 0 ]]; then
                 ci="NO MATCHING RUN FOR EXACT PR/HEAD/BASE"
@@ -575,7 +586,7 @@ jobs:
             {"headSha":"sha-title","workflowName":"Security Scan","displayTitle":"METADATA_ONLY - ordinary commit title","status":"completed","conclusion":"success","createdAt":"2026-11-24T12:10:00Z","url":"https://example.test/run/title-valid","pullRequests":[{"number":565,"base":{"sha":"base-title"}}]},
             {"headSha":"sha-meta-rollup","workflowName":"GLAFIRA Java Format Check","displayTitle":"VALIDATION - Java format","status":"completed","conclusion":"success","createdAt":"2026-11-24T12:11:00Z","url":"https://example.test/run/format-rollup-fallback","pullRequests":[{"number":566,"base":{"sha":"base-meta-rollup"}}]},
             {"headSha":"sha-path","workflowName":"Android CI","workflowPath":".github/workflows/android.yml@refs/heads/main","workflowId":77,"displayTitle":"older workflow ID success","status":"completed","conclusion":"success","createdAt":"2026-11-24T12:12:00Z","url":"https://example.test/run/path-old","pullRequests":[{"number":567,"base":{"sha":"base-path"}}]},
-            {"headSha":"sha-path","workflowName":"Android CI","workflowPath":".github/workflows/android.yml@refs/heads/main","workflowId":null,"displayTitle":"newer missing workflow ID failure","status":"completed","conclusion":"failure","createdAt":"2026-11-24T12:13:00Z","url":"https://example.test/run/path-new","pullRequests":[{"number":567,"base":{"sha":"base-path"}}]},
+            {"headSha":"sha-path","workflowName":"Android CI","workflowPath":null,"workflowId":77,"displayTitle":"newer missing workflow path failure","status":"completed","conclusion":"failure","createdAt":"2026-11-24T12:13:00Z","url":"https://example.test/run/path-new","pullRequests":[{"number":567,"base":{"sha":"base-path"}}]},
             {"headSha":"sha-unassociated","workflowName":"No PR association","status":"completed","conclusion":"success","createdAt":"2026-11-24T12:12:00Z","url":"https://example.test/run/no-pr","pullRequests":[]}
           ]
           JSON
