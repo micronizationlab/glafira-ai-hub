@@ -566,7 +566,12 @@ jobs:
           cat > "$tmp/fetch-same-prs.sh" <<'FETCH_SAME'
           #!/usr/bin/env bash
           set -euo pipefail
-          if [[ -n "${FETCH_CALL_LOG:-}" ]]; then echo invoked >> "$FETCH_CALL_LOG"; fi
+          if [[ -n "${FETCH_CALL_LOG:-}" ]]; then
+            if ! printf '%s\\n' invoked >> "$FETCH_CALL_LOG"; then
+              echo "ERROR: unable to append fetch invocation to FETCH_CALL_LOG." >&2
+              exit 1
+            fi
+          fi
           cat "$1"
           FETCH_SAME
           cat > "$tmp/fetch-failed-prs.sh" <<'FETCH_FAIL'
@@ -574,6 +579,18 @@ jobs:
           exit 23
           FETCH_FAIL
           chmod +x "$tmp/fetch-same-prs.sh" "$tmp/fetch-failed-prs.sh"
+
+          # A broken invocation log must fail the fetch fixture instead of being
+          # masked by the following successful cat (which would fake a fetch).
+          mkdir -p "$tmp/unwritable-fetch-log"
+          if FETCH_CALL_LOG="$tmp/unwritable-fetch-log" bash "$reconcile" "$tmp/large-prs.json" "$tmp/reconcile-log-failed.json" "$tmp/fetch-same-prs.sh" "$comparator" "$tmp/large-prs.json" 2>"$tmp/reconcile-log-failed.err"; then
+            echo "fetch fixture accepted an unwritable invocation log" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          grep -Fq "unable to append fetch invocation to FETCH_CALL_LOG" "$tmp/reconcile-log-failed.err"
+          grep -Fq "second PR inventory fetch failed" "$tmp/reconcile-log-failed.err"
+          [[ ! -s "$tmp/reconcile-log-failed.json" ]]
 
           : > "$tmp/unchanged-fetch.log"
           reconcile_result="$(FETCH_CALL_LOG="$tmp/unchanged-fetch.log" bash "$reconcile" "$tmp/large-prs.json" "$tmp/reconcile-latest.json" "$tmp/fetch-same-prs.sh" "$comparator" "$tmp/large-prs.json")"
