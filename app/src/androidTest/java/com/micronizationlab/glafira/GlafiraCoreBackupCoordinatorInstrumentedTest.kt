@@ -584,7 +584,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                             val entries = journalDirectory.toList().sortedBy { it.fileName.toString() }
                             val allowedNames = setOf(
                                 "restore.pending", "restore.pending.tmp", "restore.committed",
-                                "restore.committed.tmp", "database.db", "files.glb"
+                                "restore.committed.tmp", "database.db", "files.glb",
+                                *additionalAllowedNames.toTypedArray()
                             )
                             for (entry in entries) {
                                 val name = entry.fileName
@@ -599,7 +600,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                 }
                             }
                             for (entry in entries) journalDirectory.deleteFile(entry.fileName)
-                            // Preserve the empty journal directory as retry evidence until the key callback succeeds.
+                            // Verify the opened journal identity before unlinking its directory.
                             syncMarkerDirectory(journal.toFile())
                             val currentJournal = noBackup.getFileAttributeView(
                                 journalName, BasicFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS
@@ -1007,7 +1008,9 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 }
             }
         }
-    }    private suspend fun restoreOwned(
+    }
+
+    private suspend fun restoreOwned(
         coordinator: GlafiraCoreBackupCoordinator,
         archive: File,
         passphrase: CharArray
