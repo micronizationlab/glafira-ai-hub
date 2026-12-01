@@ -434,7 +434,9 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
 
     private fun writeFixtureRootOwnerMarker(runId: String, root: File, alias: String) {
         val marker = fixtureRootOwnerMarker(root)
-        check(!Files.exists(marker.toPath(), LinkOption.NOFOLLOW_LINKS))
+        check(!Files.exists(marker.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+            "Fixture root ownership marker already exists."
+        }
         val temporary = File(root, ".fixture.owner.$runId.tmp")
         check(temporary.createNewFile()) { "Fixture root ownership temporary marker already exists." }
         try {
@@ -588,7 +590,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             val journal = File(root, "no-backup/glafira-restore-journal")
             if (Files.exists(journal.toPath(), LinkOption.NOFOLLOW_LINKS)) return@forEach
             GlafiraRollbackSnapshotCipher(alias).deleteKey()
-            if (root.exists()) {
+            if (root.exists() && kind == "primary") {
                 deleteTreeWithoutFollowingLinks(root.toPath())
                 syncMarkerDirectory(appContext.cacheDir)
             }
@@ -817,6 +819,10 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             assertFalse("The directory exclusively created by this setup is removed", root.exists())
             assertTrue("A key without this setup's published owner marker is preserved", rollbackCipher.keyExists())
         } finally {
+            if (root.exists() && !Files.isSymbolicLink(root.toPath())) {
+                deleteTreeWithoutFollowingLinks(root.toPath())
+                syncMarkerDirectory(appContext.cacheDir)
+            }
             rollbackCipher.deleteKey()
             source.delete()
             encrypted.delete()
