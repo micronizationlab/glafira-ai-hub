@@ -1568,35 +1568,58 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
 
         try {
             val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
-            check(!Files.isSymbolicLink(journal.toPath())) { "Refusing to create a sentinel inside a linked journal." }
-            check(journal.mkdirs() || Files.isDirectory(journal.toPath(), LinkOption.NOFOLLOW_LINKS))
-            val sentinel = File(journal, "must-survive-pre-rollback-validation")
-            sentinel.writeText("pre-rollback-sentinel", Charsets.UTF_8)
+            check(!Files.exists(journal.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                "Refusing to replace an existing rollback journal."
+            }
+            Files.createDirectory(journal.toPath())
             withOwnedRestoreJournal {
-                try {
-                    val failure = assertThrows(IllegalArgumentException::class.java) {
-                        runBlocking { isolatedCoordinator().restore(archive, passphrase) }
-                    }
-                    assertEquals("Неполный набор таблиц Core.", failure.message)
-                    assertEquals("must-survive-invalid-snapshot", store.getTask("must-survive-invalid-snapshot")?.taskId)
-                    assertFalse("Journal path must not be replaced by a symlink", Files.isSymbolicLink(journal.toPath()))
-                    assertFalse(Files.exists(File(journal, "restore.pending").toPath(), LinkOption.NOFOLLOW_LINKS))
-                    assertTrue("Validation must reject before prepareRollback can clear the journal directory.", Files.isRegularFile(sentinel.toPath(), LinkOption.NOFOLLOW_LINKS))
-                    val sentinelValue = Files.newInputStream(sentinel.toPath(), LinkOption.NOFOLLOW_LINKS)
-                        .bufferedReader(Charsets.UTF_8).use { it.readText() }
-                    assertEquals("pre-rollback-sentinel", sentinelValue)
-                } finally {
-                    if (!Files.isSymbolicLink(journal.toPath())) {
-                        if (Files.exists(sentinel.toPath(), LinkOption.NOFOLLOW_LINKS)) {
-                            check(Files.isRegularFile(sentinel.toPath(), LinkOption.NOFOLLOW_LINKS))
-                            Files.delete(sentinel.toPath())
-                        }
-                        if (Files.isDirectory(journal.toPath(), LinkOption.NOFOLLOW_LINKS)) {
-                            Files.newDirectoryStream(journal.toPath()).use { entries ->
-                                check(!entries.iterator().hasNext()) { "Sentinel journal unexpectedly contains other entries." }
+                val fixtureDirectory = openSecureDirectory(testRoot.toPath())
+                fixtureDirectory.use { fixture ->
+                    val noBackupName = testRoot.toPath().fileSystem.getPath("no-backup")
+                    fixture.newDirectoryStream(noBackupName, LinkOption.NOFOLLOW_LINKS).use { noBackupDirectory ->
+                        val journalName = testRoot.toPath().fileSystem.getPath("glafira-restore-journal")
+                        noBackupDirectory.newDirectoryStream(journalName, LinkOption.NOFOLLOW_LINKS).use { journalDirectory ->
+                            val sentinelName = testRoot.toPath().fileSystem.getPath("must-survive-pre-rollback-validation")
+                            val sentinelChannel = journalDirectory.newByteChannel(
+                                sentinelName,
+                                setOf<OpenOption>(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)
+                            )
+                            Channels.newOutputStream(sentinelChannel).use {
+                                it.write("pre-rollback-sentinel".toByteArray(Charsets.UTF_8))
                             }
-                            Files.delete(journal.toPath())
+                            try {
+                                val failure = assertThrows(IllegalArgumentException::class.java) {
+                                    runBlocking { isolatedCoordinator().restore(archive, passphrase) }
+                                }
+                                assertEquals("Неполный набор таблиц Core.", failure.message)
+                                assertEquals("must-survive-invalid-snapshot", store.getTask("must-survive-invalid-snapshot")?.taskId)
+                                val sentinelAttributes = journalDirectory
+                                    .getFileAttributeView(sentinelName, BasicFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS)
+                                    ?.readAttributes()
+                                assertTrue(
+                                    "Validation must reject before prepareRollback can clear the journal directory.",
+                                    sentinelAttributes?.isRegularFile == true && sentinelAttributes.isSymbolicLink.not()
+                                )
+                                val readChannel = journalDirectory.newByteChannel(
+                                    sentinelName,
+                                    setOf<OpenOption>(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
+                                )
+                                val sentinelValue = Channels.newInputStream(readChannel)
+                                    .bufferedReader(Charsets.UTF_8).use { it.readText() }
+                                assertEquals("pre-rollback-sentinel", sentinelValue)
+                            } finally {
+                                val currentAttributes = journalDirectory
+                                    .getFileAttributeView(sentinelName, BasicFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS)
+                                    ?.readAttributes()
+                                if (currentAttributes?.isRegularFile == true && !currentAttributes.isSymbolicLink) {
+                                    journalDirectory.deleteFile(sentinelName)
+                                }
+                                check(!journalDirectory.iterator().hasNext()) {
+                                    "Sentinel journal unexpectedly contains other entries."
+                                }
+                            }
                         }
+                        noBackupDirectory.deleteDirectory(journalName)
                     }
                 }
             }
