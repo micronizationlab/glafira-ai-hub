@@ -104,6 +104,9 @@ class GlafiraCoreBackupCoordinator internal constructor(
                     "The markerless journal was not moved intact; preserve both paths for owner review."
                 }
                 syncDirectory(app.noBackupFilesDir)
+                // Once the ambiguous journal is safely quarantined, remove only verified
+                // regular plaintext recovery temps. Unsafe links remain and keep Core blocked.
+                cleanupStaleDecryptedRollbackSnapshots()
                 preserved
             } }
         }
