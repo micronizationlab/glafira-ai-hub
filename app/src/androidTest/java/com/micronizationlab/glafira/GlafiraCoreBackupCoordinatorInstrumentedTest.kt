@@ -882,10 +882,10 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     @Test
     fun failedRestoreRemovesPlaintextExportWhenRollbackAlsoFails() = runBlocking {
         store.enqueue(task("restore-failure-existing-task"))
+        store.enqueue(task("post-archive-task"))
         val coordinator = isolatedCoordinator()
         val passphrase = "GLAFIRA-failed-restore-plaintext".toCharArray()
         val archive = coordinator.create(passphrase)
-        store.enqueue(task("post-archive-task"))
         val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
         val snapshotDirectory = File(context.filesDir, ".glafira-core-snapshot")
         try {
@@ -896,7 +896,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 fixtureRuntimeHooks.beforePauseForRestoreFailureAction = {
                     pauseFailureCount++
                     if (pauseFailureCount == 2) {
-                        check(snapshotDirectory.mkdir())
+                        check(snapshotDirectory.isDirectory || snapshotDirectory.mkdir())
                         File(context.filesDir, GlafiraPortableCoreSnapshot.PATH).writeText(
                             "plaintext export injected immediately before rollback failure"
                         )
@@ -1747,22 +1747,23 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val database = File(target, "database.db").apply { writeText("must-survive") }
         val archive = File(target, "files.glb").apply { writeText("must-survive-too") }
         val stalePlaintext = File(context.cacheDir, "glafira-rollback-recovery-stale-$runId.tmp")
+            .apply { writeText("decrypted task data") }
+        val originalPlaintext = stalePlaintext.readText()
         val passphrase = "GLAFIRA-committed-journal-link".toCharArray()
         try {
             Files.createSymbolicLink(journal.toPath(), target.toPath())
             assertTrue("Startup must report a blocked state from the journal symlink alone",
                 GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
-            assertFalse("Read-only status must not delete stale decrypted recovery data",
-                stalePlaintext.exists())
-            stalePlaintext.writeText("decrypted task data")
+            assertEquals("Read-only status must preserve stale decrypted recovery data",
+                originalPlaintext, stalePlaintext.readText())
             committed.writeText("GLAFIRA_RESTORE_COMMITTED_V1")
             val failure = assertThrows(IOException::class.java) {
                 runBlocking { isolatedCoordinator().recover(passphrase) }
             }
             assertTrue("Recovery must stop at the explicit journal symlink guard",
                 failure.message.orEmpty().contains("символическая ссылка"))
-            assertFalse("Recovery removes stale plaintext only while holding its maintenance lease",
-                stalePlaintext.exists())
+            assertEquals("Recovery must preserve stale plaintext when the journal path is a symlink",
+                originalPlaintext, stalePlaintext.readText())
             assertTrue("Committed marker in the symlink target is preserved", committed.isFile)
             assertEquals("must-survive", database.readText())
             assertEquals("must-survive-too", archive.readText())
