@@ -307,7 +307,7 @@ jobs:
             local matches
             matches="$(grep -Fxc -- "$expected_line" "$diagnostic_file" || true)"
             if [[ "$matches" != "1" ]]; then
-              printf 'Expected exactly one diagnostic line, found %s: %s\\n' "$matches" "$expected_line" >&2
+              printf 'Expected exactly one diagnostic line, found %s: %s\n' "$matches" "$expected_line" >&2
               echo "Captured probe stderr (last 20 lines):" >&2
               tail -n 20 "$diagnostic_file" >&2 || true
               return 1
