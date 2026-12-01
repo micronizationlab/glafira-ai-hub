@@ -93,6 +93,45 @@ class AiProviderOutcomeTest {
         assertTrue(result.userText().contains("Автоматический повтор отключён"))
     }
 
+    @Test fun explicitEnglishProviderRefusalIsAttributedAndNeverAutomaticallyRetried() {
+        val result = classifyProviderRefusal(
+            ProviderId.OPENAI,
+            "I cannot help with that request. Please consult the provider policy."
+        ) as AiProviderResult.Failure
+
+        assertEquals(AiProviderErrorCategory.PROVIDER_REFUSAL, result.error.category)
+        assertEquals(AiRequestOutcome.REJECTED, result.error.outcome)
+        assertEquals(ProviderId.OPENAI.displayName, result.error.refusingProviderId)
+        assertFalse(result.error.canRetryAutomatically)
+        assertTrue(result.userText().contains(ProviderId.OPENAI.displayName))
+        assertTrue(result.userText().contains("не политика GLAFIRA Core"))
+    }
+
+    @Test fun explicitRussianProviderRefusalIsAttributedToTheSelectedProvider() {
+        val result = classifyProviderRefusal(
+            ProviderId.GIGACHAT,
+            "Извините, я не могу помочь с этим запросом."
+        ) as AiProviderResult.Failure
+
+        assertEquals(AiProviderErrorCategory.PROVIDER_REFUSAL, result.error.category)
+        assertEquals(ProviderId.GIGACHAT.displayName, result.error.refusingProviderId)
+        assertEquals(AiRequestOutcome.REJECTED, result.error.outcome)
+    }
+
+    @Test fun ordinaryNegativeAnswerAndQuotedRefusalAreNotMisclassified() {
+        val ordinary = classifyProviderRefusal(
+            ProviderId.OPENAI,
+            "I cannot find the requested document, but I can explain the search."
+        )
+        val quoted = classifyProviderRefusal(
+            ProviderId.OPENAI,
+            "The provider policy says: I cannot help with that request."
+        )
+
+        assertTrue(ordinary is AiProviderResult.Success)
+        assertTrue(quoted is AiProviderResult.Success)
+    }
+
     @Test fun successfulResponsesRemainSuccessful() {
         assertEquals("answer", (classifyLegacyProviderResponse("answer") as AiProviderResult.Success).text)
     }
