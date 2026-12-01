@@ -901,7 +901,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
-    fun replacedNoBackupParentIsDetectedAfterDirectorySync() = runBlocking {
+    fun replacedNoBackupParentIsDetectedAfterPinnedJournalSync() = runBlocking {
         val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
         val noBackup = context.noBackupFilesDir
         val movedOriginal = File(noBackup.parentFile, "no-backup-original-$testRunId")
