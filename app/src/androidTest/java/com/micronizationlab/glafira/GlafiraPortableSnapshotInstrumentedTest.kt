@@ -677,6 +677,47 @@ class GlafiraPortableSnapshotInstrumentedTest {
         assertFalse("Recovery must clear its rollback image", backup.exists())
     }
 
+    @Test fun fixturePreferencesDiscardUnjournaledBackupAfterInterruptedPrepare() {
+        val file = (context as IsolatedSnapshotContext).fixturePreferenceFile("interrupted-prepare-without-journal")
+        assertTrue(FixtureSharedPreferences(file).edit().putString("state", "last-good").commit())
+        val backup = File(checkNotNull(file.parentFile), ".${file.name}.previous")
+        assertTrue(file.copyTo(backup).exists())
+
+        val recovered = FixtureSharedPreferences(file)
+        assertEquals("last-good", recovered.getString("state", null))
+        assertFalse("An unjournaled backup from an interrupted prepare is reclaimed", backup.exists())
+        assertTrue("The first write after recovery must succeed",
+            recovered.edit().putString("next", "saved").commit())
+        assertEquals("saved", FixtureSharedPreferences(file).getString("next", null))
+    }
+
+    @Test fun failedPriorPublishedCleanupDoesNotDowngradeAcknowledgedSnapshot() {
+        val file = (context as IsolatedSnapshotContext).fixturePreferenceFile("published-cleanup-retry")
+        val preferences = FixtureSharedPreferences(file)
+        assertTrue(preferences.edit().putString("state", "acknowledged").commit())
+        val parent = checkNotNull(file.parentFile)
+        val backup = File(parent, ".${file.name}.previous")
+        val journal = File(parent, ".${file.name}.transaction")
+        assertTrue(backup.mkdir())
+        File(backup, "preserve-until-recovery").writeText("canary")
+        journal.writeText("PUBLISHED\nPRESENT")
+
+        assertFalse("A failed retry of prior cleanup must not commit a later write",
+            preferences.edit().putString("later", "must-retry").commit())
+        assertEquals("PUBLISHED", journal.readLines(Charsets.UTF_8).first())
+        assertEquals("The acknowledged in-memory snapshot remains visible",
+            "acknowledged", preferences.getString("state", null))
+
+        assertTrue(File(backup, "preserve-until-recovery").delete())
+        assertTrue(backup.delete())
+        assertTrue("A later retry completes the prior cleanup before writing",
+            preferences.edit().putString("later", "saved").commit())
+        val reopened = FixtureSharedPreferences(file)
+        assertEquals("acknowledged", reopened.getString("state", null))
+        assertEquals("saved", reopened.getString("later", null))
+        assertFalse(journal.exists())
+    }
+
     @Test fun missingTablesAreRejectedBeforeAnyReplacement() {
         store.enqueue(task("unchanged"))
         val portable = GlafiraPortableCoreSnapshot(store)
