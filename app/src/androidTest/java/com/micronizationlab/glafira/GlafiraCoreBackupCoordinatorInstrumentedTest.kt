@@ -705,7 +705,9 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                 "restore.committed.tmp", "database.db", "files.glb", "test-owner",
                                 *additionalAllowedNames.toTypedArray()
                             )
-                            if (entries.isNotEmpty() || rollbackKeyExists()) {
+                            // Even an empty journal directory is mutable recovery state.
+                            // Never remove it without an explicit run-specific owner proof.
+                            run {
                                 val journalOwnerName = dataRoot.fileSystem.getPath("test-owner")
                                 val journalOwnerAttributes = journalDirectory.getFileAttributeView(
                                     journalOwnerName, BasicFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS
@@ -1362,7 +1364,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                             ) {
                                 val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
                                 if (primaryFailure != null &&
-                                    (rollbackJournalPathPresent(journal) || rollbackKeyExists())
+                                    (rollbackJournalDirectoryPresent(journal) || rollbackKeyExists())
                                 ) {
                                     throw IllegalStateException(
                                         "Preserving fixture root, journal and fixture key after a failed test."
