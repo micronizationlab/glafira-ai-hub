@@ -2235,10 +2235,11 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         var preserved: File? = null
         try {
             assertTrue(GlafiraCoreBackupCoordinator.hasUnmarkedRollbackJournal(context))
-            preserved = isolatedCoordinator().preserveUnmarkedRollbackJournalForOwnerReview()
+            val preservedJournal = isolatedCoordinator().preserveUnmarkedRollbackJournalForOwnerReview()
+            preserved = preservedJournal
             assertFalse("Active journal path is released", journal.exists())
-            assertEquals("partial-database-stage", File(preserved, "database.db").readText())
-            assertEquals("partial-archive-stage", File(preserved, "files.glb").readText())
+            assertEquals("partial-database-stage", File(preservedJournal, "database.db").readText())
+            assertEquals("partial-archive-stage", File(preservedJournal, "files.glb").readText())
             isolatedCoordinator().recover(CharArray(0))
             assertFalse("Stale plaintext cleanup completes after quarantine", rollbackTemp.exists())
             assertFalse("Recovery is no longer blocked by the preserved journal", 
