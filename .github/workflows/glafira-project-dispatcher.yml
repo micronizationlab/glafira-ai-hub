@@ -107,55 +107,117 @@ jobs:
           graphql_validation_error="$RUNNER_TEMP/glafira-open-prs-graphql-validation-error.log"
           graphql_check_error="$RUNNER_TEMP/glafira-check-page-graphql-error.log"
           graphql_check_validation_error="$RUNNER_TEMP/glafira-check-page-validation-error.log"
-          pages_file=""
           normalized_prs_file=""
           contexts_file=""
           pr_rows_file=""
-          trap 'rm -f "$graphql_error" "$graphql_validation_error" "$graphql_check_error" "$graphql_check_validation_error" "$pages_file" "$normalized_prs_file" "$contexts_file" "$pr_rows_file"' EXIT
-          pages_file="$(mktemp "$RUNNER_TEMP/glafira-open-pr-pages.XXXXXX")" || {
-            echo "UNKNOWN: cannot allocate GraphQL PR-page snapshot." >&2
-            exit 1
-          }
+          trap 'rm -f "$graphql_error" "$graphql_validation_error" "$graphql_check_error" "$graphql_check_validation_error" "$normalized_prs_file" "$contexts_file" "$pr_rows_file"' EXIT
           redact_detail() {
             local limit="${2:-2000}"
             printf '%s' "$1" | tr '\n' ' ' | sed -E 's/(gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_-]{20,}|[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+[^[:space:]]+)/[REDACTED]/g; s/[[:space:]]+$//' | cut -c1-"$limit" || true
           }
-          if gh api graphql --paginate -f query="$query" > "$pages_file" 2>"$graphql_error"; then
-            if jq -s -e '
-              length > 0
-              and all(.[];
-                ((.errors // []) | length) == 0
-                and (.data.repository.pullRequests.nodes != null)
-                and ((.data.repository.pullRequests.pageInfo.hasNextPage | type) == "boolean")
-                and (
-                  if .data.repository.pullRequests.pageInfo.hasNextPage then
-                    ((.data.repository.pullRequests.pageInfo.endCursor | type) == "string"
-                      and .data.repository.pullRequests.pageInfo.endCursor != "")
-                  else true end
-                )
-                and all((.data.repository.pullRequests.nodes // [])[];
-                  (.number | type) == "number" and .number > 0
-                  and .state == "OPEN"
-                  and (.headRefName | type) == "string" and .headRefName != ""
-                  and (.headRefOid | type) == "string" and .headRefOid != ""
-                  and (.baseRefOid | type) == "string" and .baseRefOid != ""
-                  and (.isDraft | type) == "boolean"
-                )
-              )
-              and ((reduce (.[].data.repository.pullRequests.nodes[].number) as $number ({}; ($number | tostring) as $key | if has($key) then error("duplicate PR number") else .[$key] = true end) | type) == "object")
-              and all(.[0:-1][];
-                .data.repository.pullRequests.pageInfo.hasNextPage == true)
-              and (.[-1].data.repository.pullRequests.pageInfo.hasNextPage == false)
-              and ((reduce (.[].data.repository.pullRequests.pageInfo | select(.hasNextPage) | .endCursor) as $cursor ({}; ($cursor | tostring) as $key | if has($key) then error("duplicate PR pagination cursor") else .[$key] = true end) | type) == "object")
-            ' >/dev/null 2>"$graphql_validation_error" "$pages_file"; then
-              check_query='query($number: Int!, $cursor: String) { repository(owner: "micronizationlab", name: "glafira-ai-hub") { pullRequest(number: $number) { number headRefOid statusCheckRollup { contexts(first: 100, after: $cursor) { pageInfo { hasNextPage endCursor } nodes { __typename ... on CheckRun { databaseId name status conclusion detailsUrl } ... on StatusContext { context state targetUrl } } } } } } }'
-              normalized_prs_file="$(mktemp "$RUNNER_TEMP/glafira-normalized-prs.XXXXXX")"
-              pr_rows_file="$(mktemp "$RUNNER_TEMP/glafira-pr-rows.XXXXXX")"
-              : > "$normalized_prs_file"
-              if ! jq -s -c '.[] | .data.repository.pullRequests.nodes[]' "$pages_file" > "$pr_rows_file"; then
-                echo "UNKNOWN: failed to materialize validated PR rows; refusing partial inventory." >&2
+          # Validate each page before retaining only PR rows. The API envelope is never
+          # written to disk or reread as a concatenated all-pages JSON document.
+          pr_rows_file="$(mktemp "$RUNNER_TEMP/glafira-pr-rows.XXXXXX")" || {
+            echo "UNKNOWN: cannot allocate validated PR row stream." >&2
+            exit 1
+          }
+          : > "$pr_rows_file"
+          has_next="true"
+          cursor=""
+          first_pr_page="true"
+          seen_pr_cursors="{}"
+          seen_pr_numbers="{}"
+          total_page_bytes=0
+          max_inventory_bytes=20971520
+          while [[ "$has_next" == "true" ]]; do
+            if [[ "$first_pr_page" == "true" ]]; then
+              if pr_page="$(gh api graphql -f query="$query" 2>"$graphql_error")"; then
+                first_pr_page="false"
+              else
+                gh_status=$?
+                transport_detail="$(tail -n 3 "$graphql_error" 2>/dev/null || true)"
+                transport_safe="$(redact_detail "$transport_detail" 700)"
+                [[ -n "$transport_safe" ]] || transport_safe="No transport diagnostic was captured."
+                echo "UNKNOWN: first GraphQL PR page fetch failed; gh exit $gh_status. $transport_safe" >&2
                 exit 1
               fi
+            else
+              if [[ -z "$cursor" ]] || jq -e --arg cursor "$cursor" 'has($cursor)' <<< "$seen_pr_cursors" >/dev/null; then
+                echo "UNKNOWN: PR pagination has a missing or repeated cursor." >&2
+                exit 1
+              fi
+              seen_pr_cursors="$(jq -cn --argjson seen "$seen_pr_cursors" --arg cursor "$cursor" '$seen + {($cursor): true}')"
+              if pr_page="$(gh api graphql -f query="$query" -f endCursor="$cursor" 2>"$graphql_error")"; then
+                :
+              else
+                gh_status=$?
+                transport_detail="$(tail -n 3 "$graphql_error" 2>/dev/null || true)"
+                transport_safe="$(redact_detail "$transport_detail" 700)"
+                [[ -n "$transport_safe" ]] || transport_safe="No transport diagnostic was captured."
+                echo "UNKNOWN: continuation GraphQL PR page fetch failed; gh exit $gh_status. $transport_safe" >&2
+                exit 1
+              fi
+            fi
+            page_bytes="$(printf '%s' "$pr_page" | wc -c | tr -d '[:space:]')"
+            if [[ ! "$page_bytes" =~ ^[0-9]+$ ]] || (( total_page_bytes + page_bytes > max_inventory_bytes )); then
+              echo "UNKNOWN: cumulative GraphQL PR inventory exceeded the 20 MiB response budget." >&2
+              exit 1
+            fi
+            total_page_bytes=$((total_page_bytes + page_bytes))
+            if ! jq -s -e '
+              length == 1
+              and ((.[0].errors // []) | length) == 0
+              and (.[0].data.repository.pullRequests.nodes | type) == "array"
+              and (.[0].data.repository.pullRequests.pageInfo.hasNextPage | type) == "boolean"
+              and (
+                if .[0].data.repository.pullRequests.pageInfo.hasNextPage then
+                  (.[0].data.repository.pullRequests.nodes | length) > 0
+                  and ((.[0].data.repository.pullRequests.pageInfo.endCursor | type) == "string")
+                  and .[0].data.repository.pullRequests.pageInfo.endCursor != ""
+                else true end
+              )
+              and all(.[0].data.repository.pullRequests.nodes[];
+                (.number | type) == "number" and .number > 0
+                and .state == "OPEN"
+                and (.headRefName | type) == "string" and .headRefName != ""
+                and (.headRefOid | type) == "string" and .headRefOid != ""
+                and (.baseRefOid | type) == "string" and .baseRefOid != ""
+                and (.isDraft | type) == "boolean"
+              )
+              and (([.[0].data.repository.pullRequests.nodes[].number] | length) == ([.[0].data.repository.pullRequests.nodes[].number] | unique | length))
+            ' >/dev/null 2>"$graphql_validation_error" <<< "$pr_page"; then
+              response_detail="$(jq -r '[.errors[]?.message?] | map(select(type == "string")) | join("; ") | .[0:700]' <<< "$pr_page" 2>/dev/null || true)"
+              validation_detail="$(tail -n 3 "$graphql_validation_error" 2>/dev/null || true)"
+              response_safe="$(redact_detail "$response_detail" 500)"
+              validation_safe="$(redact_detail "$validation_detail" 500)"
+              [[ -n "$response_safe$validation_safe" ]] || validation_safe="Malformed or incomplete GraphQL PR page."
+              echo "UNKNOWN: GraphQL PR page rejected before aggregation. GraphQL: $response_safe; validator: $validation_safe" >&2
+              exit 1
+            fi
+            incoming_numbers="$(jq -c '[.data.repository.pullRequests.nodes[].number]' <<< "$pr_page")"
+            if ! jq -e --argjson incoming "$incoming_numbers" '
+              all($incoming[];
+                (. | tostring) as $number | (has($number) | not)
+              )
+            ' <<< "$seen_pr_numbers" >/dev/null; then
+              echo "UNKNOWN: duplicate PR number detected across GraphQL pages." >&2
+              exit 1
+            fi
+            seen_pr_numbers="$(jq -cn --argjson seen "$seen_pr_numbers" --argjson incoming "$incoming_numbers" 'reduce $incoming[] as $number ($seen; .[($number | tostring)] = true)')"
+            if ! jq -c '.data.repository.pullRequests.nodes[]' <<< "$pr_page" >> "$pr_rows_file"; then
+              echo "UNKNOWN: validated PR rows could not be staged; refusing partial inventory." >&2
+              exit 1
+            fi
+            has_next="$(jq -r '.data.repository.pullRequests.pageInfo.hasNextPage' <<< "$pr_page")"
+            cursor="$(jq -r '.data.repository.pullRequests.pageInfo.endCursor // empty' <<< "$pr_page")"
+            if [[ "$has_next" == "true" && ( -z "$cursor" || "$(jq -r --arg cursor "$cursor" 'has($cursor)' <<< "$seen_pr_cursors")" == "true" ) ]]; then
+              echo "UNKNOWN: PR pagination has a missing or repeated continuation cursor." >&2
+              exit 1
+            fi
+          done
+              check_query='query($number: Int!, $cursor: String) { repository(owner: "micronizationlab", name: "glafira-ai-hub") { pullRequest(number: $number) { number headRefOid statusCheckRollup { contexts(first: 100, after: $cursor) { pageInfo { hasNextPage endCursor } nodes { __typename ... on CheckRun { databaseId name status conclusion detailsUrl } ... on StatusContext { context state targetUrl } } } } } } }'
+              normalized_prs_file="$(mktemp "$RUNNER_TEMP/glafira-normalized-prs.XXXXXX")"
+              : > "$normalized_prs_file"
               while IFS= read -r pr; do
                 number="$(jq -r '.number' <<< "$pr")"
                 sha="$(jq -r '.headRefOid' <<< "$pr")"
