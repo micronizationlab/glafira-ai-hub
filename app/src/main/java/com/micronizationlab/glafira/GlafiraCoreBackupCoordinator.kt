@@ -442,15 +442,24 @@ class GlafiraCoreBackupCoordinator internal constructor(
     private fun markerMatches(file: File, expected: String): Boolean {
         val expectedBytes = expected.toByteArray(Charsets.UTF_8)
         return Files.newInputStream(file.toPath(), LinkOption.NOFOLLOW_LINKS).use { input ->
-            val actual = ByteArray(expectedBytes.size + 1)
+            // Accept the historical LF and CRLF writers, but reject every other suffix
+            // and read one extra byte so oversized markers cannot masquerade as valid.
+            val actual = ByteArray(expectedBytes.size + 3)
             var count = 0
             while (count < actual.size) {
                 val read = input.read(actual, count, actual.size - count)
                 if (read < 0) break
                 if (read > 0) count += read
             }
-            count == expectedBytes.size &&
-                expectedBytes.indices.all { actual[it] == expectedBytes[it] }
+            if (count < expectedBytes.size || count > expectedBytes.size + 2) return@use false
+            if (!expectedBytes.indices.all { actual[it] == expectedBytes[it] }) return@use false
+            when (count - expectedBytes.size) {
+                0 -> true
+                1 -> actual[expectedBytes.size] == '\\n'.code.toByte()
+                2 -> actual[expectedBytes.size] == '\\r'.code.toByte() &&
+                    actual[expectedBytes.size + 1] == '\\n'.code.toByte()
+                else -> false
+            }
         }
     }
 
