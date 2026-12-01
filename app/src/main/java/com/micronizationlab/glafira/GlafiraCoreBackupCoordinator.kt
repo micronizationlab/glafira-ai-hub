@@ -8,6 +8,7 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.BasicFileAttributes
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
@@ -244,10 +245,16 @@ class GlafiraCoreBackupCoordinator internal constructor(
         check(staging.mkdir()) { "Не удалось эксклюзивно создать staging-каталог журнала восстановления." }
         try {
             val ownerMarker = File(staging, PREPARATION_OWNER_MARKER)
-            FileOutputStream(ownerMarker, false).use { output ->
+            val ownerMarkerTemp = File(staging, PREPARATION_OWNER_TEMP_MARKER)
+            check(!Files.exists(ownerMarker.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                "Запись владельца staging-каталога уже существует."
+            }
+            check(ownerMarkerTemp.createNewFile()) { "Не удалось эксклюзивно создать временную запись владельца." }
+            FileOutputStream(ownerMarkerTemp, false).use { output ->
                 output.write(PREPARATION_OWNER_VALUE.toByteArray(Charsets.UTF_8))
                 output.fd.sync()
             }
+            Files.move(ownerMarkerTemp.toPath(), ownerMarker.toPath(), StandardCopyOption.ATOMIC_MOVE)
             syncDirectory(staging)
             syncDirectory(app.noBackupFilesDir)
 
@@ -295,46 +302,74 @@ class GlafiraCoreBackupCoordinator internal constructor(
         val candidates = parent.listFiles { file ->
             file.name.startsWith(".$JOURNAL_DIRECTORY.preparing-")
         } ?: throw IOException("Не удалось просмотреть незавершённые staging-каталоги журнала.")
-        candidates.forEach { staging ->
-            val path = staging.toPath()
-            if (Files.isSymbolicLink(path) ||
-                !Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)
-            ) throw IOException("Небезопасный staging-каталог журнала сохранён без изменений.")
-            val owner = File(staging, PREPARATION_OWNER_MARKER)
-            when (pathPresenceNoFollow(owner.toPath())) {
-                PathPresence.PRESENT -> {
-                    if (Files.isSymbolicLink(owner.toPath()) ||
-                        !Files.isRegularFile(owner.toPath(), LinkOption.NOFOLLOW_LINKS) ||
-                        !markerMatches(owner, PREPARATION_OWNER_VALUE)
-                    ) throw IOException("Staging-каталог не имеет действительной записи владельца.")
-                    deleteOwnedRollbackPreparation(staging)
-                }
-                PathPresence.ABSENT -> {
-                    val empty = Files.newDirectoryStream(path).use { entries -> !entries.iterator().hasNext() }
-                    if (!empty) throw IOException("Невладелец staging-каталог содержит данные; сохранён для проверки.")
-                    check(Files.deleteIfExists(path))
-                    syncDirectory(parent)
-                }
-                PathPresence.UNKNOWN -> throw IOException("Не удалось проверить запись владельца staging-каталога.")
-            }
-        }
+        candidates.forEach(::deleteOwnedRollbackPreparation)
     }
 
     private fun deleteOwnedRollbackPreparation(staging: File) {
         val root = staging.toPath()
-        if (Files.isSymbolicLink(root) ||
-            !Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)
-        ) throw IOException("Нельзя удалить небезопасный staging-каталог журнала.")
-        val paths = mutableListOf<Path>()
-        Files.walk(root).use { stream ->
-            val iterator = stream.iterator()
-            while (iterator.hasNext()) paths.add(iterator.next())
+        val prefix = ".$JOURNAL_DIRECTORY.preparing-"
+        val suffix = staging.name.removePrefix(prefix)
+        val parsedRunId = runCatching { UUID.fromString(suffix) }.getOrNull()
+        if (!staging.name.startsWith(prefix) || parsedRunId == null || parsedRunId.toString() != suffix) {
+            throw IOException("Имя staging-каталога не содержит канонический UUID; очистка остановлена.")
         }
-        if (paths.any { Files.isSymbolicLink(it) }) {
-            throw IOException("Staging-каталог содержит символическую ссылку; очистка остановлена.")
+        if (Files.isSymbolicLink(root) || !Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) {
+            throw IOException("Нельзя удалить небезопасный staging-каталог журнала.")
         }
-        paths.sortByDescending { it.nameCount }
-        paths.forEach { Files.deleteIfExists(it) }
+        val owner = File(staging, PREPARATION_OWNER_MARKER)
+        val ownerTemp = File(staging, PREPARATION_OWNER_TEMP_MARKER)
+        val entries = Files.newDirectoryStream(root).use { stream -> stream.toList().sortedBy { it.fileName.toString() } }
+        when (pathPresenceNoFollow(owner.toPath())) {
+            PathPresence.PRESENT -> {
+                if (Files.isSymbolicLink(owner.toPath()) ||
+                    !Files.isRegularFile(owner.toPath(), LinkOption.NOFOLLOW_LINKS) ||
+                    !markerMatches(owner, PREPARATION_OWNER_VALUE)
+                ) throw IOException("Staging-каталог не имеет действительной записи владельца.")
+                val allowed = setOf(
+                    PREPARATION_OWNER_MARKER,
+                    "database.db",
+                    "files.glb",
+                    ROLLBACK_KEY_ALIAS_FILE,
+                    LEGACY_ROLLBACK_KEY_ALIAS_FILE,
+                    JOURNAL_MARKER
+                )
+                for (entry in entries) {
+                    val name = entry.fileName.toString()
+                    if (name !in allowed) {
+                        throw IOException("Staging-каталог содержит неизвестные данные; очистка остановлена: $name")
+                    }
+                    val attributes = Files.readAttributes(entry, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+                    if (!attributes.isRegularFile || attributes.isSymbolicLink) {
+                        throw IOException("Staging-каталог содержит небезопасный объект; очистка остановлена: $name")
+                    }
+                }
+            }
+            PathPresence.ABSENT -> {
+                // Before atomic publication, only an empty directory or its single
+                // run-scoped temporary owner marker can exist. Never delete other data.
+                if (entries.isNotEmpty()) {
+                    if (entries.size != 1 || entries.single().fileName.toString() != PREPARATION_OWNER_TEMP_MARKER) {
+                        throw IOException("Невладелец staging-каталог содержит данные; сохранён для проверки.")
+                    }
+                    val attributes = Files.readAttributes(
+                        ownerTemp.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS
+                    )
+                    if (!attributes.isRegularFile || attributes.isSymbolicLink) {
+                        throw IOException("Временная запись владельца staging-каталога небезопасна.")
+                    }
+                    Files.delete(ownerTemp.toPath())
+                    syncDirectory(staging)
+                }
+            }
+            PathPresence.UNKNOWN -> throw IOException("Не удалось проверить запись владельца staging-каталога.")
+        }
+        // The staging directory is flat and every entry has been validated before
+        // deletion starts, so directory iteration order cannot cause partial cleanup.
+        for (entry in entries.asReversed()) {
+            if (Files.exists(entry, LinkOption.NOFOLLOW_LINKS)) Files.delete(entry)
+        }
+        syncDirectory(staging)
+        Files.delete(root)
         syncDirectory(app.noBackupFilesDir)
     }
 
@@ -969,6 +1004,7 @@ class GlafiraCoreBackupCoordinator internal constructor(
         private const val ROLLBACK_KEY_ALIAS_FILE = "rollback-key.alias"
         private const val LEGACY_ROLLBACK_KEY_ALIAS_FILE = "rollback-key-alias"
         private const val PREPARATION_OWNER_MARKER = ".preparation-owner"
+        private const val PREPARATION_OWNER_TEMP_MARKER = ".preparation-owner.tmp"
         private const val PREPARATION_OWNER_VALUE = "GLAFIRA_RESTORE_JOURNAL_PREPARATION_V1"
         // Marker durability is re-confirmed by fsyncing its exact journal directory
         // whenever a committed marker is observed, including from a fresh coordinator.
