@@ -747,7 +747,11 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             val hasValidAbandonedOwner = abandonedOwnerTemps.any { temporary ->
                 runCatching { temporary.readText(Charsets.UTF_8) == expectedOwnerRecord }.getOrDefault(false)
             }
-            if (!hasValidAbandonedOwner ||
+            // A temporary record may authorize reclamation only when the published
+            // marker is definitely absent; symlinks, mismatches and indeterminate states
+            // remain occupied ownership evidence.
+            if (!Files.notExists(owner.toPath(), LinkOption.NOFOLLOW_LINKS) ||
+                !hasValidAbandonedOwner ||
                 Files.exists(File(root, "no-backup/glafira-restore-journal").toPath(), LinkOption.NOFOLLOW_LINKS)
             ) return@forEach
             deleteTreeWithoutFollowingLinks(root.toPath())
