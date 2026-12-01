@@ -102,7 +102,8 @@ jobs:
           graphql_validation_error="$RUNNER_TEMP/glafira-open-prs-graphql-validation-error.log"
           trap 'rm -f "$graphql_error" "$graphql_validation_error"' EXIT
           redact_detail() {
-            printf '%s' "$1" | tr '\n' ' ' | sed -E 's/(gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_-]{20,}|[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+[^[:space:]]+)/[REDACTED]/g; s/[[:space:]]+$//' | cut -c1-2000 || true
+            local limit="${2:-2000}"
+            printf '%s' "$1" | tr '\n' ' ' | sed -E 's/(gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_-]{20,}|[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+[^[:space:]]+)/[REDACTED]/g; s/[[:space:]]+$//' | cut -c1-"$limit" || true
           }
           if pages="$(gh api graphql --paginate -f query="$query" 2>"$graphql_error")"; then
             if jq -s -e '
@@ -157,7 +158,10 @@ jobs:
               response_detail="$(jq -r -s '[.[].errors[]?.message?] | map(select(type == "string")) | join("; ") | .[0:2000]' <<< "$pages" 2>/dev/null || true)"
               validation_detail="$(tail -n 3 "$graphql_validation_error" 2>/dev/null || true)"
               transport_detail="$(tail -n 3 "$graphql_error" 2>/dev/null || true)"
-              graphql_detail="$(redact_detail "$response_detail $validation_detail $transport_detail")"
+              response_safe="$(redact_detail "$response_detail" 700)"
+              validation_safe="$(redact_detail "$validation_detail" 700)"
+              transport_safe="$(redact_detail "$transport_detail" 600)"
+              graphql_detail="response: $response_safe; validation: $validation_safe; transport: $transport_safe"
               if [[ -z "$graphql_detail" ]]; then graphql_detail="jq rejected the GraphQL response without a diagnostic."; fi
               echo "UNKNOWN: GraphQL response validation failed; jq exit $jq_status; REST offset fallback is disabled. $graphql_detail" >&2
               exit 1
