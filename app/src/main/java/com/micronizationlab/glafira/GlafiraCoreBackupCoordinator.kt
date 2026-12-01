@@ -11,6 +11,26 @@ import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
 import java.util.UUID
 
+/** Signals that restore committed but durable journal cleanup still needs recovery. */
+class CommittedRestoreCleanupPendingException(
+    val verification: BackupVerification,
+    cause: Throwable
+) : IOException(
+    "Восстановление завершено, но очистка временных данных не завершена; Core остаётся заблокирован до recovery.",
+    cause
+) {
+    var leftoverArchivePath: String? = null
+}
+
+class CommittedRestoreArchiveCleanupException(
+    val verification: BackupVerification,
+    val archivePath: String,
+    cause: Throwable
+) : IOException(
+    "Восстановление завершено, но временная зашифрованная копия архива не удалена: $archivePath",
+    cause
+)
+
 /** Runtime boundary used by backup maintenance. The production implementation pauses pending delivery and the Core runtime. Only tests that explicitly inject fixture-local hooks bypass those production side effects; tests using the public two-argument constructor still exercise the real pause behavior. */
 internal interface GlafiraBackupRuntimeHooks {
     suspend fun <T> withPaused(block: () -> T): T
@@ -161,9 +181,9 @@ class GlafiraCoreBackupCoordinator internal constructor(
                         }
                         if (!recoveryCleanedSnapshot) {
                             try {
-                                deleteCommittedPortableSnapshot {
-                                    recoveryCleanedSnapshot = true
-                                }
+                                deleteCommittedPortableSnapshot(
+                                    onSnapshotCleaned = { recoveryCleanedSnapshot = true }
+                                )
                             } catch (cleanup: Exception) {
                                 error.addSuppressed(cleanup)
                             }
@@ -386,22 +406,54 @@ class GlafiraCoreBackupCoordinator internal constructor(
      * archive is authenticated first; prepareRollback then rejects the nonempty journal.
      * Explicit recover() remains strict and reports unknown entries immediately.
      */
-    private fun hasUnknownMarkerlessJournalEntries(): Boolean = try {
-        val journalPath = journal.toPath()
-        if (!pathExistsNoFollow(journalPath)) return false
-        if (pathExistsNoFollow(marker.toPath()) || pathExistsNoFollow(committedMarker.toPath())) return false
+    private fun hasUnknownMarkerlessJournalEntries(): Boolean {
+        return try {
+            val journalPath = journal.toPath()
+            if (!pathExistsNoFollow(journalPath)) {
+                false
+            } else if (pathExistsNoFollow(marker.toPath()) || pathExistsNoFollow(committedMarker.toPath())) {
+                false
+            } else {
+                requireSafeJournalDirectory()
+                requireSafeJournalEntries()
+                val knownPreparationArtifacts = setOf("database.db", "files.glb", "$JOURNAL_MARKER.tmp")
+                Files.newDirectoryStream(journalPath).use { entries ->
+                    entries.any { entry ->
+                        entry.fileName.toString() !in knownPreparationArtifacts ||
+                            Files.isSymbolicLink(entry) ||
+                            !Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS)
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            true
+        }
+    }
+
+    private fun requireSafeJournalDirectory() {
+        val path = journal.toPath()
+        if (pathExistsNoFollow(path) &&
+            (Files.isSymbolicLink(path) || !Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS))
+        ) throw IOException("Каталог журнала восстановления заменён ссылкой или файлом.")
+    }
+
+    private fun requireSafeJournalEntries() {
         requireSafeJournalDirectory()
-        requireSafeJournalEntries()
-        val knownPreparationArtifacts = setOf("database.db", "files.glb", "$JOURNAL_MARKER.tmp")
-        Files.newDirectoryStream(journalPath).use { entries ->
-            entries.any { entry ->
-                entry.fileName.toString() !in knownPreparationArtifacts ||
-                    Files.isSymbolicLink(entry) ||
-                    !Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS)
+        if (!pathExistsNoFollow(journal.toPath())) return
+        Files.newDirectoryStream(journal.toPath()).use { entries ->
+            entries.forEach { entry ->
+                if (Files.isSymbolicLink(entry) || !Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS)) {
+                    throw IOException("Журнал восстановления содержит небезопасный элемент: ${entry.fileName}")
+                }
             }
         }
-    } catch (_: Exception) {
-        true
+    }
+
+    private fun requireSafeJournalEntry(file: File) {
+        val path = file.toPath()
+        if (pathExistsNoFollow(path) &&
+            (Files.isSymbolicLink(path) || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS))
+        ) throw IOException("Небезопасный элемент журнала восстановления: ${file.name}")
     }
 
     /** Returns true when journal recovery already performed portable-snapshot cleanup. */
