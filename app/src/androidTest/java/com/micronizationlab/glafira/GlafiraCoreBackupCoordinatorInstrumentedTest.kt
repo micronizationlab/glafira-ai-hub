@@ -604,7 +604,12 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                             check(currentJournal.isDirectory && !currentJournal.isSymbolicLink && currentJournal.fileKey() == journalKey) {
                                 "Rollback journal path was replaced during cleanup."
                             }
+                            noBackup.deleteDirectory(journalName)
+                            check(Files.notExists(expectedJournal, LinkOption.NOFOLLOW_LINKS)) {
+                                "Rollback journal path remained occupied after secure deletion."
+                            }
                         }
+                        syncMarkerDirectory(expectedNoBackupRoot.toFile())
                         val fixtureName = dataRoot.fileSystem.getPath(fixtureRoot.fileName.toString())
                         val currentFixture = cache.getFileAttributeView(
                             fixtureName, BasicFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS
