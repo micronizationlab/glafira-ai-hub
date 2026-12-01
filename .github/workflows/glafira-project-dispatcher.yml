@@ -257,6 +257,12 @@ jobs:
                       exit 1
                     fi
                   fi
+                  check_page_bytes="$(printf '%s' "$check_page" | wc -c | tr -d '[:space:]')"
+                  if [[ ! "$check_page_bytes" =~ ^[0-9]+$ ]] || (( total_page_bytes + check_page_bytes > max_inventory_bytes )); then
+                    echo "UNKNOWN: cumulative PR and status-check inventory exceeded the 20 MiB response budget." >&2
+                    exit 1
+                  fi
+                  total_page_bytes=$((total_page_bytes + check_page_bytes))
                   if ! jq -s -e 'length == 1' >/dev/null 2>&1 <<< "$check_page"; then
                     echo "UNKNOWN: status-check query returned multiple or malformed JSON envelopes for PR #$number." >&2
                     exit 1
