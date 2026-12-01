@@ -24,6 +24,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertNotNull
@@ -2296,9 +2297,10 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             text = "must not be claimed after connectivity disappears",
             time = "12:00"
         )
-        val online = android.net.NetworkCapabilities()
+        val online = android.net.NetworkCapabilities.Builder()
             .addCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
             .addCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            .build()
         var networkChecks = 0
         var claims = 0
         val provider: (Context) -> android.net.NetworkCapabilities? = {
