@@ -140,3 +140,5 @@ Do not:
 ## 8. Handoff principle
 
 Костя and other collaborators should work from these versioned repository documents and issue/PR history, not from assumptions about an earlier chat. If a decision changes, update the relevant specification and issue first, then implement it in a reviewable PR. Preserve provenance and explain any conflict with older documents.
+
+**One-time owner-authorized exception (2026-12-01):** PR #843 (`fix/dispatcher-graphql-streaming-20261128`) is explicitly exempt from the changed-line and changed-file size ceilings in this document. Do not require it to be split, reduced, or rejected on size grounds. This exception applies only to the existing PR #843 and its current Dispatcher repair scope; it does not waive correctness, security, independent review, exact-head CI, dependency, or merge gates, and it grants no exception to any other PR.
