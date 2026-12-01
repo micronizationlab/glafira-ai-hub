@@ -209,7 +209,7 @@ jobs:
                       echo "UNKNOWN: nested status-check page fetch failed for PR #$number; gh exit $gh_status. $transport_safe" >&2
                       exit 1
                     fi
-                    if ! jq -e --argjson number "$number" --arg expected_head "$sha" '
+                    if jq -e --argjson number "$number" --arg expected_head "$sha" '
                       ((.errors // []) | length) == 0
                       and .data.repository.pullRequest.number == $number
                       and .data.repository.pullRequest.headRefOid == $expected_head
