@@ -194,9 +194,6 @@ class GlafiraCoreBackupCoordinator internal constructor(
                         if (committedThisAttempt && !cleanupSucceeded) {
                             val verification = completedVerificationForAttempt ?: throw error
                             val pending = CommittedRestoreCleanupPendingException(verification, error)
-                            if (pathExistsNoFollow(selected.toPath())) {
-                                pending.leftoverArchivePath = selected.absolutePath
-                            }
                             throw pending
                         }
                         if (committedThisAttempt || (commitMarkerNeedsReconfirmation && cleanupSucceeded)) {
@@ -221,6 +218,12 @@ class GlafiraCoreBackupCoordinator internal constructor(
                     } catch (cleanup: Exception) {
                         recordCleanupFailure(cleanup)
                     }
+                    (primaryRestoreFailure as? CommittedRestoreCleanupPendingException)?.leftoverArchivePath =
+                        if (runCatching { pathExistsNoFollow(selected.toPath()) }.getOrDefault(true)) {
+                            selected.absolutePath
+                        } else {
+                            null
+                        }
                     try {
                         cleanupPortableSnapshotPreservingUnexpected()
                     } catch (cleanup: Exception) {
@@ -542,7 +545,7 @@ class GlafiraCoreBackupCoordinator internal constructor(
 
             if (pathExistsNoFollow(journalPath)) {
                 val entries = Files.newDirectoryStream(journalPath).use { stream -> stream.toList() }
-                val knownPreparationArtifacts = setOf("database.db", "files.glb", "$JOURNAL_MARKER.tmp")
+                val knownPreparationArtifacts = setOf("database.db", "files.glb", rollbackKeyAliasMarker.name, "$JOURNAL_MARKER.tmp")
                 val onlyKnownRegularFiles = entries.all { entry ->
                     entry.fileName.toString() in knownPreparationArtifacts &&
                         !Files.isSymbolicLink(entry) &&
@@ -773,13 +776,13 @@ class GlafiraCoreBackupCoordinator internal constructor(
         if (hasUnexpectedJournalEntries) {
             throw IOException("В журнале восстановления остались неизвестные данные; маркер завершения сохранён.")
         }
-        check(Files.deleteIfExists(committedPath)) { "Не удалось удалить маркер завершения восстановления." }
-        // A remaining alias after the pending marker is gone is only historical metadata.
-        // Remove it without deleting the alias's key on committed retries.
+        // Retire alias metadata while the durable committed marker still protects retries.
+        // If alias cleanup fails, the next recovery must re-enter the committed branch.
         if (pathExistsNoFollow(aliasPath)) {
             requireSafeJournalEntry(rollbackKeyAliasMarker)
             check(Files.deleteIfExists(aliasPath)) { "Не удалось удалить метаданные ключа отката." }
         }
+        check(Files.deleteIfExists(committedPath)) { "Не удалось удалить маркер завершения восстановления." }
         try {
             syncDirectory(journal)
             // Non-recursive deletion refuses to remove any unexpected entry. If either the
