@@ -2244,12 +2244,12 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         try {
             withFixtureLocks { coordinator.prepareRollback(passphrase) }
             val pending = File(journal, "restore.pending")
-            pending.appendText("\\r\\n", Charsets.UTF_8)
+            pending.appendText("\r\n", Charsets.UTF_8)
             store.enqueue(task("pending-marker-crlf-added-after-snapshot"))
 
             isolatedCoordinator().recover(passphrase)
 
-            assertNotNull("The pre-rollback task is restored", store.getTask(taskId))
+            assertTrue("The pre-rollback task is restored", store.getTask(taskId) != null)
             assertNull("Post-snapshot mutation is removed", store.getTask("pending-marker-crlf-added-after-snapshot"))
             assertFalse("CRLF pending marker is accepted and recovery completes", journal.exists())
             assertFalse("Successful recovery removes the journal-owned rollback key", rollbackCipher.keyExists())
