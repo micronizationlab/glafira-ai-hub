@@ -582,11 +582,12 @@ jobs:
           #!/usr/bin/env bash
           set -euo pipefail
           if [[ "$1" == "api" && "$2" == "graphql" ]]; then
-            if [[ "$*" == *"pullRequest(number: \$number)"* &&
-                  "$*" == *"after: \$cursor"* &&
-                  "$*" == *"number=11"* &&
-                  "$*" == *"expectedHead=hm"* &&
-                  "$*" == *"cursor=checks-cursor-one"* ]]; then
+            if [[ "$*" == *"pullRequest(number:"* ]]; then
+              [[ "$*" == *'pullRequest(number: $number)'* ]] || { echo "nested fixture omitted PR-number variable binding" >&2; exit 24; }
+              [[ "$*" == *'after: $cursor'* ]] || { echo "nested fixture omitted cursor variable binding" >&2; exit 24; }
+              [[ "$*" == *"number=11"* ]] || { echo "nested fixture omitted requested PR number" >&2; exit 24; }
+              [[ "$*" == *"expectedHead=hm"* ]] || { echo "nested fixture omitted expected head SHA" >&2; exit 24; }
+              [[ "$*" == *"cursor=checks-cursor-one"* ]] || { echo "nested fixture omitted cursor value" >&2; exit 24; }
               printf '%s\n' '{"data":{"repository":{"pullRequest":{"number":11,"headRefOid":"hm","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false,"endCursor":"checks-end"},"nodes":[{"__typename":"CheckRun","name":"Second check","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check-two"}]}}}}}}'
               exit 0
             fi
