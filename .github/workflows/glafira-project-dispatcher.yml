@@ -99,28 +99,38 @@ jobs:
             }
           }'
           graphql_error="$RUNNER_TEMP/glafira-open-prs-graphql-error.log"
-          if pages="$(gh api graphql --paginate -f query="$query" 2>"$graphql_error")" && jq -s -e 'length > 0 and all(.[]; (.data.repository.pullRequests.nodes | type) == "array")' >/dev/null <<< "$pages"; then
-            jq -s '[
-              .[].data.repository.pullRequests.nodes[] |
-              {
-                number, title, headRefName, headRefOid, baseRefOid, isDraft, url,
-                statusCheckRollup: [
-                  .statusCheckRollup.contexts.nodes[]? |
-                  {
-                    name: (.name // .context // "check"),
-                    status: (.status // .state // "unknown"),
-                    conclusion: (.conclusion // null),
-                    detailsUrl: (.detailsUrl // .targetUrl // "")
-                  }
-                ]
-              }
-            ]' <<< "$pages"
-            exit 0
+          graphql_validation_error="$RUNNER_TEMP/glafira-open-prs-graphql-validation-error.log"
+          if pages="$(gh api graphql --paginate -f query="$query" 2>"$graphql_error")"; then
+            if jq -s -e 'length > 0 and all(.[]; (.data.repository.pullRequests.nodes | type) == "array")' \
+              >/dev/null 2>"$graphql_validation_error" <<< "$pages"; then
+              jq -s '[
+                .[].data.repository.pullRequests.nodes[] |
+                {
+                  number, title, headRefName, headRefOid, baseRefOid, isDraft, url,
+                  statusCheckRollup: [
+                    .statusCheckRollup.contexts.nodes[]? |
+                    {
+                      name: (.name // .context // "check"),
+                      status: (.status // .state // "unknown"),
+                      conclusion: (.conclusion // null),
+                      detailsUrl: (.detailsUrl // .targetUrl // "")
+                    }
+                  ]
+                }
+              ]' <<< "$pages"
+              exit 0
+            else
+              validation_status=$?
+              validation_detail="$(tail -n 3 "$graphql_validation_error" 2>/dev/null | tr '\n' ' ' | sed -E 's/(gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_-]{20,}|[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+[^[:space:]]+)/[REDACTED]/g')"
+              printf 'UNKNOWN: GraphQL response validation failed (jq exit %s); REST offset fallback is disabled. %s\n' \
+                "$validation_status" "\${validation_detail:-No jq validation diagnostic was captured.}" >&2
+              exit 1
+            fi
           else
             graphql_status=$?
             graphql_detail="$(tail -n 3 "$graphql_error" 2>/dev/null | tr '\n' ' ' | sed -E 's/(gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_-]{20,}|[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+[^[:space:]]+)/[REDACTED]/g')"
-            printf 'UNKNOWN: GraphQL cursor-based open-PR inventory unavailable (exit %s); REST offset fallback is disabled. %s\n' \
-              "$graphql_status" "${graphql_detail:-No GraphQL stderr was captured.}" >&2
+            printf 'UNKNOWN: GraphQL cursor-based open-PR inventory unavailable (gh exit %s); REST offset fallback is disabled. %s\n' \
+              "$graphql_status" "\${graphql_detail:-No GraphQL stderr was captured.}" >&2
             exit 1
           fi
           FETCH
