@@ -593,6 +593,30 @@ class MainActivitySmokeTest {
     }
 
     @Test
+    fun failedBiometricCommitStillShutsDownTasksAndPreservesSnapshot() {
+        val target = InstrumentationRegistry.getInstrumentation().targetContext
+        withIsolatedSmokeContext(target) { isolated ->
+            val preferences = target.getSharedPreferences("glafira_prefs", Context.MODE_PRIVATE)
+            persistBiometricPreferenceSnapshot(isolated, originalPresent = true, originalValue = true)
+            val snapshot = File(isolated.noBackupFilesDir, "android-ui-smoke-biometric.snapshot")
+            var shutdownAttempted = false
+            val failure = assertThrows(IllegalStateException::class.java) {
+                restoreBiometricPreferenceAndRelock(
+                    isolated,
+                    preferences,
+                    originalPresent = true,
+                    originalValue = true,
+                    commitPreference = { false },
+                    shutdownActivities = { shutdownAttempted = true }
+                )
+            }
+            assertTrue("A failed preference commit must still attempt task shutdown", shutdownAttempted)
+            assertTrue("The recovery snapshot must survive a failed commit for retry", snapshot.isFile)
+            assertTrue(failure.message.orEmpty().contains("Could not restore biometric preference"))
+        }
+    }
+
+    @Test
     fun interruptedBiometricSnapshotIsRecoveredBeforeNextSmokeRun() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val preferences = context.getSharedPreferences("glafira_prefs", Context.MODE_PRIVATE)
