@@ -57,15 +57,7 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
-// Classic ICQ / Windows XP light palette
-val Bg = Color(0xFFF4F4F4)
-val Gr = Color(0xFF1767A8)
-val GrD = Color(0xFFE2E2E2)
-val Tx = Color(0xFF626262)
-val Line = Color(0xFFB8B8B8)
-val Red = Color(0xFFC62828)
-val XpBlue = Color(0xFF2F73B7)
-
+// Shared ICQ/XP palette is declared once in GlafiraDesignSystem.kt.
 
 enum class AgentGroup(val title: String) {
     IA("ИНТЕЛЛЕКТУАЛЬНЫЕ АГЕНТЫ"),
