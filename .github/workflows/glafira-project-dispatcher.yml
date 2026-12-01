@@ -104,10 +104,13 @@ jobs:
                 pageInfo { hasNextPage endCursor }
                 nodes {
                   number title headRefName headRefOid baseRefOid isDraft url
-                  statusCheckRollup { contexts(first: 100) { nodes {
-                    __typename
-                    ... on CheckRun { name status conclusion detailsUrl }
-                    ... on StatusContext { context state targetUrl }
+                  headRef { target { ... on Commit {
+                    oid
+                    statusCheckRollup { contexts(first: 100) { nodes {
+                      __typename
+                      ... on CheckRun { name status conclusion detailsUrl }
+                      ... on StatusContext { context state targetUrl }
+                    } } }
                   } } }
                 }
               }
@@ -155,7 +158,7 @@ jobs:
                     {
                       number, title, headRefName, headRefOid, baseRefOid, isDraft, url,
                       statusCheckRollup: [
-                        .statusCheckRollup.contexts.nodes[]? |
+                        (.headRef.target.statusCheckRollup // .statusCheckRollup).contexts.nodes[]? |
                         {
                           name: (.name // .context // "check"),
                           status: (.status // .state // "unknown"),
