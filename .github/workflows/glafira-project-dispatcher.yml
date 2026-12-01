@@ -477,7 +477,7 @@ jobs:
             fi
             history_fetched=true
           else
-            printf '[]\n' > "$runs"
+            printf '[]\n' > "$runs" || fail "Cannot stage empty Actions history snapshot '$runs'."
           fi
 
           if [[ "$history_fetched" == "true" ]]; then
