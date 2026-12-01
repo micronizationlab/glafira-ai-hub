@@ -68,17 +68,18 @@ jobs:
               ci="UNKNOWN / ACTIONS API UNAVAILABLE"
             else
               matching="$(jq -c --arg sha "$sha" --arg base "$base_sha" --argjson number "$number" '
-                [.[] |
-                  select(($sha | type) == "string" and $sha != "" and (.headSha | type) == "string" and .headSha != "" and .headSha == $sha) |
-                  select(($number | type) == "number" and $number > 0 and $number == ($number | floor)) |
-                  select(($base | type) == "string" and $base != "" and any((.pullRequests // [])[]?; (.number | type) == "number" and .number == $number and (.base.sha | type) == "string" and .base.sha != "" and .base.sha == $base)) |
-                  select((.workflowName // .name // "") != "GLAFIRA Java Format Check" or ((.displayTitle // "") | startswith("METADATA_ONLY -") | not))
-                ] as $filtered
-                | ([$filtered[] |
+                . as $all
+                | ([$all[] |
                     select((.workflowId // "") != ""
                       and ((.workflowPath // "") | type) == "string"
                       and (.workflowPath // "") != "")
                   ] | map({key: (.workflowId | tostring), value: (.workflowPath | split("@")[0])}) | from_entries) as $paths
+                | [$all[] |
+                    select(($sha | type) == "string" and $sha != "" and (.headSha | type) == "string" and .headSha != "" and .headSha == $sha) |
+                    select(($number | type) == "number" and $number > 0 and $number == ($number | floor)) |
+                    select(($base | type) == "string" and $base != "" and any((.pullRequests // [])[]?; (.number | type) == "number" and .number == $number and (.base.sha | type) == "string" and .base.sha != "" and .base.sha == $base)) |
+                    select((.workflowName // .name // "") != "GLAFIRA Java Format Check" or ((.displayTitle // "") | startswith("METADATA_ONLY -") | not))
+                  ] as $filtered
                 | [$filtered[] |
                     . + {normalizedWorkflowPath:
                       (if ((.workflowPath // "") | type) == "string" and (.workflowPath // "") != ""
