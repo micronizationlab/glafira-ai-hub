@@ -88,6 +88,7 @@ class GlafiraCoreBackupCoordinator internal constructor(
                     prepareRollback(passphrase)
                     var completedVerification: BackupVerification? = null
                     var recoveryCleanedSnapshot = false
+                    var snapshotCleanupAttempted = false
                     try {
                         val verification = BackupArchive.restore(app, selected, passphrase)
                         completedVerification = verification
@@ -96,6 +97,7 @@ class GlafiraCoreBackupCoordinator internal constructor(
                         recoverPendingAfterRestore(app)
                         runtimeHooks.pauseForRestore(app)
                         checkpointDatabase()
+                        snapshotCleanupAttempted = true
                         clearJournal { committedThisAttempt = true }
                         verification
                     } catch (error: Exception) {
@@ -104,6 +106,7 @@ class GlafiraCoreBackupCoordinator internal constructor(
                         val commitMarkerNeedsReconfirmation = committedMarker.isFile
                         val cleanupSucceeded = try {
                             recoveryCleanedSnapshot = recoverInterruptedRestore(passphrase) { committedThisAttempt = true }
+                            if (recoveryCleanedSnapshot) snapshotCleanupAttempted = true
                             !marker.exists() && !committedMarker.exists()
                         } catch (rollback: Exception) {
                             error.addSuppressed(rollback)
@@ -111,6 +114,7 @@ class GlafiraCoreBackupCoordinator internal constructor(
                         }
                         if (!recoveryCleanedSnapshot) {
                             try {
+                                snapshotCleanupAttempted = true
                                 deleteCommittedPortableSnapshot()
                             } catch (cleanup: Exception) {
                                 error.addSuppressed(cleanup)
@@ -147,9 +151,13 @@ class GlafiraCoreBackupCoordinator internal constructor(
                         cleanupFailure = failure
                     }
                     try {
-                        // A rejected archive may still follow a crash-left plaintext export.
-                        // Remove only the known export; unknown snapshot siblings remain untouched.
-                        deleteCommittedPortableSnapshot()
+                        // Only use the finalizer as a fallback. clearJournal/recover may already
+                        // have attempted snapshot cleanup; repeating its fsync can turn a durable
+                        // committed restore into a spurious error or mask recoveryRequired.
+                        if (!snapshotCleanupAttempted) {
+                            snapshotCleanupAttempted = true
+                            deleteCommittedPortableSnapshot()
+                        }
                     } catch (failure: Exception) {
                         if (cleanupFailure == null) cleanupFailure = failure
                         else cleanupFailure?.addSuppressed(failure)
