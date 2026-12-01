@@ -60,6 +60,7 @@ fun BackupSettingsSection() {
         mutableStateOf(prefs.getString(GlafiraBackupWorker.KEY_LAST_STATUS, "Резервная копия ещё не создавалась.") ?: "")
     }
     var busy by remember { mutableStateOf(false) }
+    // Recovery status walks rollback artifacts; never perform the full probe on Compose's UI thread.
     val interruptedRestore by produceState(initialValue = true, context, busy) {
         value = withContext(Dispatchers.IO) {
             GlafiraCoreBackupCoordinator.hasInterruptedRestore(context)
