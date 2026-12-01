@@ -299,10 +299,11 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             override fun apply() { commit() }
         }
     }
+    // This fixture owns an isolated Context, database, key alias and lifetime file lock.
+    // Do not acquire the process-wide Core maintenance gate: app-owned workers use that
+    // gate too, so holding it during backup instrumentation stalls unrelated WorkManager work.
     private suspend fun <T> withFixtureLocks(block: () -> T): T = withTimeout(MAINTENANCE_TIMEOUT_MILLIS) {
-        GlafiraCoreMaintenanceGate.withExclusive {
-            block()
-        }
+        block()
     }
     /**
      * Read persisted enablement without constructing GlafiraCoreRuntimeOwner: its constructor
