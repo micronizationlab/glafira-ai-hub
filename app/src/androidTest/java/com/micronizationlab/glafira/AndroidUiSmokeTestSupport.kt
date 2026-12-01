@@ -96,21 +96,19 @@ private fun isManagedProjectSmokeFile(name: String): Boolean =
 internal fun stageProjectFileRestores(filesDir: File, originals: Map<String, ByteArray>) {
     val manifest = File(filesDir, PROJECT_RESTORE_MANIFEST)
     val temporaryManifest = File(filesDir, "$PROJECT_RESTORE_MANIFEST.tmp")
-    // Refuse a stale or dangling manifest before creating any per-file restore records.
-    if (Files.exists(manifest.toPath(), LinkOption.NOFOLLOW_LINKS) ||
-        Files.exists(temporaryManifest.toPath(), LinkOption.NOFOLLOW_LINKS)
+    if (pathExistsNoFollowOrThrow(manifest.toPath()) ||
+        pathExistsNoFollowOrThrow(temporaryManifest.toPath())
     ) throw IOException("A project restore manifest already exists; refusing to overwrite recovery evidence.")
-    originals.forEach { (name, bytes) ->
+    originals.keys.forEach { name ->
         require(isManagedProjectSmokeFile(name) && File(name).name == name)
         val temporary = File(filesDir, "$PROJECT_RESTORE_TEMP_PREFIX$name.tmp")
-        if (Files.exists(temporary.toPath(), LinkOption.NOFOLLOW_LINKS)) {
-            throw IOException("A project restore record already exists; refusing to replace recovery evidence.")
-        }
-        FileOutputStream(temporary).use { stream ->
-            stream.write(bytes)
-            stream.fd.sync()
+        val staging = File(filesDir, "$PROJECT_RESTORE_TEMP_PREFIX$name.staging")
+        if (pathExistsNoFollowOrThrow(temporary.toPath()) || pathExistsNoFollowOrThrow(staging.toPath())) {
+            throw IOException("A project restore record already exists; refusing to replace recovery evidence: $name")
         }
     }
+    // Publish the ownership manifest before writing any file records. If the process dies
+    // during staging, recovery knows exactly which partial records belong to this transaction.
     val encodedNames = originals.keys.sorted().joinToString("\n") {
         android.util.Base64.encodeToString(it.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP)
     }
@@ -120,16 +118,28 @@ internal fun stageProjectFileRestores(filesDir: File, originals: Map<String, Byt
     }
     Files.move(temporaryManifest.toPath(), manifest.toPath(), StandardCopyOption.ATOMIC_MOVE)
     syncSmokeTestParentDirectory(manifest.toPath())
+    originals.forEach { (name, bytes) ->
+        val temporary = File(filesDir, "$PROJECT_RESTORE_TEMP_PREFIX$name.tmp")
+        val staging = File(filesDir, "$PROJECT_RESTORE_TEMP_PREFIX$name.staging")
+        check(staging.createNewFile()) { "Could not exclusively create project restore staging record: $name" }
+        FileOutputStream(staging, false).use { stream ->
+            stream.write(bytes)
+            stream.fd.sync()
+        }
+        Files.move(staging.toPath(), temporary.toPath(), StandardCopyOption.ATOMIC_MOVE)
+        syncSmokeTestParentDirectory(temporary.toPath())
+    }
 }
-
 internal fun recoverInterruptedProjectFileRestores(filesDir: File) {
     val manifest = File(filesDir, PROJECT_RESTORE_MANIFEST)
     val temporaryManifest = File(filesDir, "$PROJECT_RESTORE_MANIFEST.tmp")
     val pending = filesDir.listFiles { file ->
-        file.name.startsWith(PROJECT_RESTORE_TEMP_PREFIX) && file.name.endsWith(".tmp")
+        file.name.startsWith(PROJECT_RESTORE_TEMP_PREFIX) &&
+            (file.name.endsWith(".tmp") || file.name.endsWith(".staging"))
     } ?: throw IOException("Could not enumerate interrupted project-file restore records.")
     val manifestExists = pathExistsNoFollowOrThrow(manifest.toPath())
-    if (!manifestExists && pending.size == 1 && pending.single().name == temporaryManifest.name) {
+    val temporaryManifestExists = pathExistsNoFollowOrThrow(temporaryManifest.toPath())
+    if (!manifestExists && temporaryManifestExists && pending.isEmpty()) {
         if (Files.isSymbolicLink(temporaryManifest.toPath()) ||
             !Files.isRegularFile(temporaryManifest.toPath(), LinkOption.NOFOLLOW_LINKS)
         ) throw IOException("Unsafe unpublished project restore manifest.")
@@ -140,58 +150,110 @@ internal fun recoverInterruptedProjectFileRestores(filesDir: File) {
     if (pending.isNotEmpty() && !manifestExists) {
         throw IOException("Project restore records exist without their manifest; refusing destructive recovery.")
     }
-    if (manifestExists) {
-        if (Files.isSymbolicLink(manifest.toPath()) ||
-            !Files.isRegularFile(manifest.toPath(), LinkOption.NOFOLLOW_LINKS)
-        ) throw IOException("Unsafe project restore manifest.")
-        val originalNames = manifest.readLines(Charsets.UTF_8).filter(String::isNotBlank).map {
-            String(android.util.Base64.decode(it, android.util.Base64.NO_WRAP), Charsets.UTF_8)
-        }.toSet()
-        if (originalNames.any { !isManagedProjectSmokeFile(it) || File(it).name != it }) {
-            throw IOException("Project restore manifest contains an unsafe path.")
-        }
-        val current = filesDir.listFiles { file -> isManagedProjectSmokeFile(file.name) }
-            ?: throw IOException("Could not enumerate managed project files during recovery.")
-        current.filterNot { it.name in originalNames }.forEach {
-            if (Files.isSymbolicLink(it.toPath()) || !Files.isRegularFile(it.toPath(), LinkOption.NOFOLLOW_LINKS)) {
-                throw IOException("Unsafe project file blocks interrupted smoke-test recovery: ${it.name}")
-            }
-            check(it.delete()) { "Could not remove a project file created by the interrupted smoke test." }
-        }
-        originalNames.forEach { name ->
-            val temporary = File(filesDir, "$PROJECT_RESTORE_TEMP_PREFIX$name.tmp")
-            val target = File(filesDir, name)
-            if (Files.exists(temporary.toPath(), LinkOption.NOFOLLOW_LINKS)) {
-                if (Files.isSymbolicLink(temporary.toPath()) ||
-                    !Files.isRegularFile(temporary.toPath(), LinkOption.NOFOLLOW_LINKS)
-                ) throw IOException("Unsafe original project restore record: $name")
-                Files.move(temporary.toPath(), target.toPath(),
-                    StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-            } else if (Files.isSymbolicLink(target.toPath()) ||
-                !Files.isRegularFile(target.toPath(), LinkOption.NOFOLLOW_LINKS)
-            ) throw IOException("Missing original project restore data: $name")
-        }
-        check(manifest.delete()) { "Could not retire the project restore manifest." }
-        syncSmokeTestParentDirectory(manifest.toPath())
-    } else if (pending.isNotEmpty()) {
-        throw IOException("Unrecoverable project restore records remain.")
+    if (!manifestExists) {
+        if (temporaryManifestExists) throw IOException("Unpublished project restore manifest is ambiguous; preserving it.")
+        return
     }
+    if (temporaryManifestExists) throw IOException("A second project restore manifest appeared; preserving recovery evidence.")
+    if (Files.isSymbolicLink(manifest.toPath()) ||
+        !Files.isRegularFile(manifest.toPath(), LinkOption.NOFOLLOW_LINKS)
+    ) throw IOException("Unsafe project restore manifest.")
+    val encodedNames = manifest.readLines(Charsets.UTF_8).filter(String::isNotBlank)
+    val decodedNames = encodedNames.map {
+        String(android.util.Base64.decode(it, android.util.Base64.NO_WRAP), Charsets.UTF_8)
+    }
+    if (decodedNames.size != decodedNames.toSet().size) {
+        throw IOException("Project restore manifest contains duplicate file records.")
+    }
+    val originalNames = decodedNames.toSet()
+    if (originalNames.any { !isManagedProjectSmokeFile(it) || File(it).name != it }) {
+        throw IOException("Project restore manifest contains an unsafe path.")
+    }
+    val expectedTempNames = originalNames.map { "$PROJECT_RESTORE_TEMP_PREFIX$it.tmp" }.toSet()
+    val expectedStagingNames = originalNames.map { "$PROJECT_RESTORE_TEMP_PREFIX$it.staging" }.toSet()
+    val allowedPendingNames = expectedTempNames + expectedStagingNames
+    val actualPendingNames = pending.map { it.name }.toSet()
+    if (actualPendingNames.any { it !in allowedPendingNames }) {
+        throw IOException("Unlisted project restore records exist; refusing to modify project files.")
+    }
+    originalNames.forEach { name ->
+        val temporary = File(filesDir, "$PROJECT_RESTORE_TEMP_PREFIX$name.tmp")
+        val staging = File(filesDir, "$PROJECT_RESTORE_TEMP_PREFIX$name.staging")
+        val temporaryExists = pathExistsNoFollowOrThrow(temporary.toPath())
+        val stagingExists = pathExistsNoFollowOrThrow(staging.toPath())
+        if (temporaryExists && stagingExists) {
+            throw IOException("Both staged and published project restore records exist for $name; preserving evidence.")
+        }
+        if (temporaryExists && (Files.isSymbolicLink(temporary.toPath()) ||
+                !Files.isRegularFile(temporary.toPath(), LinkOption.NOFOLLOW_LINKS))) {
+            throw IOException("Unsafe original project restore record: $name")
+        }
+        if (stagingExists && (Files.isSymbolicLink(staging.toPath()) ||
+                !Files.isRegularFile(staging.toPath(), LinkOption.NOFOLLOW_LINKS))) {
+            throw IOException("Unsafe partial project restore staging record: $name")
+        }
+        if (!temporaryExists && !stagingExists) {
+            val target = File(filesDir, name)
+            if (Files.isSymbolicLink(target.toPath()) ||
+                !Files.isRegularFile(target.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                throw IOException("Missing original project restore data: $name")
+            }
+        }
+    }
+    val current = filesDir.listFiles { file -> isManagedProjectSmokeFile(file.name) }
+        ?: throw IOException("Could not enumerate managed project files during recovery.")
+    current.forEach { file ->
+        if (Files.isSymbolicLink(file.toPath()) || !Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+            throw IOException("Unsafe project file blocks interrupted smoke-test recovery: ${file.name}")
+        }
+    }
+    // A .staging record is written before an atomic rename to .tmp. Restore has not started
+    // while any .staging record exists, so the original target remains authoritative.
+    originalNames.forEach { name ->
+        val staging = File(filesDir, "$PROJECT_RESTORE_TEMP_PREFIX$name.staging")
+        if (pathExistsNoFollowOrThrow(staging.toPath())) {
+            check(staging.delete()) { "Could not remove partial project restore staging record: $name" }
+        }
+    }
+    current.filterNot { it.name in originalNames }.forEach { file ->
+        check(file.delete()) { "Could not remove a project file created by the interrupted smoke test." }
+    }
+    originalNames.forEach { name ->
+        val temporary = File(filesDir, "$PROJECT_RESTORE_TEMP_PREFIX$name.tmp")
+        val target = File(filesDir, name)
+        if (pathExistsNoFollowOrThrow(temporary.toPath())) {
+            Files.move(temporary.toPath(), target.toPath(),
+                StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        }
+    }
+    val remaining = filesDir.listFiles { file ->
+        file.name.startsWith(PROJECT_RESTORE_TEMP_PREFIX) &&
+            (file.name.endsWith(".tmp") || file.name.endsWith(".staging"))
+    } ?: throw IOException("Could not verify project restore record cleanup.")
+    if (remaining.isNotEmpty()) throw IOException("Project restore records remain after recovery; preserving manifest.")
+    syncSmokeTestParentDirectory(manifest.toPath())
+    check(manifest.delete()) { "Could not retire the project restore manifest." }
+    syncSmokeTestParentDirectory(manifest.toPath())
 }
-
 internal fun completeProjectFileRestores(filesDir: File) {
     val pending = filesDir.listFiles { file ->
-        file.name.startsWith(PROJECT_RESTORE_TEMP_PREFIX) && file.name.endsWith(".tmp")
+        file.name.startsWith(PROJECT_RESTORE_TEMP_PREFIX) &&
+            (file.name.endsWith(".tmp") || file.name.endsWith(".staging"))
     } ?: throw IOException("Could not enumerate project restore records.")
     check(pending.isEmpty()) { "Project restore records remain after restoration." }
     val manifest = File(filesDir, PROJECT_RESTORE_MANIFEST)
-    if (Files.exists(manifest.toPath(), LinkOption.NOFOLLOW_LINKS)) {
-        check(!Files.isSymbolicLink(manifest.toPath()) && manifest.isFile && manifest.delete()) {
+    val temporaryManifest = File(filesDir, "$PROJECT_RESTORE_MANIFEST.tmp")
+    check(!pathExistsNoFollowOrThrow(temporaryManifest.toPath())) {
+        "An unpublished project restore manifest remains after restoration."
+    }
+    if (pathExistsNoFollowOrThrow(manifest.toPath())) {
+        check(!Files.isSymbolicLink(manifest.toPath()) &&
+            Files.isRegularFile(manifest.toPath(), LinkOption.NOFOLLOW_LINKS) && manifest.delete()) {
             "Could not retire the completed project restore manifest."
         }
         syncSmokeTestParentDirectory(manifest.toPath())
     }
 }
-
 internal fun restoreProjectFileAtomically(filesDir: File, name: String, bytes: ByteArray) {
     require(isManagedProjectSmokeFile(name) && File(name).name == name)
     val temporary = File(filesDir, "$PROJECT_RESTORE_TEMP_PREFIX$name.tmp")
