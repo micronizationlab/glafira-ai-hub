@@ -903,7 +903,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             val failure = assertThrows(IllegalStateException::class.java) {
                 runBlocking {
                     withOwnedRollbackKey(
-                        beforeJournalPathValidation = {
+                        beforeJournalDelete = {
                             check(journal.renameTo(movedOriginal))
                             check(journal.mkdir())
                             File(journal, "restore.pending").writeText("replacement-canary")
