@@ -523,6 +523,45 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         return stream as SecureDirectoryStream<Path>
     }
 
+    private fun writeTestJournalOwnerMarker(journal: File, runId: String) {
+        val path = journal.toPath().toAbsolutePath().normalize()
+        check(Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS) && !Files.isSymbolicLink(path)) {
+            "Refusing to mark a missing or linked rollback journal as test-owned."
+        }
+        val expectedKey = Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS).fileKey()
+            ?: throw IOException("Rollback journal identity is unavailable before owner-marker publication.")
+        openSecureDirectory(path).use { directory ->
+            val openedKey = directory.getFileAttributeView(BasicFileAttributeView::class.java)
+                ?.readAttributes()?.fileKey() ?: throw IOException("Opened rollback journal identity is unavailable.")
+            check(openedKey == expectedKey) { "Rollback journal changed while publishing its test owner marker." }
+            val markerName = path.fileSystem.getPath("test-owner")
+            val markerPath = path.resolve("test-owner")
+            val markerExists = Files.exists(markerPath, LinkOption.NOFOLLOW_LINKS)
+            val markerAbsent = Files.notExists(markerPath, LinkOption.NOFOLLOW_LINKS)
+            check(markerExists || markerAbsent) { "Cannot determine test journal owner-marker state." }
+            if (markerExists) {
+                val attributes = directory.getFileAttributeView(
+                    markerName, BasicFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS
+                )?.readAttributes() ?: throw IOException("Test journal owner-marker attributes are unavailable.")
+                check(attributes.isRegularFile && !attributes.isSymbolicLink) {
+                    "Refusing to reuse a linked or non-file test journal owner marker."
+                }
+                val channel = directory.newByteChannel(
+                    markerName, setOf<OpenOption>(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
+                )
+                val recorded = Channels.newInputStream(channel).bufferedReader(Charsets.UTF_8).use { it.readText() }
+                check(recorded == runId) { "Rollback journal is already owned by another test run." }
+            } else {
+                val channel = directory.newByteChannel(
+                    markerName,
+                    setOf<OpenOption>(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)
+                )
+                Channels.newOutputStream(channel).use { it.write(runId.toByteArray(Charsets.UTF_8)) }
+            }
+        }
+        syncDirectoryWithoutFollowingLinks(journal)
+    }
+
     private fun deleteOwnedRollbackJournalWithoutFollowingLinks(
         journal: File,
         runId: String,
@@ -658,9 +697,26 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                             val entries = journalDirectory.toList().sortedBy { it.fileName.toString() }
                             val allowedNames = setOf(
                                 "restore.pending", "restore.pending.tmp", "restore.committed",
-                                "restore.committed.tmp", "database.db", "files.glb",
+                                "restore.committed.tmp", "database.db", "files.glb", "test-owner",
                                 *additionalAllowedNames.toTypedArray()
                             )
+                            if (entries.isNotEmpty()) {
+                                val journalOwnerName = dataRoot.fileSystem.getPath("test-owner")
+                                val journalOwnerAttributes = journalDirectory.getFileAttributeView(
+                                    journalOwnerName, BasicFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS
+                                )?.readAttributes() ?: throw IOException("Test journal owner-marker attributes are unavailable.")
+                                check(journalOwnerAttributes.isRegularFile && !journalOwnerAttributes.isSymbolicLink) {
+                                    "Refusing to delete a nonempty rollback journal without a regular test owner marker."
+                                }
+                                val journalOwnerChannel = journalDirectory.newByteChannel(
+                                    journalOwnerName, setOf<OpenOption>(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
+                                )
+                                val journalOwner = Channels.newInputStream(journalOwnerChannel)
+                                    .bufferedReader(Charsets.UTF_8).use { it.readText() }
+                                check(journalOwner == runId) {
+                                    "Refusing to delete a rollback journal not proven to belong to this test run."
+                                }
+                            }
                             for (entry in entries) {
                                 val name = entry.fileName
                                 check(name.toString() in allowedNames) {
@@ -1238,6 +1294,9 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                     )
                                 }
                                 if (rollbackJournalDirectoryPresent(journal)) {
+                                    if (rollbackJournalPathPresent(journal)) {
+                                        writeTestJournalOwnerMarker(journal, runId)
+                                    }
                                     deleteOwnedRollbackJournalWithoutFollowingLinks(
                                         journal,
                                         runId,
