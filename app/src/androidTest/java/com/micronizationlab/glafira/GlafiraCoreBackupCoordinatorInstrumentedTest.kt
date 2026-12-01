@@ -1762,8 +1762,9 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             }
             assertTrue("Recovery must stop at the explicit journal symlink guard",
                 failure.message.orEmpty().contains("символическая ссылка"))
-            assertFalse("Recovery cleanup must remove the known stale plaintext cache before rejecting the linked journal",
-                stalePlaintext.exists())
+            assertTrue("A rejected linked journal must not trigger cleanup of unrelated recovery cache data",
+                stalePlaintext.isFile)
+            assertEquals(originalPlaintext, stalePlaintext.readText())
             assertTrue("Committed marker in the symlink target is preserved", committed.isFile)
             assertEquals("must-survive", database.readText())
             assertEquals("must-survive-too", archive.readText())

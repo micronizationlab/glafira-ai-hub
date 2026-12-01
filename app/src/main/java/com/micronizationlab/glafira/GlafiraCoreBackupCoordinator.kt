@@ -274,14 +274,16 @@ class GlafiraCoreBackupCoordinator internal constructor(
 
     /** Returns true when journal recovery already performed portable-snapshot cleanup. */
     private fun recoverInterruptedRestore(passphrase: CharArray, onCommitted: () -> Unit = {}): Boolean {
-        cleanupStaleDecryptedRollbackSnapshots()
-        BackupArchive.cleanupRestoreReplacementTemps(app)
+        // Validate the journal boundary before touching any recovery artifacts. In particular,
+        // a symlinked journal must not cause cleanup to traverse or mutate its target.
         requireSafeJournalDirectory()
         requireSafeJournalEntries()
         requireSafeJournalEntry(marker)
         requireSafeJournalEntry(committedMarker)
         requireSafeJournalEntry(safetyArchive)
         requireSafeJournalEntry(safetyDatabase)
+        cleanupStaleDecryptedRollbackSnapshots()
+        BackupArchive.cleanupRestoreReplacementTemps(app)
         if (Files.exists(committedMarker.toPath(), LinkOption.NOFOLLOW_LINKS)) {
             // Re-sync this exact journal before deleting rollback evidence, including
             // when recovery runs through a newly constructed coordinator.
@@ -321,8 +323,7 @@ class GlafiraCoreBackupCoordinator internal constructor(
                 }
             }
             // An interrupted portable export can leave plaintext staging without a journal.
-            // Recovery removes only the known export/replacement and refuses unknown siblings.
-            BackupArchive.cleanupRestoreReplacementTemps(app)
+            // The replacement-temp sweep already ran after journal validation above.
             cleanupPortableSnapshotPreservingUnexpected()
             val snapshotDirectory = File(app.filesDir, ".glafira-core-snapshot").toPath()
             if (Files.exists(snapshotDirectory, LinkOption.NOFOLLOW_LINKS)) {
