@@ -1582,7 +1582,9 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                     val noBackupName = testRoot.toPath().fileSystem.getPath("no-backup")
                     fixture.newDirectoryStream(noBackupName, LinkOption.NOFOLLOW_LINKS).use { noBackupDirectory ->
                         val journalName = testRoot.toPath().fileSystem.getPath("glafira-restore-journal")
-                        noBackupDirectory.newDirectoryStream(journalName, LinkOption.NOFOLLOW_LINKS).use { journalDirectory ->
+                        var primaryJournalFailure: Throwable? = null
+                        try {
+                            noBackupDirectory.newDirectoryStream(journalName, LinkOption.NOFOLLOW_LINKS).use { journalDirectory ->
                             val sentinelName = testRoot.toPath().fileSystem.getPath("must-survive-pre-rollback-validation")
                             val sentinelChannel = journalDirectory.newByteChannel(
                                 sentinelName,
@@ -1636,19 +1638,28 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                     if (primaryFailure != null) primaryFailure!!.addSuppressed(cleanup) else throw cleanup
                                 }
                             }
-                        }
-                        // Remove only the empty directory created by this test. If the test
-                        // leaves unexpected evidence, preserve it rather than masking failure.
-                        val journalAttributes = try {
-                            noBackupDirectory.getFileAttributeView(
-                                journalName, BasicFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS
-                            )?.readAttributes()
-                        } catch (_: NoSuchFileException) {
-                            null
-                        }
-                        if (journalAttributes?.isDirectory == true && !journalAttributes.isSymbolicLink) {
-                            noBackupDirectory.newDirectoryStream(journalName, LinkOption.NOFOLLOW_LINKS).use { remaining ->
-                                if (!remaining.iterator().hasNext()) noBackupDirectory.deleteDirectory(journalName)
+                            }
+                        } catch (error: Throwable) {
+                            primaryJournalFailure = error
+                            throw error
+                        } finally {
+                            try {
+                                // The child handle is closed before this parent-relative rmdir.
+                                // Remove only the empty directory created by this test.
+                                val journalAttributes = try {
+                                    noBackupDirectory.getFileAttributeView(
+                                        journalName, BasicFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS
+                                    )?.readAttributes()
+                                } catch (_: NoSuchFileException) {
+                                    null
+                                }
+                                if (journalAttributes?.isDirectory == true && !journalAttributes.isSymbolicLink) {
+                                    noBackupDirectory.newDirectoryStream(journalName, LinkOption.NOFOLLOW_LINKS).use { remaining ->
+                                        if (!remaining.iterator().hasNext()) noBackupDirectory.deleteDirectory(journalName)
+                                    }
+                                }
+                            } catch (cleanup: Throwable) {
+                                if (primaryJournalFailure != null) primaryJournalFailure!!.addSuppressed(cleanup) else throw cleanup
                             }
                         }
                     }
