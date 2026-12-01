@@ -360,7 +360,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     private fun rollbackOwnerMarker(): File =
-        File(appContext.noBackupFilesDir, "glafira-backup-instrumentation-owner")
+        File(context.noBackupFilesDir, "glafira-backup-instrumentation-owner")
 
     private fun hasAppOwnedRollbackArtifactsReadOnly(): Boolean {
         val journal = File(appContext.noBackupFilesDir, "glafira-restore-journal")
@@ -458,7 +458,15 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         if (!parentExists || Files.isSymbolicLink(parent) ||
             !Files.isDirectory(parent, LinkOption.NOFOLLOW_LINKS)
         ) return false
-        return Files.notExists(parent.resolve("glafira-restore-journal"), LinkOption.NOFOLLOW_LINKS)
+        val journalAbsent = Files.notExists(parent.resolve("glafira-restore-journal"), LinkOption.NOFOLLOW_LINKS)
+        val rollbackOwnerAbsent = Files.notExists(
+            parent.resolve("glafira-backup-instrumentation-owner"),
+            LinkOption.NOFOLLOW_LINKS
+        )
+        val rollbackOwnerTempsAbsent = parent.toFile().listFiles { file ->
+            file.name.startsWith(".glafira-backup-instrumentation-owner.") && file.name.endsWith(".tmp")
+        }.orEmpty().isEmpty()
+        journalAbsent && rollbackOwnerAbsent && rollbackOwnerTempsAbsent
     }
 
     private fun fixtureRootOwnerMarker(root: File): File = File(root, "fixture.owner")
@@ -596,7 +604,9 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val rollbackMarkerTemporaryPattern = Regex(
             """\.glafira-backup-instrumentation-owner\.([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.tmp"""
         )
-        val publishedRollbackMarker = rollbackOwnerMarker()
+        // This global scan is only for legacy/orphan records in the real app directory.
+        // Active test markers live inside each isolated fixture root.
+        val publishedRollbackMarker = File(ownerDirectory, "glafira-backup-instrumentation-owner")
         val publishedRollbackPath = publishedRollbackMarker.toPath()
         val publishedRollbackExists = Files.exists(publishedRollbackPath, LinkOption.NOFOLLOW_LINKS)
         val publishedRollbackAbsent = Files.notExists(publishedRollbackPath, LinkOption.NOFOLLOW_LINKS)
@@ -974,7 +984,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     @Test
     fun orphanCleanupPreservesRollbackMarkerTemporaryWhenPublishedMarkerIsDanglingSymlink() {
         val runId = UUID.randomUUID().toString()
-        val marker = rollbackOwnerMarker()
+        val marker = File(appContext.noBackupFilesDir, "glafira-backup-instrumentation-owner")
         val missingTarget = File(appContext.cacheDir, "missing-rollback-owner-target-$runId")
         val temporary = File(
             checkNotNull(marker.parentFile),
