@@ -354,7 +354,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     private fun rollbackOwnerMarker(): File =
-        File(context.noBackupFilesDir, "glafira-backup-instrumentation-owner")
+        File(appContext.noBackupFilesDir, "glafira-backup-instrumentation-owner")
 
     private fun hasAppOwnedRollbackArtifactsReadOnly(): Boolean {
         val journal = File(appContext.noBackupFilesDir, "glafira-restore-journal")
@@ -596,18 +596,18 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val publishedRollbackAbsent = Files.notExists(publishedRollbackPath, LinkOption.NOFOLLOW_LINKS)
         // A dangling link or indeterminate marker state is occupied evidence, not absence.
         // Never reclaim temporary ownership records while a published marker is unsafe.
-        if (!publishedRollbackExists && !publishedRollbackAbsent) return
-        if (publishedRollbackExists && (
-                Files.isSymbolicLink(publishedRollbackPath) ||
-                    !Files.isRegularFile(publishedRollbackPath, LinkOption.NOFOLLOW_LINKS) ||
-                    runCatching {
-                        val value = publishedRollbackMarker.readText(Charsets.UTF_8)
-                        val parsed = UUID.fromString(value)
-                        parsed.toString() != value
-                    }.getOrDefault(true)
-            )
-        ) return
-        if (publishedRollbackAbsent) {
+        val publishedRollbackIsSafe = publishedRollbackAbsent || (
+            publishedRollbackExists &&
+                !Files.isSymbolicLink(publishedRollbackPath) &&
+                Files.isRegularFile(publishedRollbackPath, LinkOption.NOFOLLOW_LINKS) &&
+                runCatching {
+                    val value = publishedRollbackMarker.readText(Charsets.UTF_8)
+                    UUID.fromString(value).toString() == value
+                }.getOrDefault(false)
+        )
+        // Only the rollback-marker temporary scan depends on this marker. Independent,
+        // exactly-owned alias and staging cleanup must still proceed when it is unsafe.
+        if (publishedRollbackAbsent && publishedRollbackIsSafe) {
             val abandonedRollbackMarkerTemps = ownerDirectory.listFiles { file ->
                 rollbackMarkerTemporaryPattern.matches(file.name) &&
                     Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS) &&
@@ -728,6 +728,9 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 file.name.startsWith("glafira-backup-test-")
         }.orEmpty()
         orphanRoots.forEach { root ->
+            // Final fixture roots are reclaimed only by the exact published-owner path above.
+            // This fallback is exclusively for staging directories.
+            if (!root.name.startsWith(".glafira-backup-test-staging-")) return@forEach
             if (Files.isSymbolicLink(root.toPath()) ||
                 !Files.isDirectory(root.toPath(), LinkOption.NOFOLLOW_LINKS)
             ) return@forEach
@@ -979,7 +982,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     @Test
     fun orphanedTemporaryAliasRegistrationIsReclaimedOnlyForCanonicalOwnedNames() {
         val validRun = UUID.randomUUID().toString()
-        val validTemp = File(appContext.noBackupFilesDir, ".glafira-test-key-owner-" + validRun + "-primary." + UUID.randomUUID() + ".tmp").apply { writeText("partial-registration") }
+        val expectedValidAlias = "glafira_test_rollback_" + validRun.replace("-", "")
+        val validTemp = File(appContext.noBackupFilesDir, ".glafira-test-key-owner-" + validRun + "-primary." + UUID.randomUUID() + ".tmp").apply { writeText(expectedValidAlias) }
         val malformed = listOf(
             File(appContext.noBackupFilesDir, ".glafira-test-key-owner-abandoned-" + UUID.randomUUID() + ".tmp"),
             File(appContext.noBackupFilesDir, ".glafira-test-key-owner-" + validRun + "-unknown." + UUID.randomUUID() + ".tmp"),
