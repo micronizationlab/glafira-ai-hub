@@ -1827,7 +1827,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         try {
             withFixtureLocks {
                 run {
-                    assertFalse("Refuse to overwrite an unowned rollback journal", journal.exists())
+                    assertFalse("Refuse to overwrite an unowned rollback journal", rollbackJournalPathPresent(journal))
                     assertFalse("Refuse to overwrite an existing rollback key", rollbackKeyExists())
                     assertFalse("Refuse to overwrite an existing canary owner marker", owner.exists())
                     // The journal and key were absent under the exclusive maintenance gate.
@@ -2099,7 +2099,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                             check(!createdAfterMarker.exists() || createdAfterMarker.delete())
                             check(owner.delete())
                         }
-                        assertFalse("Refuse to overwrite an unowned journal", journal.exists())
+                        assertFalse("Refuse to overwrite an unowned journal", rollbackJournalPathPresent(journal))
                         assertFalse("Refuse to overwrite an existing rollback key", rollbackKeyExists())
                         assertFalse("Known-good fixture must start absent", knownGood.exists())
                         assertFalse("Mutation fixture must start absent", createdAfterMarker.exists())
