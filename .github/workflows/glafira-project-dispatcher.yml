@@ -267,10 +267,9 @@ jobs:
                     echo "UNKNOWN: status-check query returned multiple or malformed JSON envelopes for PR #$number." >&2
                     exit 1
                   fi
-                  if jq -e --argjson number "$number" --arg expected_head "$sha" '
+                  if jq -e --arg expected_head "$sha" '
                     ((.errors // []) | length) == 0
-                    and true
-                    and  .data.repository.object.oid == $expected_head
+                    and .data.repository.object.oid == $expected_head
                     and ( .data.repository.object.statusCheckRollup == null or (
                       ( .data.repository.object.statusCheckRollup.contexts.nodes | type) == "array"
                                           and all( .data.repository.object.statusCheckRollup.contexts.nodes[];
@@ -619,9 +618,9 @@ jobs:
           #!/usr/bin/env bash
           set -euo pipefail
           if [[ "$1" == "api" && "$2" == "graphql" ]]; then
-            if [[ "$*" == *"pullRequest(number:"* ]]; then
+            if [[ "$*" == *"object(oid:"* ]]; then
               [[ "$*" == *"databaseId"* ]] || { echo "check query omitted stable CheckRun identity" >&2; exit 24; }
-              if [[ "$*" == *"number=1"* ]]; then
+              if [[ "$*" == *"headOid=h1"* ]]; then
                 printf '%s\n' '{"data":{"repository":{"object":{"oid":"h1","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"__typename":"CheckRun","databaseId":101,"name":"Android CI","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check"}]}}}}}}'
               else
                 printf '%s\n' '{"data":{"repository":{"object":{"oid":"h2","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}}}}'
@@ -650,11 +649,11 @@ jobs:
           #!/usr/bin/env bash
           set -euo pipefail
           if [[ "$1" == "api" && "$2" == "graphql" ]]; then
-            if [[ "$*" == *"pullRequest(number:"* ]]; then
+            if [[ "$*" == *"object(oid:"* ]]; then
               [[ "$*" == *'object(oid: $headOid)'* ]] || { echo "check fixture omitted PR-number variable binding" >&2; exit 24; }
               [[ "$*" == *'after: $cursor'* ]] || { echo "check fixture omitted nullable cursor variable binding" >&2; exit 24; }
-              [[ "$*" == *"headOid=hm"* ]] || { echo "check fixture omitted requested PR number" >&2; exit 24; }
-              [[ "$*" == *"headRefOid"* && "$*" == *"databaseId"* ]] || { echo "check fixture omitted SHA or stable check identity" >&2; exit 24; }
+              [[ "$*" == *"headOid=hm"* ]] || { echo "check fixture omitted requested head commit" >&2; exit 24; }
+              [[ "$*" == *" oid "* && "$*" == *"databaseId"* ]] || { echo "check fixture omitted SHA or stable check identity" >&2; exit 24; }
               [[ "$*" != *'$expectedHead'* && "$*" != *'expectedHead='* ]] || { echo "check fixture passed an unused expected-head variable" >&2; exit 24; }
               if [[ "$*" == *"cursor=checks-cursor-one"* ]]; then
                 printf '%s\n' '{"data":{"repository":{"object":{"oid":"hm","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false,"endCursor":"checks-end"},"nodes":[{"__typename":"CheckRun","databaseId":202,"name":"Second check","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check-two"}]}}}}}}'
@@ -713,7 +712,7 @@ jobs:
           #!/usr/bin/env bash
           set -euo pipefail
           if [[ "$1" == "api" && "$2" == "graphql" ]]; then
-            if [[ "$*" == *"pullRequest(number:"* ]]; then
+            if [[ "$*" == *"object(oid:"* ]]; then
               printf '%s\n' '{"data":{"repository":{"object":{"oid":"hx","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":true,"endCursor":"check-cursor"},"nodes":[]}}}}}}'
             else
               printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":9,"state":"OPEN","title":"truncated checks","headRefName":"x","headRefOid":"hx","baseRefOid":"bx","isDraft":false,"url":"https://example.test/9"}]}}}}'
