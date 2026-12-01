@@ -1151,7 +1151,15 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                 } else if (rollbackKeyExists()) {
                                     // A prior attempt may have durably removed the journal but failed
                                     // to delete the key. The matching owner marker is the retry proof.
+                                    val noBackupPath = context.noBackupFilesDir.toPath()
+                                    val beforeSync = Files.readAttributes(
+                                        noBackupPath, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS
+                                    ).fileKey() ?: throw IOException("No-backup directory identity is unavailable before retry sync.")
                                     syncParentDirectory(context.noBackupFilesDir)
+                                    val afterSync = Files.readAttributes(
+                                        noBackupPath, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS
+                                    ).fileKey() ?: throw IOException("No-backup directory identity is unavailable after retry sync.")
+                                    check(beforeSync == afterSync) { "No-backup directory was replaced during retry sync." }
                                     deleteKey()
                                 }
                                 clearRollbackOwnerMarker(runId)
