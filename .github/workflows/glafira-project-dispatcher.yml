@@ -194,32 +194,38 @@ jobs:
                       exit 1
                     fi
                   fi
+                  if ! jq -s -e 'length == 1' >/dev/null 2>&1 <<< "$check_page"; then
+                    echo "UNKNOWN: status-check query returned multiple or malformed JSON envelopes for PR #$number." >&2
+                    exit 1
+                  fi
                   if jq -e --argjson number "$number" --arg expected_head "$sha" '
                     ((.errors // []) | length) == 0
                     and .data.repository.pullRequest.number == $number
                     and .data.repository.pullRequest.headRefOid == $expected_head
-                    and (.data.repository.pullRequest.statusCheckRollup.contexts.nodes | type) == "array"
-                    and all(.data.repository.pullRequest.statusCheckRollup.contexts.nodes[];
-                      type == "object"
-                      and (
-                        (.__typename == "CheckRun"
-                          and (.databaseId | type) == "number"
-                          and (.name | type) == "string" and .name != ""
-                          and (.status | type) == "string"
-                          and (.conclusion == null or (.conclusion | type) == "string")
-                          and (.detailsUrl == null or (.detailsUrl | type) == "string"))
-                        or (.__typename == "StatusContext"
-                          and (.context | type) == "string" and .context != ""
-                          and (.state | type) == "string"
-                          and (.targetUrl == null or (.targetUrl | type) == "string"))
-                      )
-                    )
-                    and (.data.repository.pullRequest.statusCheckRollup.contexts.pageInfo.hasNextPage | type) == "boolean"
-                    and (if .data.repository.pullRequest.statusCheckRollup.contexts.pageInfo.hasNextPage then
-                      (.data.repository.pullRequest.statusCheckRollup.contexts.nodes | length) > 0
-                      and ((.data.repository.pullRequest.statusCheckRollup.contexts.pageInfo.endCursor | type) == "string"
-                        and .data.repository.pullRequest.statusCheckRollup.contexts.pageInfo.endCursor != "")
-                    else true end)
+                    and (.data.repository.pullRequest.statusCheckRollup == null or (
+                      and (.data.repository.pullRequest.statusCheckRollup.contexts.nodes | type) == "array"
+                                          and all(.data.repository.pullRequest.statusCheckRollup.contexts.nodes[];
+                                            type == "object"
+                                            and (
+                                              (.__typename == "CheckRun"
+                                                and (.databaseId | type) == "number"
+                                                and (.name | type) == "string" and .name != ""
+                                                and (.status | type) == "string"
+                                                and (.conclusion == null or (.conclusion | type) == "string")
+                                                and (.detailsUrl == null or (.detailsUrl | type) == "string"))
+                                              or (.__typename == "StatusContext"
+                                                and (.context | type) == "string" and .context != ""
+                                                and (.state | type) == "string"
+                                                and (.targetUrl == null or (.targetUrl | type) == "string"))
+                                            )
+                                          )
+                                          and (.data.repository.pullRequest.statusCheckRollup.contexts.pageInfo.hasNextPage | type) == "boolean"
+                                          and (if .data.repository.pullRequest.statusCheckRollup.contexts.pageInfo.hasNextPage then
+                                            (.data.repository.pullRequest.statusCheckRollup.contexts.nodes | length) > 0
+                                            and ((.data.repository.pullRequest.statusCheckRollup.contexts.pageInfo.endCursor | type) == "string"
+                                              and .data.repository.pullRequest.statusCheckRollup.contexts.pageInfo.endCursor != "")
+                                          else true end)
+                    ))
                   ' >/dev/null 2>"$graphql_check_validation_error" <<< "$check_page"; then
                     :
                   else
