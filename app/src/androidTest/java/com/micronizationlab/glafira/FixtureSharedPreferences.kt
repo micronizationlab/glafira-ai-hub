@@ -492,9 +492,19 @@ internal class FixtureSharedPreferences(
             true
         } catch (_: Exception) {
             if (transactionPrepared || Files.exists(journal.toPath(), LinkOption.NOFOLLOW_LINKS)) {
-                // If immediate rollback itself fails, PREPARED remains durable and the
-                // constructor will complete recovery before exposing values to readers.
-                runCatching { recoverInterruptedPublication(parent) }
+                // A PUBLISHED record is not accepted if its directory sync failed. Put
+                // the durable intent back into rollback mode before attempting recovery.
+                runCatching {
+                    if (Files.exists(journal.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                        val fields = journal.readLines(Charsets.UTF_8)
+                        if (fields.firstOrNull() == "PUBLISHED" && fields.size == 2) {
+                            publishTransactionRecord(parent, "PREPARED", fields[1] == "PRESENT")
+                        }
+                    }
+                    recoverInterruptedPublication(parent)
+                }
+            } else {
+                runCatching { Files.deleteIfExists(backup.toPath()) }
             }
             false
         } finally {
