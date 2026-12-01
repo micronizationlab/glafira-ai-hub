@@ -1,0 +1,191 @@
+# GLAFIRA Bridge Pairing UX
+
+**Work Item:** `GLAFIRA-S000-W08`  
+**WBS:** `1.3.1.1.1.1.1`  
+**Tracker:** #677  
+**Exact Main pin:** `70879b2e5063e44930152b2c1ebb4d91553b4c7`  
+**Owner authorization:** one-time path activation, 2026-12-01  
+**Status:** design specification; owner acceptance pending
+
+## 1. Purpose and authority boundary
+
+Specify the owner-visible Android ↔ Windows Desktop Hub pairing journey. The Windows Desktop Hub is the transport host and Agent-fleet coordinator; it is not a second GLAFIRA policy Core. The authenticated owning Core remains authoritative for projects, conversations, provider grants, credentials, task ownership and owner approvals.
+
+This document describes UX and state handling only. It does not implement or approve a new pairing protocol, endpoint, cryptographic primitive, permission, or runtime behavior.
+
+## 2. Current contract facts and known gaps
+
+| Area | Current evidence | UX consequence |
+|---|---|---|
+| Windows Hub | #123 describes the HTTPS host, authenticated request pipeline, Agent pairing and Hub-local task/heartbeat operations. | Distinguish Hub transport enrollment from Core peer trust. |
+| Core ownership | #366 and #381 define owner identity/generation, trusted-recipient requirements and stale-generation fencing. | A device name or local installation ID is not proof of owner authority. |
+| iOS pairing mismatch | #392 records that iOS currently calls `POST /bridge/v1/pairing`, while the Windows host maps `POST /bridge/v1/pair`; the existing Agent ticket redemption is not the iOS owner-approval flow. | Do not present iOS peer pairing as end-to-end supported. The authoritative target and common versioned contract remain an owner/engineering decision. |
+| Android transport | #137/#392 note that Android's Core gate is an authorization primitive, not an HTTPS listener. | Do not imply Android is hosting the pairing endpoint. |
+
+Every UI state that depends on an unresolved server capability is marked FUTURE / NOT IMPLEMENTED.
+
+## 3. Entry points and screen inventory
+
+### 3.1 Hub connection overview
+
+Show:
+- Hub identity and endpoint as supplied by the authenticated Hub connection profile.
+- Certificate/fingerprint status only when obtained from the actual authenticated connection.
+- Last authenticated contact time, connection state and current Core owner identity/generation where the protocol provides them.
+- Actions: **Подключить устройство**, **Устройства**, **Диагностика**.
+
+Do not infer trust from an IP address, hostname, device label or a successful TCP connection.
+
+States:
+- **Не подключено** — no authenticated session exists.
+- **Подключение** — an owner-initiated handshake is in progress.
+- **Подключено** — authenticated, currently reachable session with validated trust.
+- **Нет связи** — previously paired identity, currently unreachable; not equivalent to revoked.
+- **Ожидает подтверждения** — authenticated invitation/proof is pending an explicit owning-Core decision.
+- **Отозвано** — trust/credential epoch was explicitly revoked; reconnect requires a new authorized enrollment.
+
+### 3.2 Start pairing
+
+The owner selects **Подключить устройство** and sees:
+- Target role: Core peer device vs Windows Agent. These are separate enrollment types and credential models.
+- Hub identity and the owner Core identity expected to authorize the relationship.
+- Requested capabilities/scopes in plain language.
+- A clear warning that pairing does not transfer project ownership or grant unrestricted filesystem/shell access.
+
+The user may cancel before any trust is created. Cancellation must leave no paired device, session credential or granted scope.
+
+### 3.3 Invitation and one-time proof
+
+The invitation screen may display a QR code or manually entered code only if the authoritative protocol supplies a short-lived, single-use bootstrap proof.
+
+Required UI properties:
+- Explicit expiry countdown derived from the server-provided expiry.
+- A visible role label (Core peer or Agent).
+- A clear **Отменить приглашение** action.
+- No reusable bearer credential, private key, API key or long-lived secret in the QR payload.
+- No secret in logs, screenshots, analytics, diagnostics or persistent history.
+
+If the current contract cannot prove one-time use, expiry or recipient binding, the UI must show **Недоступно: безопасное приглашение не подтверждено**, not a fake QR or placeholder credential.
+
+### 3.4 Identity and SAS comparison
+
+Before approval, both devices display the same short authentication string / fingerprint only when the protocol provides a canonical value bound to the invitation and peer identities.
+
+The owner must compare both devices out-of-band:
+- **Совпадает** continues to the approval summary.
+- **Не совпадает** aborts and invalidates the invitation.
+- **Не могу проверить** cancels without establishing trust.
+
+Never auto-approve because device names match. Never accept a caller-supplied public key as a trust anchor without resolving it from the authenticated enrollment/trust registry.
+
+### 3.5 Scope and owner approval
+
+The approval summary displays:
+- Peer identity and role.
+- Authenticated Hub identity.
+- Requested scopes and the reason each is needed.
+- Data classes that may be accessed.
+- Expiry / key epoch where available.
+- Explicit **Разрешить** and **Отклонить** actions.
+
+Default is deny. Empty or unknown scope sets do not become broad access. A Hub Agent enrollment is not a Core peer enrollment and must not inherit Core project/conversation/provider grants.
+
+Approval is an owning-Core decision, not a transport-host decision. If the authenticated owning Core is unavailable, the UI remains **Ожидает подтверждения** or reports a specific unavailable state; it must not silently approve locally.
+
+### 3.6 Paired-device inventory
+
+Each entry shows:
+- Display name (informational only).
+- Stable authenticated peer identity and role.
+- Hub/owner Core identity association.
+- Granted scopes, key epoch and enrollment date when supplied by the contract.
+- Last authenticated contact.
+- Current state: connected, offline, pending approval, revoked or error.
+
+Actions:
+- **Подробнее**
+- **Отозвать**
+- **Обновить ключ** only if the current protocol explicitly supports owner-approved rotation.
+
+No device is marked connected solely because its process is running.
+
+### 3.7 Revoke and rotate
+
+Revocation requires explicit owner confirmation that names the selected peer and the effect:
+- Stop future authenticated operations for the revoked peer.
+- Invalidate the relevant credential/key epoch at the owning authority.
+- Preserve an audit event without exposing secrets.
+- Distinguish successful revocation from unknown outcome.
+
+If the revoke response is lost, show **Результат отзыва неизвестен** and reconcile against the owning authority. Do not claim revoked and do not silently issue a replacement credential.
+
+Rotation is a separate owner-approved operation. The UI must show old/new epoch transition only if supported by the protocol. A failed or ambiguous rotation must not delete the only valid recovery credential or create two active identities.
+
+### 3.8 Reconnect and recovery
+
+On reconnect:
+1. Authenticate the Hub endpoint using the configured trust anchor.
+2. Revalidate peer identity and current key epoch.
+3. Ask the owning Core to confirm current owner generation and grants.
+4. Reconcile pending enrollment/revocation operations by stable operation identity.
+5. Display the resulting authenticated state.
+
+A previously paired but unreachable device is **Нет связи**, not **Отозвано**. A changed certificate/fingerprint, owner generation or revoked key epoch fails closed and requires explicit recovery/re-enrollment.
+
+## 4. State model
+
+| State | Meaning | Allowed next actions |
+|---|---|---|
+| NOT_CONNECTED | No authenticated pairing session | Start pairing, view diagnostics |
+| INVITATION_PENDING | One-time invitation created but not redeemed | Cancel, wait, expire |
+| PROOF_REQUIRED | Peer presented proof; owner comparison required | Match, mismatch/abort, cancel |
+| OWNER_APPROVAL_PENDING | Trust request awaits owning-Core decision | Approve, deny, cancel |
+| PAIRED_OFFLINE | Trust exists; peer not currently reachable | Reconnect, inspect, revoke |
+| PAIRED_CONNECTED | Authenticated peer is reachable and grants are current | Inspect, revoke, supported rotation |
+| REVOKED | Owning authority confirms revocation | Start a new invitation |
+| EXPIRED | Invitation expired before approval | Start a new invitation |
+| ERROR | Explicit failure with known outcome | Retry only the failed safe step |
+| OUTCOME_UNKNOWN | Request may have been applied but acknowledgement is missing | Reconcile; never blindly replay |
+
+## 5. Error and cancellation copy
+
+- **Отпечатки не совпали.** Подключение отменено. Проверьте устройство и создайте новое приглашение.
+- **Приглашение истекло.** Старый код больше не принимается. Создайте новое приглашение.
+- **Нет подтверждения владельца.** Устройство не получило доступ. Повторите проверку связи с GLAFIRA Core.
+- **Результат операции неизвестен.** Не повторяйте действие автоматически. Сначала обновите состояние с доверенной стороны.
+- **Сертификат или ключ изменился.** Подключение остановлено. Требуется проверка владельца.
+- **Устройство отозвано.** Старые полномочия больше не действуют.
+
+## 6. Accessibility and responsive behavior
+
+- All actions have visible labels; icons are supplementary.
+- Focus order follows the security sequence: identity → fingerprint → scopes → approval.
+- Screen readers announce peer role, fingerprint comparison result, expiry and state transitions without reading secret payloads.
+- Error states remain visible and are not communicated by color alone.
+- Keyboard-only operation supports compare, approve, deny and cancel.
+- On narrow Android screens, use a single-column stepper; on Desktop, keep peer identity and requested scopes visible together.
+- High-contrast and large-text modes must not truncate fingerprints or requested scopes.
+
+## 7. Acceptance checklist
+
+- [ ] Core peer and Windows Agent enrollment are visibly distinct.
+- [ ] No trust is inferred from device name, IP address or process state.
+- [ ] One-time proof is shown only when expiry, single use and recipient binding are supplied by the protocol.
+- [ ] SAS/fingerprint mismatch aborts pairing.
+- [ ] Requested scopes are explicit and default-deny.
+- [ ] Owner approval is performed by the authenticated owning Core.
+- [ ] Connected, offline, pending, revoked, expired and unknown-outcome states are distinct.
+- [ ] Lost acknowledgements are reconciled, not blindly retried.
+- [ ] Reusable secrets never appear in logs, diagnostics, screenshots or persistent UI.
+- [ ] iOS/Windows route and response mismatch in #392 is explicitly tracked; no end-to-end iOS pairing claim is made.
+- [ ] Independent review and explicit owner design acceptance are recorded.
+
+## 8. Non-claims and unresolved decisions
+
+This specification does not establish:
+- A final authoritative pairing target for iOS (Windows Hub vs separately approved Android Gateway).
+- A final common route, HTTP status, DTO, credential package or enrollment-state contract.
+- Live LAN pairing, two-PC enrollment, physical-device revocation or restart acceptance.
+- Any new TLS, cryptographic, permission or Core authority behavior.
+
+Resolve these through the existing Bridge/Core contract work before implementing UI behavior. Until then, affected controls remain FUTURE / NOT IMPLEMENTED.
