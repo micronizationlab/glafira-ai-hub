@@ -200,7 +200,7 @@ jobs:
                 }' <<< "$pr")"
                 normalized_prs="$(jq -cn --argjson current "$normalized_prs" --argjson next "$normalized_pr" '$current + [$next]')"
               done < <(jq -c '.[]' <<< "$pr_nodes")
-              printf '%s\\n' "$normalized_prs"
+              printf '%s\n' "$normalized_prs"
               exit 0
             else
               jq_status=$?
