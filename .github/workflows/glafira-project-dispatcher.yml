@@ -571,9 +571,9 @@ jobs:
             if [[ "$*" == *"pullRequest(number:"* ]]; then
               [[ "$*" == *"databaseId"* ]] || { echo "check query omitted stable CheckRun identity" >&2; exit 24; }
               if [[ "$*" == *"number=1"* ]]; then
-                printf '%s\\n' '{"data":{"repository":{"pullRequest":{"number":1,"headRefOid":"h1","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"__typename":"CheckRun","databaseId":101,"name":"Android CI","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check"}]}}}}}}'
+                printf '%s\n' '{"data":{"repository":{"pullRequest":{"number":1,"headRefOid":"h1","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"__typename":"CheckRun","databaseId":101,"name":"Android CI","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check"}]}}}}}}'
               else
-                printf '%s\\n' '{"data":{"repository":{"pullRequest":{"number":2,"headRefOid":"h2","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}}}}'
+                printf '%s\n' '{"data":{"repository":{"pullRequest":{"number":2,"headRefOid":"h2","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}}}}'
               fi
               exit 0
             fi
@@ -606,14 +606,14 @@ jobs:
               [[ "$*" == *"headRefOid"* && "$*" == *"databaseId"* ]] || { echo "check fixture omitted SHA or stable check identity" >&2; exit 24; }
               [[ "$*" != *'$expectedHead'* && "$*" != *'expectedHead='* ]] || { echo "check fixture passed an unused expected-head variable" >&2; exit 24; }
               if [[ "$*" == *"cursor=checks-cursor-one"* ]]; then
-                printf '%s\\n' '{"data":{"repository":{"pullRequest":{"number":11,"headRefOid":"hm","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false,"endCursor":"checks-end"},"nodes":[{"__typename":"CheckRun","databaseId":202,"name":"Second check","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check-two"}]}}}}}}'
+                printf '%s\n' '{"data":{"repository":{"pullRequest":{"number":11,"headRefOid":"hm","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false,"endCursor":"checks-end"},"nodes":[{"__typename":"CheckRun","databaseId":202,"name":"Second check","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check-two"}]}}}}}}'
               else
                 [[ "$*" != *"cursor="* ]] || { echo "unexpected first-page cursor" >&2; exit 24; }
-                printf '%s\\n' '{"data":{"repository":{"pullRequest":{"number":11,"headRefOid":"hm","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":true,"endCursor":"checks-cursor-one"},"nodes":[{"__typename":"CheckRun","databaseId":201,"name":"First check","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check-one"}]}}}}}}'
+                printf '%s\n' '{"data":{"repository":{"pullRequest":{"number":11,"headRefOid":"hm","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":true,"endCursor":"checks-cursor-one"},"nodes":[{"__typename":"CheckRun","databaseId":201,"name":"First check","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check-one"}]}}}}}}'
               fi
               exit 0
             fi
-            printf '%s\\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":"prs-end"},"nodes":[{"number":11,"state":"OPEN","title":"many checks","headRefName":"many","headRefOid":"hm","baseRefOid":"bm","isDraft":false,"url":"https://example.test/11"}]}}}}'
+            printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":"prs-end"},"nodes":[{"number":11,"state":"OPEN","title":"many checks","headRefName":"many","headRefOid":"hm","baseRefOid":"bm","isDraft":false,"url":"https://example.test/11"}]}}}}'
             exit 0
           fi
           exit 2
@@ -663,9 +663,9 @@ jobs:
           set -euo pipefail
           if [[ "$1" == "api" && "$2" == "graphql" ]]; then
             if [[ "$*" == *"pullRequest(number:"* ]]; then
-              printf '%s\\n' '{"data":{"repository":{"pullRequest":{"number":9,"headRefOid":"hx","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":true,"endCursor":"check-cursor"},"nodes":[]}}}}}}'
+              printf '%s\n' '{"data":{"repository":{"pullRequest":{"number":9,"headRefOid":"hx","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":true,"endCursor":"check-cursor"},"nodes":[]}}}}}}'
             else
-              printf '%s\\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":9,"state":"OPEN","title":"truncated checks","headRefName":"x","headRefOid":"hx","baseRefOid":"bx","isDraft":false,"url":"https://example.test/9"}]}}}}'
+              printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":9,"state":"OPEN","title":"truncated checks","headRefName":"x","headRefOid":"hx","baseRefOid":"bx","isDraft":false,"url":"https://example.test/9"}]}}}}'
             fi
             exit 0
           fi
