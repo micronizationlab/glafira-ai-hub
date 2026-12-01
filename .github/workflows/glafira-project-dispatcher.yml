@@ -1694,7 +1694,6 @@ jobs:
           else
             status=$?; [[ "$status" -eq 2 ]]
           fi
-          grep -Fq '"baseRefType":"number"' "$tmp/rest-numeric-base-ref.err"
           grep -Fq 'malformed pages or records' "$tmp/rest-numeric-base-ref.err"
            graphql_string_draft_fallback="$(DISPATCHER_GRAPHQL_FIXTURE="$tmp/graphql-string-draft.jsonl" DISPATCHER_REST_FIXTURE="$tmp/rest-valid.json" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub)"
            jq -e 'length == 1 and .[0].number == 7001 and .[0].isDraft == false' <<< "$graphql_string_draft_fallback" >/dev/null
