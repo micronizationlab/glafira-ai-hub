@@ -2235,6 +2235,33 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
+    fun recoveryAcceptsPendingMarkerWithHistoricalCrLfTerminator() = runBlocking {
+        val taskId = "pending-marker-crlf-original"
+        store.enqueue(task(taskId))
+        val coordinator = isolatedCoordinator()
+        val passphrase = "GLAFIRA-pending-marker-crlf".toCharArray()
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
+        try {
+            withFixtureLocks { coordinator.prepareRollback(passphrase) }
+            val pending = File(journal, "restore.pending")
+            pending.appendText("\\r\\n", Charsets.UTF_8)
+            store.enqueue(task("pending-marker-crlf-added-after-snapshot"))
+
+            isolatedCoordinator().recover(passphrase)
+
+            assertNotNull("The pre-rollback task is restored", store.getTask(taskId))
+            assertNull("Post-snapshot mutation is removed", store.getTask("pending-marker-crlf-added-after-snapshot"))
+            assertFalse("CRLF pending marker is accepted and recovery completes", journal.exists())
+            assertFalse("Successful recovery removes the journal-owned rollback key", rollbackCipher.keyExists())
+        } finally {
+            passphrase.fill(0.toChar())
+            if (journal.exists()) deleteTreeWithoutFollowingLinks(journal.toPath())
+            rollbackCipher.deleteKey()
+            File(context.noBackupFilesDir, ".glafira-restore-cleanup.pending").delete()
+        }
+    }
+
+    @Test
     fun recoveryAcceptsCommittedMarkerWithHistoricalCrLfTerminator() = runBlocking {
         val journal = File(context.noBackupFilesDir, "glafira-restore-journal").apply { check(mkdirs()) }
         val committed = File(journal, "restore.committed").apply {
