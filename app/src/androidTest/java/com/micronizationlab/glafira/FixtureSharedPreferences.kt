@@ -66,7 +66,10 @@ internal object BackupFixtureDirectoryOwnership {
     ): File {
         val directory = File(parent, directoryName)
         val reservation = File(parent, reservationName)
-        val reservationTempPattern = Regex(Regex.escape(reservationName) + """\.([0-9a-f-]{36})\.tmp""")
+        val reservationTempPattern = Regex(
+            Regex.escape(reservationName) +
+                """\.([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.tmp"""
+        )
 
         parent.listFiles { file -> reservationTempPattern.matches(file.name) }.orEmpty().forEach { temporary ->
             val path = temporary.toPath()
