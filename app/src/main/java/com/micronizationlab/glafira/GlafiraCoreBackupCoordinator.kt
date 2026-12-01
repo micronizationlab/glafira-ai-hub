@@ -172,6 +172,16 @@ class GlafiraCoreBackupCoordinator internal constructor(
                             if (marker.isFile || committedMarker.isFile) verified.copy(recoveryRequired = true) else verified
                         } else throw error
                     }
+                } catch (error: Exception) {
+                    // Rejecting an archive before rollback preparation must not leave a
+                    // recognized decrypted portable export behind. The cleanup routine
+                    // removes only the known export and preserves unknown siblings.
+                    try {
+                        deleteCommittedPortableSnapshot()
+                    } catch (cleanup: Exception) {
+                        error.addSuppressed(cleanup)
+                    }
+                    throw error
                 } finally {
                     selected.delete()
                 }
@@ -476,15 +486,13 @@ class GlafiraCoreBackupCoordinator internal constructor(
             if (exportExists && (!Files.isRegularFile(export, LinkOption.NOFOLLOW_LINKS) || Files.isSymbolicLink(export))) {
                 throw IOException("Файл переносимого снимка Core заменён ссылкой или каталогом.")
             }
-            Files.newDirectoryStream(directory).use { entries ->
-                for (entry in entries) {
-                    if (entry.toAbsolutePath().normalize() != export) {
-                        throw IOException("В каталоге переносимого снимка Core обнаружены посторонние данные.")
-                    }
-                }
+            val hasUnknownSibling = Files.newDirectoryStream(directory).use { entries ->
+                entries.any { entry -> entry.toAbsolutePath().normalize() != export }
             }
+            // Remove the recognized plaintext export even when unrelated owner data is
+            // present. Unknown siblings and their directory remain intact for inspection.
             if (exportExists) Files.delete(export)
-            Files.delete(directory)
+            if (!hasUnknownSibling) Files.delete(directory)
         }
         syncDirectory(app.filesDir)
     }
