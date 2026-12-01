@@ -619,9 +619,13 @@ class GlafiraCoreBackupCoordinator internal constructor(
             val app = context.applicationContext
             val journal = File(app.noBackupFilesDir, JOURNAL_DIRECTORY).toPath()
             val snapshot = File(app.filesDir, ".glafira-core-snapshot").toPath()
+            val fsyncPending = File(app.filesDir, ".glafira-restore-temp-fsync.pending").toPath()
+            val fsyncPendingTemp = File(app.filesDir, ".glafira-restore-temp-fsync.pending.tmp").toPath()
             return try {
                 !Files.notExists(journal, LinkOption.NOFOLLOW_LINKS) ||
-                    !Files.notExists(snapshot, LinkOption.NOFOLLOW_LINKS)
+                    !Files.notExists(snapshot, LinkOption.NOFOLLOW_LINKS) ||
+                    !Files.notExists(fsyncPending, LinkOption.NOFOLLOW_LINKS) ||
+                    !Files.notExists(fsyncPendingTemp, LinkOption.NOFOLLOW_LINKS)
             } catch (_: Exception) {
                 true
             }
