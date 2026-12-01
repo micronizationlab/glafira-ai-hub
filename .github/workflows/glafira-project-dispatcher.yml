@@ -381,6 +381,10 @@ jobs:
           # 1,000-run history is decoded once, not once per open PR.
           missing_prs="$tmp.missing-prs"
           jq -n -c --slurpfile runs "$tmp" --slurpfile prs "$prs_file" '
+            def all_runs:
+              [$runs[]? | if type == "string" then (try fromjson catch null) else . end]
+              | flatten
+              | map(select(type == "object"));
             def eligible($run):
               (($run.workflowPath // "") | tostring | split("@")[0] | gsub("^\\s+|\\s+$"; "")) as $path
               | ($run.workflowName // $run.name // "") as $name
@@ -401,7 +405,7 @@ jobs:
               | select(($pr.headRefOid | type) == "string" and $pr.headRefOid != ""
                        and ($pr.baseRefOid | type) == "string" and $pr.baseRefOid != "")
               | select(
-                  ([ $runs[]?
+                  ([ all_runs[]?
                      | select(.headSha == $pr.headRefOid and eligible(.))
                      | select(any(.pullRequests[]?; .number == $pr.number and .base.sha == $pr.baseRefOid))
                    ] | length) == 0
