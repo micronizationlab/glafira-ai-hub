@@ -728,10 +728,12 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             val owner = fixtureRootOwnerMarker(root)
             val alias = "glafira_test_rollback_" + runId.replace("-", "")
             val expectedOwnerRecord = "$runId\n$alias"
+            val fixtureJournalPath = File(root, "no-backup/glafira-restore-journal").toPath()
+            val fixtureJournalAbsent = Files.notExists(fixtureJournalPath, LinkOption.NOFOLLOW_LINKS)
             if (owner.isFile && !Files.isSymbolicLink(owner.toPath()) &&
                 owner.readText(Charsets.UTF_8) == expectedOwnerRecord
             ) {
-                if (Files.exists(File(root, "no-backup/glafira-restore-journal").toPath(), LinkOption.NOFOLLOW_LINKS)) return@forEach
+                if (!fixtureJournalAbsent) return@forEach
                 GlafiraRollbackSnapshotCipher(alias).deleteKey()
                 deleteTreeWithoutFollowingLinks(root.toPath())
                 syncMarkerDirectory(appContext.cacheDir)
@@ -752,7 +754,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             // remain occupied ownership evidence.
             if (!Files.notExists(owner.toPath(), LinkOption.NOFOLLOW_LINKS) ||
                 !hasValidAbandonedOwner ||
-                Files.exists(File(root, "no-backup/glafira-restore-journal").toPath(), LinkOption.NOFOLLOW_LINKS)
+                !fixtureJournalAbsent
             ) return@forEach
             deleteTreeWithoutFollowingLinks(root.toPath())
             syncMarkerDirectory(appContext.cacheDir)
