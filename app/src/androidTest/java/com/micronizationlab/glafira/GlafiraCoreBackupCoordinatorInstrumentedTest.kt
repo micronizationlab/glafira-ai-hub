@@ -700,7 +700,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                 "restore.committed.tmp", "database.db", "files.glb", "test-owner",
                                 *additionalAllowedNames.toTypedArray()
                             )
-                            if (entries.isNotEmpty()) {
+                            if (entries.isNotEmpty() || rollbackKeyExists()) {
                                 val journalOwnerName = dataRoot.fileSystem.getPath("test-owner")
                                 val journalOwnerAttributes = journalDirectory.getFileAttributeView(
                                     journalOwnerName, BasicFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS
@@ -729,7 +729,11 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                     "Refusing to delete a linked or non-file rollback journal entry."
                                 }
                             }
-                            for (entry in entries) journalDirectory.deleteFile(entry.fileName)
+                            for (entry in entries) {
+                                if (entry.fileName.toString() != "test-owner") {
+                                    journalDirectory.deleteFile(entry.fileName)
+                                }
+                            }
                             beforeJournalPathValidation()
                             // Check identity both before and after fsync; never unlink a replacement.
                             val beforeSync = noBackup.getFileAttributeView(
@@ -790,6 +794,32 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             journalImmediatelyBeforeKeyCleanup.fileKey() == expectedJournalKey
         ) { "Rollback journal was replaced before key cleanup." }
         afterJournalDeletion()
+        check(!rollbackKeyExists()) {
+            "Rollback key deletion did not complete; preserving the journal owner retry record."
+        }
+        openSecureDirectory(expectedJournal).use { journalDirectory ->
+            val currentKey = journalDirectory.getFileAttributeView(BasicFileAttributeView::class.java)
+                ?.readAttributes()?.fileKey() ?: throw IOException("Rollback journal identity is unavailable after key cleanup.")
+            check(currentKey == expectedJournalKey) { "Rollback journal changed before retry-record cleanup." }
+            val markerName = dataRoot.fileSystem.getPath("test-owner")
+            val markerExists = Files.exists(expectedJournal.resolve("test-owner"), LinkOption.NOFOLLOW_LINKS)
+            if (markerExists) {
+                val attributes = journalDirectory.getFileAttributeView(
+                    markerName, BasicFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS
+                )?.readAttributes() ?: throw IOException("Rollback journal retry-record attributes are unavailable.")
+                check(attributes.isRegularFile && !attributes.isSymbolicLink) {
+                    "Refusing to remove a linked rollback journal retry record."
+                }
+                val channel = journalDirectory.newByteChannel(
+                    markerName, setOf<OpenOption>(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
+                )
+                val recorded = Channels.newInputStream(channel).bufferedReader(Charsets.UTF_8).use { it.readText() }
+                check(recorded == runId) { "Rollback journal retry record belongs to another test run." }
+                journalDirectory.deleteFile(markerName)
+                Os.fsync(journalDirectoryFd)
+                Os.fsync(noBackupDirectoryFd)
+            }
+        }
         } finally {
             try {
                 Os.close(journalDirectoryFd)
@@ -1308,10 +1338,9 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                         beforeJournalDelete = beforeJournalDelete
                                     )
                                 } else if (rollbackKeyExists()) {
-                                    // A prior attempt may have durably removed the journal but failed
-                                    // to delete the key. The matching owner marker is the retry proof.
-                                    syncDirectoryWithoutFollowingLinks(context.noBackupFilesDir)
-                                    deleteKey()
+                                    throw IllegalStateException(
+                                        "Preserving fixture key because no validated journal retry record exists."
+                                    )
                                 }
                                 clearRollbackOwnerMarker(runId)
                             }
@@ -2059,8 +2088,9 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                     additionalAllowedNames = setOf("test-owner")
                                 )
                             } else if (rollbackKeyExists()) {
-                                syncDirectoryWithoutFollowingLinks(context.noBackupFilesDir)
-                                deleteFixtureRollbackKey()
+                                throw IllegalStateException(
+                                    "Preserving canary fixture key because no validated journal retry record exists."
+                                )
                             }
                             clearRollbackOwnerMarker(runId)
                             check(owner.delete())
@@ -2344,8 +2374,9 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                         additionalAllowedNames = setOf("test-owner")
                                     )
                                 } else if (rollbackKeyExists()) {
-                                    syncDirectoryWithoutFollowingLinks(context.noBackupFilesDir)
-                                    deleteFixtureRollbackKey()
+                                    throw IllegalStateException(
+                                        "Preserving V3 fixture key because no validated journal retry record exists."
+                                    )
                                 }
                                 clearRollbackOwnerMarker(runId)
                                 check(!knownGood.exists() || knownGood.delete())
