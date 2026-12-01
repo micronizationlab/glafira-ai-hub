@@ -410,7 +410,7 @@ jobs:
           mkdir -p "$tmp/unreadable-runner-temp/glafira-open-prs-graphql-validation-error.log"
           cat > "$tmp/fake-bin/gh" <<'GH_UNREADABLE_VALIDATION'
           #!/usr/bin/env bash
-          printf '%s\\n' '{"data":{"repository":{"pullRequests":{"nodes":{}}}}}'
+          printf '%s\n' '{"data":{"repository":{"pullRequests":{"nodes":{}}}}}'
           GH_UNREADABLE_VALIDATION
           chmod +x "$tmp/fake-bin/gh"
           if RUNNER_TEMP="$tmp/unreadable-runner-temp" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/unreadable-validation.stdout" 2>"$tmp/unreadable-validation.err"; then
@@ -419,7 +419,9 @@ jobs:
             [[ "$?" -eq 1 ]]
           fi
           grep -Fq "cannot open GraphQL validation diagnostic log; response cannot be validated" "$tmp/unreadable-validation.err"
-          grep -Fq "UNKNOWN: GraphQL response validation failed (jq exit 1);" "$tmp/unreadable-validation.err"
+          if grep -Fq "GraphQL response validation failed" "$tmp/unreadable-validation.err"; then
+            echo "validation log-open failure was misreported as a jq validation failure" >&2; exit 1
+          fi
 
           # A later-page GraphQL failure must discard partial stdout and never call REST.
           cat > "$tmp/fake-bin/gh" <<'GH'
