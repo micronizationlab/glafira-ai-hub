@@ -567,22 +567,42 @@ jobs:
           #!/usr/bin/env bash
           set -euo pipefail
           if [[ "$1" == "api" && "$2" == "graphql" ]]; then
-            if [[ "$*" != *"nodes {"* || "$*" != *"number state title headRefName"* || "$*" != *"contexts(first: 100) { pageInfo { hasNextPage endCursor }"* ]]; then
-              echo "GraphQL query omitted required PR-node state or nested check pagination selections" >&2
+            if [[ "$*" == *"pullRequest(number:"* ]]; then
+              [[ "$*" == *'pullRequest(number: $number)'* ]] || { echo "nested fixture omitted PR-number variable binding" >&2; exit 24; }
+              [[ "$*" == *'after: $cursor'* ]] || { echo "nested fixture omitted cursor variable binding" >&2; exit 24; }
+              [[ "$*" == *"number=11"* ]] || { echo "nested fixture omitted requested PR number" >&2; exit 24; }
+              [[ "$*" == *"headRefOid"* && "$*" == *"databaseId"* ]] || { echo "nested fixture omitted required check identity fields" >&2; exit 24; }
+              [[ "$*" != *'$expectedHead'* && "$*" != *'expectedHead='* ]] || { echo "nested fixture passed an unused expected-head variable" >&2; exit 24; }
+              if [[ "$*" == *"cursor=checks-cursor-one"* ]]; then
+                printf '%s\\n' '{"data":{"repository":{"pullRequest":{"number":11,"headRefOid":"hm","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false,"endCursor":"checks-end"},"nodes":[{"__typename":"CheckRun","databaseId":202,"name":"Second check","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check-two"}]}}}}}}'
+              else
+                [[ "$*" != *"cursor="* ]] || { echo "unexpected first-page cursor" >&2; exit 24; }
+                printf '%s\\n' '{"data":{"repository":{"pullRequest":{"number":11,"headRefOid":"hm","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":true,"endCursor":"checks-cursor-one"},"nodes":[{"__typename":"CheckRun","databaseId":201,"name":"First check","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check-one"}]}}}}}}'
+              fi
+              exit 0
+            fi
+            printf '%s\\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":"prs-end"},"nodes":[{"number":11,"state":"OPEN","title":"many checks","headRefName":"many","headRefOid":"hm","baseRefOid":"bm","isDraft":false,"url":"https://example.test/11"}]}}}}'
+            exit 0
+          fi
+            if [[ "$*" != *"nodes {"* || "$*" != *"number state title headRefName"* || "$*" == *"contexts(first: 100)"* ]]; then
+              echo "PR inventory query contains unexpected nested check pagination" >&2
               exit 24
             fi
             cat <<'JSON'
 
-          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"cursor-one"},"nodes":[{"number":1,"state":"OPEN","title":"one","headRefName":"a","headRefOid":"h1","baseRefOid":"b1","isDraft":false,"url":"https://example.test/1","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"__typename":"CheckRun","name":"Android CI","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check"}]}}}]}}}}
-          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":"cursor-two"},"nodes":[{"number":2,"state":"OPEN","title":"two","headRefName":"b","headRefOid":"h2","baseRefOid":"b2","isDraft":true,"url":"https://example.test/2","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}]}}}}
+          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"cursor-one"},"nodes":[{"number":1,"state":"OPEN","title":"one","headRefName":"a","headRefOid":"h1","baseRefOid":"b1","isDraft":false,"url":"https://example.test/1"}]}}}}
+          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":"cursor-two"},"nodes":[{"number":2,"state":"OPEN","title":"two","headRefName":"b","headRefOid":"h2","baseRefOid":"b2","isDraft":true,"url":"https://example.test/2"}]}}}}
           JSON
             exit 0
           fi
           exit 2
           GH
+          fi
+          exit 2
+          GH
           chmod +x "$tmp/fake-bin/gh"
           gql_prs="$(PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub)"
-          jq -e 'length == 2 and .[0].baseRefOid == "b1" and .[0].statusCheckRollup[0].name == "Android CI" and .[1].number == 2' <<< "$gql_prs" >/dev/null
+          jq -e 'length == 2 and .[0].baseRefOid == "b1" and .[0].statusCheckRollup[0].name == "Android CI" and .[0].statusCheckRollup[0].databaseId == 101 and .[1].number == 2 and (.[1].statusCheckRollup | length) == 0' <<< "$gql_prs" >/dev/null
 
           # Nested check-rollup contexts are paginated independently of the PR connection.
           cat > "$tmp/fake-bin/gh" <<'GH'
@@ -608,8 +628,8 @@ jobs:
           paginated_checks="$(PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub)"
           jq -e 'length == 1 and .[0].number == 11
             and (.[0].statusCheckRollup | length == 2)
-            and .[0].statusCheckRollup[0] == {name:"First check",status:"COMPLETED",conclusion:"SUCCESS",detailsUrl:"https://example.test/check-one"}
-            and .[0].statusCheckRollup[1] == {name:"Second check",status:"COMPLETED",conclusion:"SUCCESS",detailsUrl:"https://example.test/check-two"}' <<< "$paginated_checks" >/dev/null
+            and .[0].statusCheckRollup[0] == {databaseId:201,name:"First check",status:"COMPLETED",conclusion:"SUCCESS",detailsUrl:"https://example.test/check-one"}
+            and .[0].statusCheckRollup[1] == {databaseId:202,name:"Second check",status:"COMPLETED",conclusion:"SUCCESS",detailsUrl:"https://example.test/check-two"}' <<< "$paginated_checks" >/dev/null
           # A successful, empty terminal page is a valid empty inventory.
           cat > "$tmp/fake-bin/gh" <<'GH'
           #!/usr/bin/env bash
