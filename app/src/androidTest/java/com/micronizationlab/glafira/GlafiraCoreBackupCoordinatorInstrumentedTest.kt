@@ -110,8 +110,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 "Refusing to replace an existing backup fixture staging root."
             }
             // Publish external alias ownership before creating either staging or final root.
-            // A process death at any later point is therefore reclaimable without trusting
-            // an incomplete directory's internal fixture.owner marker.
+            // The external alias marker permits key ownership recovery after process death;
+            // the directory itself is reclaimed only when its internal owner marker is valid.
             registerFixtureKeyAlias(rollbackCipher.keyAlias, testRunId)
             check(fixtureStagingRoot.mkdir()) { "Could not exclusively create backup fixture staging root." }
             createdFixtureStagingRoot = true
@@ -637,9 +637,9 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             }
             if (preserve) return@forEach
 
-            // Each alias is reclaimed only from its own verified marker. The root remains
-            // until all alias markers are gone; the verified parent container owns even
-            // a staging directory whose internal fixture.owner was never written.
+            // Each alias is reclaimed only from its own verified marker. A fixture root
+            // without a valid internal owner marker is preserved for inspection, even when
+            // its parent container is test-owned.
             GlafiraRollbackSnapshotCipher(alias).deleteKey()
             if (fixtureType == "PORTABLE") {
                 roots.forEach { root ->
@@ -658,8 +658,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             }
         }
 
-        // Reclaim only canonical fixture roots inside the verified test-owned container.
-        // This also covers process death after mkdir() but before fixture.owner publication.
+        // Inspect canonical fixture roots inside the verified test-owned container.
+        // Roots left by a crash before fixture.owner publication are preserved for inspection.
         fixtureContainer.listFiles().orEmpty().forEach { root ->
             val stagingMatch = Regex("""\.glafira-backup-test-staging-([0-9a-f-]{36})""").matchEntire(root.name)
             val finalMatch = Regex("""glafira-backup-test-([0-9a-f-]{36})""").matchEntire(root.name)
@@ -673,8 +673,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             val rootOwner = fixtureRootOwnerMarker(root)
             val primaryAlias = "glafira_test_rollback_" + runId.replace("-", "")
             // Neither a final nor a staging root is reclaimed from its name alone.
-            // The owner record is created only after this process exclusively creates the
-            // directory; a crash before that publication leaves an ambiguous root to inspect.
+            // A crash before owner-record publication leaves an ambiguous root that this
+            // sweep deliberately preserves for manual inspection.
             if (!existsNoFollowOrFail(rootOwner.toPath())) return@forEach
             if (existsNoFollowOrFail(rootOwner.toPath()) && (
                 !Files.isRegularFile(rootOwner.toPath(), LinkOption.NOFOLLOW_LINKS) ||
