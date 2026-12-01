@@ -5,7 +5,11 @@ import android.content.ContextWrapper
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.io.File
+import java.nio.file.FileVisitResult
 import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
+import java.nio.file.attribute.BasicFileAttributes
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -38,11 +42,21 @@ class PendingDeliveryInstrumentedTest {
 
     @After
     fun tearDown() {
-        val journal = File(noBackup, "glafira-restore-journal")
-        if (Files.exists(journal.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
-            Files.delete(journal.toPath())
-        }
-        root.deleteRecursively()
+        val rootPath = root.toPath()
+        if (!Files.exists(rootPath, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return
+        // Do not follow a fixture journal symlink or assume the journal directory is empty.
+        Files.walkFileTree(rootPath, object : SimpleFileVisitor<Path>() {
+            override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                Files.delete(file)
+                return FileVisitResult.CONTINUE
+            }
+
+            override fun postVisitDirectory(dir: Path, error: java.io.IOException?): FileVisitResult {
+                if (error != null) throw error
+                Files.delete(dir)
+                return FileVisitResult.CONTINUE
+            }
+        })
     }
 
     @Test
