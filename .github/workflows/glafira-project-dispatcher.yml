@@ -97,6 +97,15 @@ jobs:
           set -euo pipefail
           repo="$1"
           gh_bin="${GLAFIRA_GH_BIN:-gh}"
+          redact_diagnostic() {
+            local source="$1"
+            local limit="${2:-512}"
+            # Read a bounded prefix, redact even truncated credential values, then cap output.
+            head -c 8192 "$source" 2>/dev/null |
+              tr '\n' ' ' |
+              sed -E 's/(gh[pousr]_[A-Za-z0-9_-]*|github_pat_[A-Za-z0-9_-]*|[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+[^[:space:]]*)/[REDACTED]/g' |
+              cut -c1-"$limit" || true
+          }
           query='query($endCursor: String) {
             repository(owner: "micronizationlab", name: "glafira-ai-hub") {
               pullRequests(first: 100, after: $endCursor, states: OPEN, orderBy: {field: CREATED_AT, direction: DESC}) {
@@ -168,8 +177,14 @@ jobs:
                       ]
                     }
                   ]' <<< "$pages" > "$projection_file" 2>"$projection_error"; then
-                    expected_total="$(jq -s -r '.[0].data.repository.pullRequests.totalCount' <<< "$pages")"
-                    expected_boundary="$(jq -s -c '.[0].data.repository.pullRequests.nodes[0].number // null' <<< "$pages")"
+                    if ! expected_total="$(jq -s -er '.[0].data.repository.pullRequests.totalCount | select(type == "number" and . >= 0 and . == floor)' <<< "$pages")"; then
+                      printf 'UNKNOWN: GraphQL inventory totalCount extraction failed; no boundary confirmation is available.\\n' >&2
+                      exit 1
+                    fi
+                    if ! expected_boundary="$(jq -s -c '.[0].data.repository.pullRequests.nodes[0].number // null' <<< "$pages")"; then
+                      printf 'UNKNOWN: GraphQL inventory boundary extraction failed; no boundary confirmation is available.\\n' >&2
+                      exit 1
+                    fi
                     if boundary="$("$gh_bin" api graphql -f query="$boundary_query" 2>"$boundary_error")"; then
                       boundary_validation_error="$tmp/boundary-validation-$attempt.log"
                       if jq -e --argjson total "$expected_total" --argjson boundary "$expected_boundary" '
