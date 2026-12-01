@@ -623,6 +623,23 @@ class GlafiraPortableSnapshotInstrumentedTest {
         )
     }
 
+    @Test fun fixturePreferencesRecoverPreparedSnapshotPublicationBeforeLoading() {
+        val file = (context as IsolatedSnapshotContext).fixturePreferenceFile("interrupted-transaction")
+        assertTrue(FixtureSharedPreferences(file).edit().putString("state", "committed").commit())
+
+        val parent = checkNotNull(file.parentFile)
+        val backup = File(parent, ".${file.name}.previous")
+        val journal = File(parent, ".${file.name}.transaction")
+        assertTrue(file.copyTo(backup).exists())
+        file.writeBytes(byteArrayOf(1, 2, 3))
+        journal.writeText("PREPARED\\nPRESENT")
+
+        val recovered = FixtureSharedPreferences(file)
+        assertEquals("committed", recovered.getString("state", null))
+        assertFalse("Recovery must clear its transaction record", journal.exists())
+        assertFalse("Recovery must clear its rollback image", backup.exists())
+    }
+
     @Test fun missingTablesAreRejectedBeforeAnyReplacement() {
         store.enqueue(task("unchanged"))
         val portable = GlafiraPortableCoreSnapshot(store)
