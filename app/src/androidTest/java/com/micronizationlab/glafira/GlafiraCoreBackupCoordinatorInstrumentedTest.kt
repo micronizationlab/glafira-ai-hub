@@ -672,10 +672,10 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             ) return@forEach
             val rootOwner = fixtureRootOwnerMarker(root)
             val primaryAlias = "glafira_test_rollback_" + runId.replace("-", "")
-            // A final published root is never reclaimed from its name alone. It must
-            // retain the exact per-root owner record; only staging roots can exist before
-            // that record is durably published.
-            if (finalMatch != null && !existsNoFollowOrFail(rootOwner.toPath())) return@forEach
+            // Neither a final nor a staging root is reclaimed from its name alone.
+            // The owner record is created only after this process exclusively creates the
+            // directory; a crash before that publication leaves an ambiguous root to inspect.
+            if (!existsNoFollowOrFail(rootOwner.toPath())) return@forEach
             if (existsNoFollowOrFail(rootOwner.toPath()) && (
                 !Files.isRegularFile(rootOwner.toPath(), LinkOption.NOFOLLOW_LINKS) ||
                     rootOwner.readText(Charsets.UTF_8) != "$runId\n$primaryAlias"
