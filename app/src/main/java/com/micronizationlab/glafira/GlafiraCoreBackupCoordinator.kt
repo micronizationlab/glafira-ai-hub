@@ -294,7 +294,13 @@ class GlafiraCoreBackupCoordinator internal constructor(
             val journalPath = journal.toPath()
             if (Files.exists(journalPath, LinkOption.NOFOLLOW_LINKS)) {
                 val entries = Files.newDirectoryStream(journalPath).use { stream -> stream.toList() }
-                val knownPreparationArtifacts = setOf("database.db", "files.glb", "$JOURNAL_MARKER.tmp")
+                val knownPreparationArtifacts = setOf(
+                "database.db",
+                "files.glb",
+                "$JOURNAL_MARKER.tmp",
+                "$COMMITTED_MARKER.tmp",
+                "$COMMITTED_MARKER.republish.tmp"
+            )
                 val onlyKnownRegularFiles = entries.all { entry ->
                     entry.fileName.toString() in knownPreparationArtifacts &&
                         !Files.isSymbolicLink(entry) &&
