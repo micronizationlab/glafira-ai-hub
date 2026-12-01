@@ -750,7 +750,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             val owner = fixtureRootOwnerMarker(root)
             if (Files.isSymbolicLink(owner.toPath()) ||
                 !Files.isRegularFile(owner.toPath(), LinkOption.NOFOLLOW_LINKS) ||
-                runCatching { owner.readText(Charsets.UTF_8) != "$runId\\n$expectedAlias" }.getOrDefault(true) ||
+                runCatching { owner.readText(Charsets.UTF_8) != "$runId\n$expectedAlias" }.getOrDefault(true) ||
                 !fixtureJournalDefinitelyAbsent(root)
             ) return@forEach
             deleteTreeWithoutFollowingLinks(rootPath)
