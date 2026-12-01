@@ -84,7 +84,7 @@ class GlafiraCoreBackupCoordinator internal constructor(
                 val hasEntries = Files.newDirectoryStream(journalPath).use { entries -> entries.iterator().hasNext() }
                 check(hasEntries) { "The rollback journal is empty; ordinary recovery can remove it safely." }
                 val originalKey = Files.readAttributes(
-                    journalPath, LinkOption.NOFOLLOW_LINKS.let { java.nio.file.attribute.BasicFileAttributes::class.java },
+                    journalPath, java.nio.file.attribute.BasicFileAttributes::class.java,
                     LinkOption.NOFOLLOW_LINKS
                 ).fileKey() ?: throw IOException("Markerless rollback journal identity is unavailable.")
                 val preserved = File(
