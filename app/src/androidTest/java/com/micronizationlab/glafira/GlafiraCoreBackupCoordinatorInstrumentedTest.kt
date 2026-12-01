@@ -487,7 +487,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     private fun deleteOwnedRollbackJournalWithoutFollowingLinks(
         journal: File,
         runId: String,
-        afterJournalDeletion: () -> Unit = {}
+        afterJournalDeletion: () -> Unit = {},
+        syncParentDirectory: (File) -> Unit = ::syncMarkerDirectory
     ) {
         check(fixtureLifetimeFileLock?.isValid == true) {
             "Rollback-journal cleanup requires the fixture lifetime lock."
@@ -506,7 +507,11 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         }
         check(Files.isDirectory(dataRoot, LinkOption.NOFOLLOW_LINKS))
         check(Files.isDirectory(fixtureRoot, LinkOption.NOFOLLOW_LINKS))
-        check(Files.isDirectory(expectedNoBackupRoot, LinkOption.NOFOLLOW_LINKS))
+        check(!Files.isSymbolicLink(expectedNoBackupRoot) &&
+            Files.isDirectory(expectedNoBackupRoot, LinkOption.NOFOLLOW_LINKS)
+        ) {
+            "Refusing to traverse a linked no-backup fixture parent."
+        }
         check(Files.isDirectory(expectedJournal, LinkOption.NOFOLLOW_LINKS)) {
             "Refusing to delete a missing or linked rollback journal."
         }
@@ -541,7 +546,9 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
 
                         val journalName = dataRoot.fileSystem.getPath("glafira-restore-journal")
                         noBackup.newDirectoryStream(journalName, LinkOption.NOFOLLOW_LINKS).use { journalDirectory ->
-                            val entries = journalDirectory.toList()
+                            // Stable ordering makes the no-partial-delete regression deterministic:
+                            // known entries sort before the unexpected-canary fixture entry.
+                            val entries = journalDirectory.toList().sortedBy { it.fileName.toString() }
                             val allowedNames = setOf(
                                 "restore.pending",
                                 "restore.pending.tmp",
@@ -570,7 +577,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 }
             }
         }
-        syncMarkerDirectory(expectedNoBackupRoot.toFile())
+        syncParentDirectory(expectedNoBackupRoot.toFile())
         afterJournalDeletion()
     }
 
@@ -745,6 +752,196 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
+    fun ownedJournalCleanupRejectsLinkedJournalBeforeKeyDeletion() {
+        val runId = testRunId
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
+        val outside = File(context.cacheDir, "journal-link-outside-$runId").apply { check(mkdir()) }
+        val allowedJournalEntry = File(outside, "restore.pending").apply {
+            writeText("GLAFIRA_RESTORE_ROLLBACK_V3")
+        }
+        val canary = File(context.cacheDir, "journal-link-outside-canary-$runId").apply { writeText("outside") }
+        var callbackRan = false
+        try {
+            writeRollbackOwnerMarker(runId)
+            Files.createSymbolicLink(journal.toPath(), outside.toPath())
+            val failure = assertThrows(IllegalStateException::class.java) {
+                deleteOwnedRollbackJournalWithoutFollowingLinks(journal, runId) { callbackRan = true }
+            }
+            assertEquals("Refusing to delete a missing or linked rollback journal.", failure.message)
+            assertFalse("Linked journal must be rejected before key deletion", callbackRan)
+            assertTrue("Journal symlink remains for inspection", Files.isSymbolicLink(journal.toPath()))
+            assertTrue("Allowed-looking target entry must survive", allowedJournalEntry.isFile)
+            assertEquals("outside", canary.readText())
+        } finally {
+            if (Files.isSymbolicLink(journal.toPath())) Files.delete(journal.toPath())
+            clearRollbackOwnerMarker(runId)
+            deleteTreeWithoutFollowingLinks(outside.toPath())
+            canary.delete()
+        }
+    }
+
+    @Test
+    fun ownedJournalCleanupRejectsLinkedExternalOwnerMarkerBeforeKeyDeletion() {
+        val runId = testRunId
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal").apply { check(mkdir()) }
+        File(journal, "restore.pending").writeText("GLAFIRA_RESTORE_ROLLBACK_V3")
+        val outside = File(context.cacheDir, "owner-marker-link-outside-$runId").apply {
+            writeText(runId, Charsets.UTF_8)
+        }
+        val ownerMarker = rollbackOwnerMarker()
+        var callbackRan = false
+        try {
+            Files.createSymbolicLink(ownerMarker.toPath(), outside.toPath())
+            val failure = assertThrows(IllegalStateException::class.java) {
+                deleteOwnedRollbackJournalWithoutFollowingLinks(journal, runId) { callbackRan = true }
+            }
+            assertEquals(
+                "Refusing to delete a rollback journal without an external owner marker.",
+                failure.message
+            )
+            assertFalse("Linked owner marker must be rejected before key deletion", callbackRan)
+            assertTrue("Rollback journal remains intact", File(journal, "restore.pending").isFile)
+            assertEquals("The symlink target contains a valid owner proof", runId, outside.readText())
+        } finally {
+            if (Files.isSymbolicLink(ownerMarker.toPath())) Files.delete(ownerMarker.toPath())
+            if (rollbackJournalPathPresent(journal)) deleteTreeWithoutFollowingLinks(journal.toPath())
+            outside.delete()
+        }
+    }
+
+    @Test
+    fun ownedJournalCleanupRecognizesDanglingJournalSymlinkAndPreservesProof() {
+        val runId = testRunId
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
+        val missingTarget = File(context.cacheDir, "missing-journal-target-$runId")
+        var callbackRan = false
+        writeRollbackOwnerMarker(runId)
+        try {
+            Files.createSymbolicLink(journal.toPath(), missingTarget.toPath())
+            assertFalse("File.exists must not see the dangling target", journal.exists())
+            assertTrue("NOFOLLOW path detection must see the link itself", rollbackJournalPathPresent(journal))
+            assertThrows(IllegalStateException::class.java) {
+                deleteOwnedRollbackJournalWithoutFollowingLinks(journal, runId) { callbackRan = true }
+            }
+            assertFalse("Dangling journal link must be rejected before key deletion", callbackRan)
+            assertTrue("Dangling journal link remains as evidence", Files.isSymbolicLink(journal.toPath()))
+            assertTrue("External owner proof remains", rollbackOwnerMarker().isFile)
+        } finally {
+            if (Files.isSymbolicLink(journal.toPath())) Files.delete(journal.toPath())
+            clearRollbackOwnerMarker(runId)
+        }
+    }
+
+    @Test
+    fun ownedJournalCleanupRejectsLinkedNoBackupParentBeforeKeyDeletion() {
+        val runId = testRunId
+        val noBackupRoot = context.noBackupFilesDir
+        val originalNoBackup = File(testRoot, "no-backup-original")
+        val journal = File(noBackupRoot, "glafira-restore-journal").apply { check(mkdir()) }
+        File(journal, "restore.pending").writeText("GLAFIRA_RESTORE_ROLLBACK_V3")
+        val outside = File(context.cacheDir, "no-backup-link-outside-$runId").apply { check(mkdir()) }
+        val outsideJournal = File(outside, "glafira-restore-journal").apply { check(mkdir()) }
+        File(outsideJournal, "restore.pending").writeText("GLAFIRA_RESTORE_ROLLBACK_V3")
+        File(outside, "glafira-backup-instrumentation-owner").writeText(runId, Charsets.UTF_8)
+        val canary = File(outside, "must-survive.txt").apply { writeText("outside") }
+        val source = File(context.cacheDir, "no-backup-link-key-source-$runId").apply { writeText("key-canary") }
+        val encrypted = File(context.cacheDir, "no-backup-link-key-$runId")
+        var callbackRan = false
+        try {
+            writeRollbackOwnerMarker(runId)
+            rollbackCipher.encrypt(source, encrypted)
+            assertTrue(rollbackCipher.keyExists())
+            check(noBackupRoot.renameTo(originalNoBackup))
+            Files.createSymbolicLink(noBackupRoot.toPath(), outside.toPath())
+            val failure = assertThrows(IllegalStateException::class.java) {
+                deleteOwnedRollbackJournalWithoutFollowingLinks(File(noBackupRoot, "glafira-restore-journal"), runId) {
+                    callbackRan = true
+                    rollbackCipher.deleteKey()
+                }
+            }
+            assertEquals("Refusing to traverse a linked no-backup fixture parent.", failure.message)
+            assertFalse("Linked no-backup parent must be rejected before key deletion", callbackRan)
+            assertTrue("Rollback key remains", rollbackCipher.keyExists())
+            assertTrue("Valid-looking journal target remains", File(outsideJournal, "restore.pending").isFile)
+            assertEquals("outside", canary.readText())
+        } finally {
+            if (Files.isSymbolicLink(noBackupRoot.toPath())) Files.delete(noBackupRoot.toPath())
+            if (originalNoBackup.exists() && !noBackupRoot.exists()) check(originalNoBackup.renameTo(noBackupRoot))
+            val restoredJournal = File(noBackupRoot, "glafira-restore-journal")
+            if (rollbackJournalPathPresent(restoredJournal)) deleteTreeWithoutFollowingLinks(restoredJournal.toPath())
+            rollbackCipher.deleteKey()
+            source.delete()
+            encrypted.delete()
+            clearRollbackOwnerMarker(runId)
+            deleteTreeWithoutFollowingLinks(outside.toPath())
+        }
+    }
+
+    @Test
+    fun ownedJournalCleanupKeepsExternalOwnerProofWhenKeyDeletionFails() = runBlocking {
+        val runId = testRunId
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
+        val source = File(context.cacheDir, "rollback-key-cleanup-source-$runId").apply { writeText("key-canary") }
+        val encrypted = File(context.cacheDir, "rollback-key-cleanup-encrypted-$runId")
+        val injected = IllegalStateException("injected rollback key deletion failure")
+        var parentSyncCompleted = false
+        try {
+            val caught = assertThrows(IllegalStateException::class.java) {
+                runBlocking {
+                    withOwnedRollbackKey(
+                        deleteKey = {
+                            assertTrue("The no-backup parent must be synced before key deletion", parentSyncCompleted)
+                            throw injected
+                        },
+                        syncParentDirectory = { directory ->
+                            syncMarkerDirectory(directory)
+                            parentSyncCompleted = true
+                        }
+                    ) {
+                        check(journal.mkdir())
+                        File(journal, "restore.pending").writeText("GLAFIRA_RESTORE_ROLLBACK_V3")
+                        rollbackCipher.encrypt(source, encrypted)
+                    }
+                }
+            }
+            assertTrue("The injected key-deletion failure must be the caught exception", caught === injected)
+            assertTrue("Parent-directory sync completed before the key-deletion callback", parentSyncCompleted)
+            assertFalse("Journal is removed before key deletion", rollbackJournalPathPresent(journal))
+            assertTrue("External owner proof remains so key cleanup can be retried", rollbackOwnerMarker().isFile)
+            assertTrue("Rollback key remains after injected deletion failure", rollbackCipher.keyExists())
+        } finally {
+            if (Files.isSymbolicLink(journal.toPath())) Files.deleteIfExists(journal.toPath())
+            else if (rollbackJournalPathPresent(journal)) deleteTreeWithoutFollowingLinks(journal.toPath())
+            rollbackCipher.deleteKey()
+            source.delete()
+            encrypted.delete()
+            clearRollbackOwnerMarker(runId)
+        }
+    }
+
+    @Test
+    fun ownedJournalCleanupRejectsUnexpectedEntryBeforeDeletingAnything() {
+        val runId = testRunId
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal").apply { check(mkdir()) }
+        val database = File(journal, "database.db").apply { writeText("encrypted-fixture-placeholder") }
+        val canary = File(journal, "unexpected-canary.txt").apply { writeText("must-survive") }
+        var callbackRan = false
+        writeRollbackOwnerMarker(runId)
+        try {
+            assertThrows(IllegalStateException::class.java) {
+                deleteOwnedRollbackJournalWithoutFollowingLinks(journal, runId) { callbackRan = true }
+            }
+            assertFalse("Unexpected content must block key deletion", callbackRan)
+            assertTrue("Known rollback data remains intact", database.isFile)
+            assertEquals("must-survive", canary.readText())
+            assertTrue("Journal remains when its content is unexpected", rollbackJournalPathPresent(journal))
+        } finally {
+            if (rollbackJournalPathPresent(journal)) deleteTreeWithoutFollowingLinks(journal.toPath())
+            clearRollbackOwnerMarker(runId)
+        }
+    }
+
+    @Test
     fun failedExclusiveMkdirNeverDeletesPreexistingFixtureLookingDirectory() {
         val runId = UUID.randomUUID().toString()
         val existing = File(appContext.cacheDir, "glafira-backup-test-" + runId)
@@ -828,7 +1025,11 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         }
     }
 
-    private suspend fun <T> withOwnedRollbackKey(block: suspend () -> T): T {
+    private suspend fun <T> withOwnedRollbackKey(
+        deleteKey: () -> Unit = ::deleteFixtureRollbackKey,
+        syncParentDirectory: (File) -> Unit = ::syncMarkerDirectory,
+        block: suspend () -> T
+    ): T {
         assertNoActiveCoreWork()
         val runId = testRunId
         var markerPublished = false
@@ -860,9 +1061,14 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                     )
                                 }
                                 if (rollbackJournalPathPresent(journal)) {
-                                    deleteOwnedRollbackJournalWithoutFollowingLinks(journal, runId) {
-                                        if (rollbackKeyExists()) deleteFixtureRollbackKey()
-                                    }
+                                    deleteOwnedRollbackJournalWithoutFollowingLinks(
+                                        journal,
+                                        runId,
+                                        afterJournalDeletion = {
+                                            if (rollbackKeyExists()) deleteKey()
+                                        },
+                                        syncParentDirectory = syncParentDirectory
+                                    )
                                 } else {
                                     check(!rollbackKeyExists()) {
                                         "A fixture owner marker without its journal cannot authorize deletion of its fixture key."
@@ -882,7 +1088,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         archive: File,
         passphrase: CharArray
     ): BackupVerification = withOwnedRollbackKey { coordinator.restore(archive, passphrase) }
-    private suspend fun <T> withOwnedRestoreJournal(block: suspend () -> T): T = withOwnedRollbackKey(block)
+    private suspend fun <T> withOwnedRestoreJournal(block: suspend () -> T): T =
+        withOwnedRollbackKey(block = block)
     private fun deleteFixtureRollbackKey() {
         rollbackCipher.deleteKey()
     }
@@ -1364,26 +1571,60 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
 
         try {
             val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
-            check(journal.mkdirs())
-            val sentinel = File(journal, "must-survive-pre-rollback-validation")
-            sentinel.writeText("pre-rollback-sentinel", Charsets.UTF_8)
+            check(!Files.exists(journal.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                "Refusing to replace an existing rollback journal."
+            }
+            Files.createDirectory(journal.toPath())
             withOwnedRestoreJournal {
-                try {
-                    val failure = assertThrows(IllegalArgumentException::class.java) {
-                        runBlocking { isolatedCoordinator().restore(archive, passphrase) }
-                    }
-                    assertEquals("Неполный набор таблиц Core.", failure.message)
-                    assertEquals("must-survive-invalid-snapshot", store.getTask("must-survive-invalid-snapshot")?.taskId)
-                    assertFalse(File(journal, "restore.pending").exists())
-                    assertTrue("Validation must reject before prepareRollback can clear the journal directory.", sentinel.isFile)
-                    assertEquals("pre-rollback-sentinel", sentinel.readText(Charsets.UTF_8))
-                } finally {
-                    // This sentinel journal is deliberately test-created and has no rollback
-                    // ownership record. Remove only our sentinel and then its empty directory
-                    // before withOwnedRestoreJournal performs installation-key cleanup.
-                    if (sentinel.exists()) check(sentinel.delete())
-                    if (journal.exists() && journal.list().orEmpty().isEmpty()) {
-                        check(journal.delete()) { "Could not remove the empty test sentinel journal." }
+                val fixtureDirectory = openSecureDirectory(testRoot.toPath())
+                fixtureDirectory.use { fixture ->
+                    val noBackupName = testRoot.toPath().fileSystem.getPath("no-backup")
+                    fixture.newDirectoryStream(noBackupName, LinkOption.NOFOLLOW_LINKS).use { noBackupDirectory ->
+                        val journalName = testRoot.toPath().fileSystem.getPath("glafira-restore-journal")
+                        noBackupDirectory.newDirectoryStream(journalName, LinkOption.NOFOLLOW_LINKS).use { journalDirectory ->
+                            val sentinelName = testRoot.toPath().fileSystem.getPath("must-survive-pre-rollback-validation")
+                            val sentinelChannel = journalDirectory.newByteChannel(
+                                sentinelName,
+                                setOf<OpenOption>(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)
+                            )
+                            Channels.newOutputStream(sentinelChannel).use {
+                                it.write("pre-rollback-sentinel".toByteArray(Charsets.UTF_8))
+                            }
+                            try {
+                                val failure = assertThrows(IllegalArgumentException::class.java) {
+                                    runBlocking { isolatedCoordinator().restore(archive, passphrase) }
+                                }
+                                assertEquals("Неполный набор таблиц Core.", failure.message)
+                                assertEquals("must-survive-invalid-snapshot", store.getTask("must-survive-invalid-snapshot")?.taskId)
+                                val sentinelAttributes = journalDirectory
+                                    .getFileAttributeView(sentinelName, BasicFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS)
+                                    ?.readAttributes()
+                                assertTrue(
+                                    "Validation must reject before prepareRollback can clear the journal directory.",
+                                    sentinelAttributes != null &&
+                                        sentinelAttributes.isRegularFile &&
+                                        !sentinelAttributes.isSymbolicLink
+                                )
+                                val readChannel = journalDirectory.newByteChannel(
+                                    sentinelName,
+                                    setOf<OpenOption>(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
+                                )
+                                val sentinelValue = Channels.newInputStream(readChannel)
+                                    .bufferedReader(Charsets.UTF_8).use { it.readText() }
+                                assertEquals("pre-rollback-sentinel", sentinelValue)
+                            } finally {
+                                val currentAttributes = journalDirectory
+                                    .getFileAttributeView(sentinelName, BasicFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS)
+                                    ?.readAttributes()
+                                if (currentAttributes?.isRegularFile == true && !currentAttributes.isSymbolicLink) {
+                                    journalDirectory.deleteFile(sentinelName)
+                                }
+                                check(!journalDirectory.iterator().hasNext()) {
+                                    "Sentinel journal unexpectedly contains other entries."
+                                }
+                            }
+                        }
+                        noBackupDirectory.deleteDirectory(journalName)
                     }
                 }
             }
