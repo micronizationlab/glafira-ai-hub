@@ -63,6 +63,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         var failCommittedMarkerSyncCount = 0
         var committedMarkerSyncCalls = 0
         var committedMarkerSyncCompletedCalls = 0
+        var committedMarkerSyncCompletedCallsAtCleanup = 0
         var committedCleanupCalls = 0
         override suspend fun <T> withPaused(block: () -> T): T {
             pauseCount++
@@ -77,6 +78,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             }
         }
         override fun beforeCommittedJournalCleanup() {
+            committedMarkerSyncCompletedCallsAtCleanup = committedMarkerSyncCompletedCalls
             committedCleanupCalls++
             if (failCommittedCleanupOnce || failCommittedCleanupCount > 0) {
                 failCommittedCleanupOnce = false
@@ -1859,6 +1861,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             withOwnedRollbackKey {
                 fixtureRuntimeHooks.committedMarkerSyncCalls = 0
                 fixtureRuntimeHooks.committedMarkerSyncCompletedCalls = 0
+                fixtureRuntimeHooks.committedMarkerSyncCompletedCallsAtCleanup = 0
                 fixtureRuntimeHooks.failCommittedMarkerSyncCount = 2
                 assertThrows(IOException::class.java) {
                     runBlocking { coordinator.restore(archive, passphrase) }
@@ -1871,8 +1874,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 assertTrue("Rollback evidence remains until a later re-sync", File(journal, "database.db").isFile)
                 fixtureRuntimeHooks.failCommittedMarkerSyncCount = 0
                 isolatedCoordinator().recover(passphrase)
-                assertTrue("Later recovery completes the real marker-directory fsync",
-                    fixtureRuntimeHooks.committedMarkerSyncCompletedCalls > 0)
+                assertTrue("Recovery completes the marker-directory fsync before cleanup begins",
+                    fixtureRuntimeHooks.committedMarkerSyncCompletedCallsAtCleanup > 0)
                 assertFalse("Later recovery removes the committed journal", journal.exists())
                 assertEquals("The archive task is restored only after a successful re-sync",
                     GlafiraTaskState.WAITING_FOR_OWNER, store.getTask(taskId)?.state)
