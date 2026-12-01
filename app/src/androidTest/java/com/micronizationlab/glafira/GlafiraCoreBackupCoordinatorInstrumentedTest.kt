@@ -801,6 +801,47 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
+    fun replacedJournalDirectoryIsPreservedBeforeKeyDeletion() = runBlocking {
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
+        val movedOriginal = File(context.noBackupFilesDir, "glafira-restore-journal-original-$testRunId")
+        val source = File(context.cacheDir, "rollback-replaced-journal-source-$testRunId").apply { writeText("source") }
+        val encrypted = File(context.cacheDir, "rollback-replaced-journal-encrypted-$testRunId")
+        try {
+            val failure = assertThrows(IllegalStateException::class.java) {
+                runBlocking {
+                    withOwnedRollbackKey(
+                        beforeJournalPathValidation = {
+                            check(journal.renameTo(movedOriginal))
+                            check(journal.mkdir())
+                            File(journal, "restore.pending").writeText("replacement-canary")
+                        }
+                    ) {
+                        check(journal.mkdir())
+                        File(journal, "restore.pending").writeText("original-journal")
+                        rollbackCipher.encrypt(source, encrypted)
+                    }
+                }
+            }
+            assertTrue("Replacement journal identity is rejected", failure.message.orEmpty().contains("replaced before sync"))
+            assertEquals("replacement-canary", File(journal, "restore.pending").readText())
+            assertTrue("Rollback key remains available after replacement detection", rollbackKeyExists())
+            assertTrue("Owner proof remains available after replacement detection", rollbackOwnerMarker().isFile)
+        } finally {
+            if (journal.exists() && !Files.isSymbolicLink(journal.toPath())) {
+                deleteTreeWithoutFollowingLinks(journal.toPath())
+            }
+            if (movedOriginal.exists()) {
+                check(!journal.exists())
+                Files.move(movedOriginal.toPath(), journal.toPath(), StandardCopyOption.ATOMIC_MOVE)
+            }
+            withOwnedRollbackKey { }
+            if (movedOriginal.exists()) deleteTreeWithoutFollowingLinks(movedOriginal.toPath())
+            source.delete()
+            encrypted.delete()
+        }
+    }
+
+    @Test
     fun failedKeyDeletionCanBeRetriedUsingThePreservedOwnerProof() = runBlocking {
         val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
         val source = File(context.cacheDir, "rollback-key-retry-source-$testRunId").apply { writeText("key-canary") }
@@ -948,6 +989,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
 
     private suspend fun <T> withOwnedRollbackKey(
         deleteKey: () -> Unit = ::deleteFixtureRollbackKey,
+        beforeJournalPathValidation: () -> Unit = {},
         syncParentDirectory: (File) -> Unit = ::syncMarkerDirectory,
         block: suspend () -> T
     ): T {
@@ -999,6 +1041,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                         afterJournalDeletion = {
                                             if (rollbackKeyExists()) deleteKey()
                                         },
+                                        beforeJournalPathValidation = beforeJournalPathValidation,
                                         syncParentDirectory = syncParentDirectory
                                     )
                                 } else if (rollbackKeyExists()) {
