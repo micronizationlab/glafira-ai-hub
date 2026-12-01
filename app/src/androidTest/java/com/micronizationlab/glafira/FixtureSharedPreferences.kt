@@ -273,6 +273,7 @@ internal class FixtureSharedPreferences(
                 "Fixture preferences parent is not a safe directory."
             }
         }
+        recoverInterruptedPublication(parent)
         loadSnapshot()
     }
 
@@ -368,6 +369,61 @@ internal class FixtureSharedPreferences(
         synchronized(lock) { listeners -= listener }
     }
 
+    private fun transactionFile(parent: File): File = File(parent, ".${file.name}.transaction")
+    private fun backupFile(parent: File): File = File(parent, ".${file.name}.previous")
+
+    private fun publishTransactionRecord(parent: File, state: String, previousExists: Boolean) {
+        check(state == "PREPARED" || state == "PUBLISHED")
+        val journal = transactionFile(parent)
+        val temporary = File(parent, ".${journal.name}.${UUID.randomUUID()}.tmp")
+        FileOutputStream(temporary, false).use { output ->
+            output.write("$state\\n${if (previousExists) "PRESENT" else "ABSENT"}".toByteArray(Charsets.UTF_8))
+            output.fd.sync()
+        }
+        try {
+            Files.move(temporary.toPath(), journal.toPath(),
+                StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            syncDirectoryOnDisk(parent)
+        } finally {
+            Files.deleteIfExists(temporary.toPath())
+        }
+    }
+
+    /** Recover a publication interrupted between the durable PREPARED and PUBLISHED records. */
+    private fun recoverInterruptedPublication(parent: File) {
+        val journal = transactionFile(parent)
+        if (!Files.exists(journal.toPath(), LinkOption.NOFOLLOW_LINKS)) return
+        check(Files.isRegularFile(journal.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+            !Files.isSymbolicLink(journal.toPath())) {
+            "Fixture preferences transaction record is not a regular file."
+        }
+        val fields = journal.readLines(Charsets.UTF_8)
+        check(fields.size == 2 && fields[0] in setOf("PREPARED", "PUBLISHED") &&
+            fields[1] in setOf("PRESENT", "ABSENT")) {
+            "Fixture preferences transaction record is malformed."
+        }
+        val backup = backupFile(parent)
+        if (fields[0] == "PREPARED") {
+            if (fields[1] == "PRESENT") {
+                check(Files.isRegularFile(backup.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+                    !Files.isSymbolicLink(backup.toPath())) {
+                    "Previous fixture preferences snapshot is missing during transaction recovery."
+                }
+                Files.move(backup.toPath(), file.toPath(),
+                    StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            } else {
+                Files.deleteIfExists(file.toPath())
+            }
+            syncDirectoryOnDisk(parent)
+        } else {
+            Files.deleteIfExists(backup.toPath())
+        }
+        check(Files.deleteIfExists(journal.toPath()) || !Files.exists(journal.toPath())) {
+            "Could not clear recovered fixture preferences transaction."
+        }
+        syncDirectoryOnDisk(parent)
+    }
+
     private fun persistSnapshot(snapshot: Map<String, Any>): Boolean {
         if (snapshot.size > MAX_FIXTURE_PREFERENCE_ENTRIES ||
             snapshot.values.any { value ->
@@ -376,28 +432,35 @@ internal class FixtureSharedPreferences(
         ) return false
         val parent = file.parentFile ?: return false
         val temporary = File(parent, ".${file.name}.${UUID.randomUUID()}.tmp")
-        val previousSnapshot = try {
-            if (Files.exists(file.toPath(), LinkOption.NOFOLLOW_LINKS)) {
-                check(Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS) &&
-                    !Files.isSymbolicLink(file.toPath())
-                ) { "Fixture preferences snapshot is not a regular file." }
-                Files.readAllBytes(file.toPath())
-            } else {
-                null
-            }
-        } catch (_: Exception) {
-            return false
-        }
-        var replacementPublished = false
+        val backup = backupFile(parent)
+        val journal = transactionFile(parent)
+        var transactionPrepared = false
         return try {
             verifyFixturePathAncestors(file.toPath())
-            check(!Files.exists(temporary.toPath(), LinkOption.NOFOLLOW_LINKS))
             check(parent.isDirectory && !Files.isSymbolicLink(parent.toPath())) {
                 "Fixture preferences directory is not a safe directory."
             }
+            check(!Files.exists(journal.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+                !Files.exists(backup.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                "An earlier fixture preferences transaction requires recovery."
+            }
+            val previousExists = Files.exists(file.toPath(), LinkOption.NOFOLLOW_LINKS)
+            if (previousExists) {
+                check(Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+                    !Files.isSymbolicLink(file.toPath())) {
+                    "Fixture preferences snapshot is not a regular file."
+                }
+                Files.copy(file.toPath(), backup.toPath())
+                FileOutputStream(backup, true).use { it.fd.sync() }
+            }
+            // Persist the rollback image and its directory entry before publishing PREPARED.
+            if (previousExists) syncDirectoryOnDisk(parent)
+            publishTransactionRecord(parent, "PREPARED", previousExists)
+            transactionPrepared = true
+
             FileOutputStream(temporary, false).use { stream ->
                 val output = DataOutputStream(stream)
-                output.writeInt(0x474C4650) // GLFP
+                output.writeInt(0x474C4650)
                 output.writeInt(snapshot.size)
                 snapshot.forEach { (key, value) ->
                     output.writeUTF(key)
@@ -419,46 +482,19 @@ internal class FixtureSharedPreferences(
                 output.flush()
                 stream.fd.sync()
             }
-            Files.move(
-                temporary.toPath(),
-                file.toPath(),
-                StandardCopyOption.ATOMIC_MOVE,
-                StandardCopyOption.REPLACE_EXISTING
-            )
-            replacementPublished = true
+            Files.move(temporary.toPath(), file.toPath(),
+                StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
             syncDirectory(parent)
+            publishTransactionRecord(parent, "PUBLISHED", previousExists)
+            Files.deleteIfExists(backup.toPath())
+            Files.deleteIfExists(journal.toPath())
+            syncDirectoryOnDisk(parent)
             true
-        } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
-            // Do not fall back to a non-atomic replacement: it cannot preserve the
-            // last committed snapshot if the process is interrupted during publication.
-            false
         } catch (_: Exception) {
-            if (replacementPublished) {
-                // A directory-sync failure happens after the rename. Restore the exact
-                // previous snapshot before reporting failure, so a reopened reader cannot
-                // observe values that commit() rejected.
-                runCatching {
-                    if (previousSnapshot == null) {
-                        Files.deleteIfExists(file.toPath())
-                    } else {
-                        val rollback = File(parent, ".${file.name}.${UUID.randomUUID()}.rollback")
-                        try {
-                            FileOutputStream(rollback, false).use { output ->
-                                output.write(previousSnapshot)
-                                output.fd.sync()
-                            }
-                            Files.move(
-                                rollback.toPath(),
-                                file.toPath(),
-                                StandardCopyOption.ATOMIC_MOVE,
-                                StandardCopyOption.REPLACE_EXISTING
-                            )
-                        } finally {
-                            Files.deleteIfExists(rollback.toPath())
-                        }
-                    }
-                    syncDirectoryOnDisk(parent)
-                }
+            if (transactionPrepared) {
+                // If immediate rollback itself fails, PREPARED remains durable and the
+                // constructor will complete recovery before exposing values to readers.
+                runCatching { recoverInterruptedPublication(parent) }
             }
             false
         } finally {
