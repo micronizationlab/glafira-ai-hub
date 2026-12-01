@@ -464,25 +464,32 @@ jobs:
                 exit 2
               fi
               count="$(jq '.workflow_runs | length' <<< "$response")"
+              total_count="$(jq -r '.total_count // -1' <<< "$response")"
+              if [[ ! "$total_count" =~ ^[0-9]+$ ]]; then
+                echo "UNKNOWN: targeted Actions history total_count is missing or invalid for shared head $head_sha." >&2
+                exit 2
+              fi
+              if [[ "$total_count" -gt 1000 ]]; then
+                echo "UNKNOWN: shared head $head_sha has $total_count Actions runs; GitHub's 1,000-result cap prevents proving complete history." >&2
+                exit 2
+              fi
               pr_group="$(jq -c '.prs' <<< "$head_group")"
               project_runs_for_pr_group "$pr_group" <<< "$response" >> "$tmp"
+              collected=$(((page - 1) * 100 + count))
               if [[ "$count" -lt 100 ]]; then
+                if [[ "$total_count" -gt "$collected" ]]; then
+                  echo "UNKNOWN: targeted Actions history for shared head $head_sha ended before total_count was satisfied." >&2
+                  exit 2
+                fi
                 targeted_complete=true
                 break
               fi
               if [[ "$page" -eq 10 ]]; then
-                total_count="$(jq -r '.total_count // -1' <<< "$response")"
-                if [[ ! "$total_count" =~ ^[0-9]+$ ]]; then
-                  echo "UNKNOWN: targeted Actions history total_count is missing or invalid for shared head $head_sha." >&2
+                if [[ "$total_count" -gt "$collected" ]]; then
+                  echo "UNKNOWN: shared head $head_sha exceeds the provable 1,000-run Actions history window." >&2
                   exit 2
                 fi
-                if [[ "$total_count" -gt 1000 ]]; then
-                  echo "UNKNOWN: shared head $head_sha has $total_count Actions runs; GitHub's 1,000-result cap prevents proving complete history." >&2
-                  exit 2
-                fi
-                if [[ "$total_count" -eq 1000 ]]; then
-                  targeted_complete=true
-                fi
+                targeted_complete=true
               fi
             done
             if [[ "$targeted_complete" != true ]]; then
