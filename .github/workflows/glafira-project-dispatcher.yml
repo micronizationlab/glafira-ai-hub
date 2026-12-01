@@ -523,7 +523,7 @@ jobs:
             echo "|---:|---|---|---|:---:|"
             cat "$rendered"
             echo ""
-            echo "Policy: GraphQL cursor pagination is authoritative; REST offset fallback is disabled. Fallback Actions runs require exact PR number, head SHA, and non-empty current base SHA. `NO MATCHING RUN FOR EXACT PR/HEAD/BASE` is UNKNOWN, not a pass; fallback history is bounded to the newest 1,000 runs. Skipped, cancelled, queued, partial or unknown states are not acceptance passes."
+            echo "Policy: GraphQL cursor pagination is authoritative; REST offset fallback is disabled. Fallback Actions runs require exact PR number, head SHA, and non-empty current base SHA. \`NO MATCHING RUN FOR EXACT PR/HEAD/BASE\` is UNKNOWN, not a pass; fallback history is bounded to the newest 1,000 runs. Skipped, cancelled, queued, partial or unknown states are not acceptance passes."
           } >> "$summary"
 
           REPORT
@@ -887,7 +887,7 @@ jobs:
           else
             [[ "$?" -eq 1 ]]
           fi
-          grep -Fq "cannot open second PR snapshot" "$tmp/local-open-error.log"
+          grep -Fq "cannot create second PR snapshot" "$tmp/local-open-error.log"
           # Exercise the production report entry point, not only its summary writer.
           cat > "$tmp/fake-bin/gh" <<'GH_INITIAL_FAIL'
           #!/usr/bin/env bash
@@ -1007,6 +1007,35 @@ jobs:
           grep -Fq 'HEAD-ONLY / BASE NOT VERIFIED: Android CI: COMPLETED/SUCCESS' "$tmp/rollup-only-report.md"
           [[ ! -s "$tmp/rollup-history-calls.log" ]]
           echo "dispatcher usable-rollup fallback suppression: PASS"
+          : > "$tmp/dash-comparator-fetch.log"
+          if FETCH_CALL_LOG="$tmp/dash-comparator-fetch.log" bash "$reconcile" "$tmp/large-prs.json" "$tmp/dash-comparator-latest.json" "$tmp/fetch-same-prs.sh" -- "$tmp/large-prs.json" 2>"$tmp/dash-comparator.err"; then
+            echo "option-like comparator path was incorrectly accepted" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          grep -Fq "comparator is missing, unreadable or invalid" "$tmp/dash-comparator.err"
+          [[ ! -s "$tmp/dash-comparator-fetch.log" ]]
+
+          : > "$tmp/stdin-destination-fetch.log"
+          if FETCH_CALL_LOG="$tmp/stdin-destination-fetch.log" bash "$reconcile" "$tmp/large-prs.json" - "$tmp/fetch-same-prs.sh" "$comparator" "$tmp/large-prs.json" 2>"$tmp/stdin-destination.err"; then
+            echo "stdin marker was incorrectly accepted as the output snapshot" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          grep -Fq "destination must be a file path" "$tmp/stdin-destination.err"
+          [[ ! -s "$tmp/stdin-destination-fetch.log" ]]
+
+          mkfifo "$tmp/latest-fifo"
+          : > "$tmp/fifo-destination-fetch.log"
+          if FETCH_CALL_LOG="$tmp/fifo-destination-fetch.log" bash "$reconcile" "$tmp/large-prs.json" "$tmp/latest-fifo" "$tmp/fetch-same-prs.sh" "$comparator" "$tmp/large-prs.json" 2>"$tmp/fifo-destination.err"; then
+            echo "FIFO snapshot destination was incorrectly accepted" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          grep -Fq "destination already exists" "$tmp/fifo-destination.err"
+          [[ ! -s "$tmp/fifo-destination-fetch.log" ]]
+          [[ -p "$tmp/latest-fifo" ]]
+
           echo "dispatcher fail-closed integration: production initial-fetch and reconciliation failures return UNKNOWN with no table; post-history refresh prevents stale-head success: PASS"
           echo "dispatcher exact-match, newest-run, metadata, Markdown, pagination, null-association and history-cap fixtures: PASS"
           TEST
