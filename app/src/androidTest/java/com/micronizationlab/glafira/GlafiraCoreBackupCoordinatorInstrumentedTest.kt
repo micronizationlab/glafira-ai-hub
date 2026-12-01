@@ -2397,4 +2397,81 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         }
     }
 
+
+    @Test
+    fun restorePreflightRejectsJournalRootSymlinkBeforeOpeningSelectedArchive() = runBlocking {
+        val passphrase = "GLAFIRA-journal-root-symlink-2026".toCharArray()
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
+        val target = File(context.cacheDir, "journal-root-symlink-target-$testRunId").apply { check(mkdir()) }
+        val missingArchive = File(context.cacheDir, "archive-must-not-be-opened-$testRunId.glb")
+        try {
+            android.system.Os.symlink(target.absolutePath, journal.absolutePath)
+            val failure = runCatching {
+                isolatedCoordinator().restore(missingArchive, passphrase)
+            }.exceptionOrNull()
+            assertTrue("The journal root is rejected before the missing archive is inspected: $failure",
+                failure is IOException && failure.message?.contains("символической ссылкой") == true)
+            assertTrue("The symlink target remains untouched", target.isDirectory)
+        } finally {
+            if (Files.isSymbolicLink(journal.toPath())) Files.delete(journal.toPath())
+            target.deleteRecursively()
+            passphrase.fill('\u0000')
+        }
+    }
+
+    @Test
+    fun recoveryRejectsUnexpectedReservedSnapshotEntryBeforeApplyingRollbackArchive() = runBlocking {
+        val passphrase = "GLAFIRA-recovery-reserved-snapshot-2026".toCharArray()
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
+        val snapshotDirectory = File(context.filesDir, ".glafira-core-snapshot")
+        val unexpected = File(snapshotDirectory, "unowned-recovery-sibling.bin")
+        val liveFile = File(context.filesDir, "recovery-live-state.txt")
+        val owner = File(context.noBackupFilesDir, "glafira-recovery-reserved-snapshot-owner")
+        val runId = testRunId
+        var ownsFixture = false
+        try {
+            withFixtureLocks {
+                assertFalse(journal.exists())
+                assertFalse(rollbackCipher.keyExists())
+                assertFalse(snapshotDirectory.exists())
+                liveFile.writeText("before-rollback-marker", Charsets.UTF_8)
+                writeRollbackOwnerMarker(runId)
+                owner.writeText(runId, Charsets.UTF_8)
+                ownsFixture = true
+                isolatedCoordinator().prepareRollback(passphrase)
+                liveFile.writeText("mutated-after-rollback-marker", Charsets.UTF_8)
+                check(snapshotDirectory.mkdir())
+                unexpected.writeText("unowned-data", Charsets.UTF_8)
+            }
+            val failure = runCatching { isolatedCoordinator().recover(passphrase) }.exceptionOrNull()
+            assertTrue("Recovery rejects reserved-directory extras before applying the rollback archive: $failure",
+                failure is IOException && failure.message?.contains("посторонние данные") == true)
+            assertTrue("The recovery journal remains available for a safe retry", journal.isDirectory)
+            assertEquals("mutated-after-rollback-marker", liveFile.readText(Charsets.UTF_8))
+            assertEquals("unowned-data", unexpected.readText(Charsets.UTF_8))
+        } finally {
+            withFixtureLocks {
+                if (ownsFixture && owner.isFile && owner.readText(Charsets.UTF_8) == runId) {
+                    if (journal.exists()) {
+                        val allowed = setOf("database.db", "files.glb", "restore.pending", "restore.committed")
+                        val entries = journal.list()?.toSet() ?: emptySet()
+                        check(entries.all { it in allowed }) { "Preserving unexpected rollback journal entries: $entries" }
+                        entries.forEach { name ->
+                            val artifact = File(journal, name)
+                            check(artifact.isFile && !Files.isSymbolicLink(artifact.toPath()))
+                            check(artifact.delete())
+                        }
+                        check(journal.delete())
+                    }
+                    if (rollbackCipher.keyExists()) deleteFixtureRollbackKey()
+                    clearRollbackOwnerMarker(runId)
+                    check(owner.delete())
+                }
+                if (snapshotDirectory.exists()) check(snapshotDirectory.deleteRecursively())
+                liveFile.delete()
+            }
+            passphrase.fill('\u0000')
+        }
+    }
+
 }
