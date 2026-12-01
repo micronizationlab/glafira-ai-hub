@@ -884,9 +884,9 @@ A subsequent independent review against head `edc6edf4692eda8de2e30db40c5faad24c
 
 ### W06 post-merge verification — PR #795
 
-| PR | Tested head | Merge commit | Main head | Exact-head evidence |
-|---|---|---|---|---|
-| #795 | `85ac0c0ba7b53a78e61de35afac81756c9458578` | `fa4dd61c766b57d750bc5f08a10355866a9330c6` | `fa4dd61c766b57d750bc5f08a10355866a9330c6` | Dispatcher run `46062970039` / job `140721410556`: SUCCESS; 5,000-PR, jq exit 1/42 and second-fetch failure fixtures passed, no `Argument list too long`; Security `46062970215` / job `140721410495`, Java Format `46062970078` / job `140721411730`, Change-aware CI `46062971895` including emulator `140721510329` — all SUCCESS |
+| PR | Tested base | Tested head | Merge commit | Main head | Exact-head evidence | Post-merge Main checks |
+|---|---|---|---|---|---|---|
+| #795 | `532c8051b87b13fc994706999d2deec8db9cd2be` | `85ac0c0ba7b53a78e61de35afac81756c9458578` | `fa4dd61c766b57d750bc5f08a10355866a9330c6` | `fa4dd61c766b57d750bc5f08a10355866a9330c6` | Dispatcher run `46062970039` / job `140721410556`: SUCCESS; 5,000-PR, jq exit 1/42 and second-fetch failure fixtures passed, no `Argument list too long`; Security `46062970215` / job `140721410495`, Java Format `46062970078` / job `140721411730`, Change-aware CI `46062971895` including emulator `140721510329` — all SUCCESS | UNVERIFIED: no distinct Main-SHA workflow run IDs are recorded here; exact-head PR checks are not post-merge evidence |
 
 - The Main tree at merge commit `fa4dd61c766b57d750bc5f08a10355866a9330c6` is identical to the tested PR #795 head tree `c1e454397a1bf77c65206949520cd1df2ee034b0`.
 - PR #795 merged the original false-green root-cause fix. W06 remains `IN_PROGRESS`; this is not the final W06 acceptance event.
