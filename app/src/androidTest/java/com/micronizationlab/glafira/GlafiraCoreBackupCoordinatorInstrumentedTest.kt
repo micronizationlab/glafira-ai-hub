@@ -1535,6 +1535,9 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                     run {
                         if (owner.exists()) {
                             val previous = owner.readText(Charsets.UTF_8)
+                            check(runCatching { UUID.fromString(previous).toString() == previous }.getOrDefault(false)) {
+                                "Previous V3 fixture owner record is malformed; preserving it."
+                            }
                             // A crash-left recovery journal is preserved for explicit recovery;
                             // test setup must not recursively erase it by pathname.
                             check(!journal.exists()) {
@@ -1542,6 +1545,13 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                             }
                             check(!rollbackKeyExists()) {
                                 "Refusing to delete a rollback key without its completed journal cleanup."
+                            }
+                            val rollbackOwner = rollbackOwnerMarker()
+                            if (rollbackOwner.exists()) {
+                                check(rollbackOwner.readText(Charsets.UTF_8) == previous) {
+                                    "Previous rollback owner marker does not match the external V3 fixture owner."
+                                }
+                                clearRollbackOwnerMarker(previous)
                             }
                             check(!knownGood.exists() || knownGood.delete())
                             check(!createdAfterMarker.exists() || createdAfterMarker.delete())
