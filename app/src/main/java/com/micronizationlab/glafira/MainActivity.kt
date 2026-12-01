@@ -32,6 +32,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
@@ -54,15 +57,7 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
-// Classic ICQ / Windows XP light palette
-val Bg = Color(0xFFF4F4F4)
-val Gr = Color(0xFF1767A8)
-val GrD = Color(0xFFE2E2E2)
-val Tx = Color(0xFF626262)
-val Line = Color(0xFFB8B8B8)
-val Red = Color(0xFFC62828)
-val XpBlue = Color(0xFF2F73B7)
-
+// Shared ICQ/XP palette is declared once in GlafiraDesignSystem.kt.
 
 enum class AgentGroup(val title: String) {
     IA("ИНТЕЛЛЕКТУАЛЬНЫЕ АГЕНТЫ"),
@@ -91,44 +86,94 @@ fun App() {
     var needsRecovery by remember { mutableStateOf(false) }
     var recoveryProbeComplete by remember { mutableStateOf(false) }
     var recoveryProbeRunning by remember { mutableStateOf(false) }
+    var recoveryUnlocked by remember { mutableStateOf(!isBiometricEnabled(context)) }
 
-    // The recovery probe walks durable files. Never run it synchronously during
-    // composition or from a button callback on the main thread; fail closed until
-    // the first IO probe completes so WorkspaceApp cannot briefly start early.
+    // Durable recovery inspection touches the filesystem. Keep WorkspaceApp closed
+    // until the first probe finishes off the main thread.
     LaunchedEffect(context) {
         recoveryProbeRunning = true
-        needsRecovery = withContext(Dispatchers.IO) {
-            GlafiraCoreBackupCoordinator.hasInterruptedRestore(context)
+        try {
+            needsRecovery = withContext(Dispatchers.IO) {
+                GlafiraCoreBackupCoordinator.hasInterruptedRestore(context)
+            }
+        } catch (_: Exception) {
+            needsRecovery = true
+        } finally {
+            recoveryProbeComplete = true
+            recoveryProbeRunning = false
         }
-        recoveryProbeComplete = true
-        recoveryProbeRunning = false
     }
 
     when {
         !recoveryProbeComplete -> Column(
             Modifier.fillMaxSize().background(Bg).padding(16.dp),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
         ) {
-            Text("Проверка восстановления…", color = Gr, fontSize = 16.sp)
+            Text("Проверка состояния восстановления…", color = Gr, fontSize = 16.sp)
         }
-        needsRecovery -> Column(Modifier.fillMaxSize().background(Bg).padding(16.dp).verticalScroll(androidx.compose.foundation.rememberScrollState())) {
-            Text("Восстановление было прервано", color = Red, fontSize = 20.sp)
-            Text("Введите пароль прерванного восстановления и выполните откат ниже. Рабочие данные и отправка задач заблокированы до завершения отката.", color = Tx)
-            BackupSettingsSection()
-            Button(
-                enabled = !recoveryProbeRunning,
-                onClick = {
-                    scope.launch {
-                        recoveryProbeRunning = true
-                        needsRecovery = withContext(Dispatchers.IO) {
-                            GlafiraCoreBackupCoordinator.hasInterruptedRestore(context)
-                        }
-                        recoveryProbeRunning = false
+        needsRecovery -> {
+            val activity = context as? androidx.fragment.app.FragmentActivity
+            if (!recoveryUnlocked) {
+                LaunchedEffect(needsRecovery) {
+                    if (activity != null) {
+                        showBiometricPrompt(
+                            activity = activity,
+                            onSuccess = { recoveryUnlocked = true },
+                            onError = { }
+                        )
                     }
                 }
-            ) {
-                Text(if (recoveryProbeRunning) "ПРОВЕРКА…" else "ПРОВЕРИТЬ И ПРОДОЛЖИТЬ")
+                Column(
+                    Modifier.fillMaxSize().background(Bg).padding(16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Text("GLAFIRA", color = Gr, fontSize = 32.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                    Spacer(Modifier.height(8.dp))
+                    Text("ВОССТАНОВЛЕНИЕ ЗАБЛОКИРОВАНО", color = Tx, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                    Text("Подтверди личность, чтобы открыть резервное копирование и восстановление.", color = Tx)
+                    Spacer(Modifier.height(24.dp))
+                    Button(
+                        onClick = {
+                            if (activity != null) {
+                                showBiometricPrompt(
+                                    activity = activity,
+                                    onSuccess = { recoveryUnlocked = true },
+                                    onError = { }
+                                )
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = Gr, contentColor = Bg)
+                    ) {
+                        Text("РАЗБЛОКИРОВАТЬ")
+                    }
+                }
+            } else {
+                Column(Modifier.fillMaxSize().background(Bg).padding(16.dp).verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+                    Text("Восстановление было прервано", color = Red, fontSize = 20.sp)
+                    Text("Введите пароль прерванного восстановления и выполните откат ниже. Рабочие данные и отправка задач заблокированы до завершения отката.", color = Tx)
+                    Button(
+                        enabled = !recoveryProbeRunning,
+                        onClick = {
+                            scope.launch {
+                                recoveryProbeRunning = true
+                                try {
+                                    needsRecovery = withContext(Dispatchers.IO) {
+                                        GlafiraCoreBackupCoordinator.hasInterruptedRestore(context)
+                                    }
+                                } catch (_: Exception) {
+                                    needsRecovery = true
+                                } finally {
+                                    recoveryProbeRunning = false
+                                }
+                            }
+                        }
+                    ) {
+                        Text(if (recoveryProbeRunning) "ПРОВЕРКА…" else "ПРОВЕРИТЬ И ПРОДОЛЖИТЬ")
+                    }
+                    BackupSettingsSection()
+                }
             }
         }
         else -> WorkspaceApp()
@@ -223,10 +268,11 @@ private fun WorkspaceApp() {
                 currentProject = currentProject,
                 refreshKey = statusRefresh,
                 onProjectSelect = { currentProject = it },
+                onProjectPickerOpen = { projects = loadProjects(context) },
                 onProjectAdd = { name ->
-                    val newProj = Project(UUID.randomUUID().toString(), name)
-                    projects = updateProjects(context) { it + newProj }
-                    currentProject = newProj
+                    val selectedProject = createOrSelectProject(context, name)
+                    projects = loadProjects(context)
+                    currentProject = selectedProject
                 },
                 onProjectDelete = { project ->
                     scope.launch {
@@ -248,6 +294,29 @@ private fun WorkspaceApp() {
             else -> ChatScreen(
                 agent = currentAgent!!,
                 project = currentProject,
+                projects = projects,
+                onProjectSelect = { currentProject = it },
+                onProjectAdd = { name ->
+                    try {
+                        val selected = createOrSelectProject(context, name)
+                        projects = loadProjects(context)
+                        currentProject = selected
+                    } catch (error: Exception) {
+                        ToastHelper.short(context, error.message ?: "Не удалось создать проект.")
+                    }
+                },
+                onProjectDelete = { project ->
+                    scope.launch {
+                        try {
+                            projects = withContext(Dispatchers.IO) { deleteProject(context, project) }
+                            if (currentProject.id == project.id) {
+                                currentProject = projects.firstOrNull() ?: defaultProjects().first()
+                            }
+                        } catch (error: Exception) {
+                            ToastHelper.short(context, error.message ?: "Не удалось удалить проект.")
+                        }
+                    }
+                },
                 onBack = { currentAgent = null },
                 onOpenSettings = { showSettings = true }
             )
@@ -324,6 +393,7 @@ fun ContactList(
     currentProject: Project,
     refreshKey: Int,
     onProjectSelect: (Project) -> Unit,
+    onProjectPickerOpen: () -> Unit,
     onProjectAdd: (String) -> Unit,
     onProjectDelete: (Project) -> Unit,
     onAgentClick: (A) -> Unit,
@@ -413,7 +483,23 @@ fun ContactList(
         Row(Modifier.fillMaxWidth().background(GrD).border(1.dp, Line).padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Проект: ", color = Tx, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
             Box {
-                Row(modifier = Modifier.clickable { showProjectMenu = true }, verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier
+                        .clickable {
+                            onProjectPickerOpen()
+                            showProjectMenu = true
+                        }
+                        .clearAndSetSemantics {
+                            contentDescription = "Выбрать проект: ${currentProject.name}"
+                            role = Role.Button
+                            onClick(label = "Выбрать проект") {
+                                onProjectPickerOpen()
+                                showProjectMenu = true
+                                true
+                            }
+                        },
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(currentProject.name, color = Gr, fontSize = 12.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
                     Text(" ▼", color = Gr, fontSize = 8.sp)
                 }
@@ -421,7 +507,7 @@ fun ContactList(
                     projects.forEach { proj ->
                         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                             DropdownMenuItem(
-                                text = { Text(proj.name, color = if (proj.id == currentProject.id) Gr else Bg) },
+                                text = { Text(proj.name, color = if (proj.id == currentProject.id) Gr else Color(0xFF202020)) },
                                 onClick = { onProjectSelect(proj); showProjectMenu = false },
                                 modifier = Modifier.weight(1f)
                             )
@@ -586,11 +672,15 @@ fun ContactList(
 fun ChatScreen(
     agent: A,
     project: Project,
+    projects: List<Project>,
+    onProjectSelect: (Project) -> Unit,
+    onProjectAdd: (String) -> Unit,
+    onProjectDelete: (Project) -> Unit,
     onBack: () -> Unit,
     onOpenSettings: () -> Unit = {}
 ) {
     val context = LocalContext.current
-    var inputText by remember { mutableStateOf(loadDraft(context, project.id, agent.n)) }
+    var inputText by remember("${project.id}_${agent.n}") { mutableStateOf(loadDraft(context, project.id, agent.n)) }
     val historyKey = "${project.id}_${agent.n}"
     var selectedPhotoUri by remember(historyKey) { mutableStateOf<Uri?>(null) }
     val photoPickerLauncher = rememberLauncherForActivityResult(
@@ -621,6 +711,12 @@ fun ChatScreen(
     val isLoading = pendingMessages.any {
         it.state in setOf(PendingDeliveryState.QUEUED, PendingDeliveryState.IN_FLIGHT, PendingDeliveryState.RESULT_READY)
     }
+    val latestProjectId by rememberUpdatedState(project.id)
+    val latestAgentName by rememberUpdatedState(agent.n)
+    val chatSelectionToken = remember(project.id, agent.n) { Any() }
+    val latestChatSelectionToken by rememberUpdatedState(chatSelectionToken)
+    val latestIsLoading by rememberUpdatedState(isLoading)
+    var recoveryCheckInProgress by remember { mutableStateOf(false) }
     var showProfile by remember { mutableStateOf(false) }
     var isSearching by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
@@ -632,6 +728,11 @@ fun ChatScreen(
     var expandedMessages by remember { mutableStateOf(setOf<Int>()) }
     var isListening by remember { mutableStateOf(false) }
     var speakingIndex by remember { mutableStateOf<Int?>(null) }
+    var showProjectSelector by remember { mutableStateOf(false) }
+    var showAddProjectDialog by remember { mutableStateOf(false) }
+    var newProjectName by remember { mutableStateOf("") }
+    var projectToDelete by remember { mutableStateOf<Project?>(null) }
+    var showDeleteProjectDialog by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
@@ -721,8 +822,9 @@ fun ChatScreen(
         }
     }
 
-    fun sendMessage(text: String) {
-        if (text.isBlank() || isLoading) return
+    fun sendMessage(text: String, recoveryCheckPassed: Boolean = false) {
+        if (text.isBlank()) return
+        // Local owner commands must remain available even while backup recovery blocks dispatch.
         if (agent.n == "ГЛАФИРА" && isGitHubConnectCommand(text)) {
             clearDraft(context, project.id, agent.n)
             if (inputText == text) inputText = ""
@@ -730,8 +832,35 @@ fun ChatScreen(
             ToastHelper.short(context, "Открыл настройки подключения GitHub.")
             return
         }
-        if (isPendingDispatchBlocked(context)) {
-            ToastHelper.short(context, "Сначала завершите восстановление резервной копии в настройках.")
+        if (isLoading || recoveryCheckInProgress) return
+        if (!recoveryCheckPassed) {
+            val requestedProjectId = project.id
+            val requestedAgentName = agent.n
+            // A fresh identity is created for every A -> B -> A selection cycle.
+            // Comparing only IDs would let an older suspended send resume in the new A.
+            val requestedSelectionToken = chatSelectionToken
+            recoveryCheckInProgress = true
+            scope.launch {
+                val recoveryPending = try {
+                    withContext(Dispatchers.IO) { isPendingDispatchBlocked(context) }
+                } finally {
+                    recoveryCheckInProgress = false
+                }
+                if (recoveryPending) {
+                    ToastHelper.short(context, "Сначала заверши восстановление резервной копии в настройках.")
+                } else if (
+                    latestProjectId != requestedProjectId ||
+                    latestAgentName != requestedAgentName ||
+                    latestChatSelectionToken !== requestedSelectionToken ||
+                    latestIsLoading
+                ) {
+                    // The owner navigated or another request started while storage was checked.
+                    // Do not enqueue the old chat's text into a different/currently busy chat.
+                    ToastHelper.short(context, "Чат изменился во время проверки. Повтори отправку в текущем чате.")
+                } else {
+                    sendMessage(text, recoveryCheckPassed = true)
+                }
+            }
             return
         }
         if (agent.n == "ГЛАФИРА") {
@@ -749,7 +878,7 @@ fun ChatScreen(
                     clearDraft(context, project.id, agent.n)
                     if (inputText == text) inputText = ""
                     val status = if (core.isEnabled) {
-                        "Задание GitHub сохранено в Core. Проверь очередь и подтверди Dry Run перед чтением."
+                        "Задание GitHub сохранено в Core. Разрешение github.repo.read будет проверено перед выполнением."
                     } else {
                         "Задание GitHub сохранено в Core. Автономное выполнение пока приостановлено."
                     }
@@ -770,13 +899,33 @@ fun ChatScreen(
             date = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(now),
             systemPrompt = fullPrompt
         )
+        var recoveryPendingAtAdmission = false
         try {
-            // Outbox precedes the call; a process death cannot erase the operation.
-            addToPendingQueue(context, pending)
-            messages = appendPendingUserMessage(context, pending)
-            if (inputText == text) {
-                clearDraft(context, project.id, agent.n)
-                inputText = ""
+            // Recheck recovery while holding the same file-maintenance lock as restore.
+            // Queue admission, history publication and draft clearing are one serialized step.
+            val accepted = GlafiraFileMaintenance.withExclusive {
+                if (GlafiraBackupRecoveryStatus.hasInterruptedRestoreFast(context)) {
+                    recoveryPendingAtAdmission = true
+                    false
+                } else {
+                    val admitted = PendingMessageStore(context.filesDir).addIfNoOutstanding(pending)
+                    if (admitted) {
+                        messages = appendPendingUserMessage(context, pending)
+                        if (inputText == text) {
+                            clearDraft(context, project.id, agent.n)
+                            inputText = ""
+                        }
+                    }
+                    admitted
+                }
+            }
+            if (recoveryPendingAtAdmission) {
+                ToastHelper.short(context, "Сначала заверши восстановление резервной копии в настройках.")
+                return
+            }
+            if (!accepted) {
+                ToastHelper.short(context, "В этом чате уже есть незавершённый запрос.")
+                return
             }
         } catch (error: Exception) {
             ToastHelper.short(context, "Не удалось сохранить сообщение. Черновик оставлен.")
@@ -800,6 +949,55 @@ fun ChatScreen(
         )
     }
 
+    if (showAddProjectDialog) {
+        AlertDialog(
+            onDismissRequest = { showAddProjectDialog = false },
+            title = { Text("Новый проект", color = Color(0xFF202020)) },
+            text = {
+                TextField(
+                    value = newProjectName,
+                    onValueChange = { newProjectName = it },
+                    singleLine = true,
+                    placeholder = { Text("Название проекта…") }
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (newProjectName.isNotBlank()) {
+                        onProjectAdd(newProjectName)
+                        newProjectName = ""
+                        showAddProjectDialog = false
+                    }
+                }) { Text("Создать", color = Gr) }
+            },
+            dismissButton = {
+                TextButton(onClick = { newProjectName = ""; showAddProjectDialog = false }) {
+                    Text("Отмена", color = Tx)
+                }
+            }
+        )
+    }
+    if (showDeleteProjectDialog && projectToDelete != null) {
+        val target = projectToDelete!!
+        AlertDialog(
+            onDismissRequest = { projectToDelete = null; showDeleteProjectDialog = false },
+            title = { Text("Удалить проект?", color = Color(0xFF202020)) },
+            text = { Text("Все чаты проекта «${target.name}» и его закрепления будут безвозвратно удалены.", color = Tx) },
+            confirmButton = {
+                TextButton(onClick = {
+                    onProjectDelete(target)
+                    projectToDelete = null
+                    showDeleteProjectDialog = false
+                }) { Text("Удалить", color = Red) }
+            },
+            dismissButton = {
+                TextButton(onClick = { projectToDelete = null; showDeleteProjectDialog = false }) {
+                    Text("Отмена", color = Tx)
+                }
+            }
+        )
+    }
+
     if (showProfile) {
         ProfileScreen(agent = agent, onBack = { showProfile = false })
     } else {
@@ -814,7 +1012,56 @@ fun ChatScreen(
                     )
                     Text("✕", color = Gr, fontSize = 16.sp, modifier = Modifier.clickable { isSearching = false; searchQuery = "" }.padding(start = 8.dp))
                 } else {
-                    Text("←", color = Gr, fontSize = 18.sp, modifier = Modifier.clickable { onBack() }.padding(end = 10.dp))
+                    Text("←", color = Gr, fontSize = 18.sp,
+                        modifier = Modifier.clickable { onBack() }.padding(end = 6.dp))
+                    Box(Modifier.weight(1f)) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(vertical = 5.dp)
+                                .clickable { showProjectSelector = true }
+                                .clearAndSetSemantics {
+                                    contentDescription = "Выбрать проект: ${project.name}"
+                                    role = Role.Button
+                                    onClick(label = "Выбрать проект") {
+                                        showProjectSelector = true
+                                        true
+                                    }
+                                },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "▣ ${project.name}  ▾",
+                                color = Gr, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace, maxLines = 1
+                            )
+                        }
+                        DropdownMenu(expanded = showProjectSelector, onDismissRequest = { showProjectSelector = false }) {
+                            projects.forEach { item ->
+                                DropdownMenuItem(
+                                    text = { Text(item.name, color = if (item.id == project.id) Gr else Color(0xFF202020)) },
+                                    trailingIcon = {
+                                        if (projects.size > 1) {
+                                            Text(
+                                                "✕", color = Red,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                    .clickable {
+                                                        projectToDelete = item
+                                                        showDeleteProjectDialog = true
+                                                        showProjectSelector = false
+                                                    }
+                                                    .semantics { contentDescription = "Удалить проект: ${item.name}" }
+                                            )
+                                        }
+                                    },
+                                    onClick = { onProjectSelect(item); showProjectSelector = false }
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = { Text("+ Новый проект", color = Gr, fontWeight = FontWeight.Bold) },
+                                onClick = { showProjectSelector = false; showAddProjectDialog = true }
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(8.dp))
                     Row(Modifier.weight(1f).clickable { showProfile = true }, verticalAlignment = Alignment.CenterVertically) {
                         Text(agent.emoji, fontSize = 16.sp)
                         Spacer(Modifier.width(6.dp))
