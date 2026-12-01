@@ -830,7 +830,10 @@ jobs:
           [[ "$row553" == *'Android CI: COMPLETED/success ([run](https://example.test/run/android-new))'* && "$row553" != *'android-old'* && "$row553" != *'wrong-base'* ]]
           grep -q 'DRAFT / NOT READY' <<< "$(grep -F '| [#554]' <<< "$output")"
           grep -q 'HEAD-ONLY / BASE NOT VERIFIED: required: COMPLETED/SUCCESS' <<< "$(grep -F '| [#555]' <<< "$output")"
-          grep -q 'Desktop CI: QUEUED' <<< "$(grep -F '| [#556]' <<< "$output")"
+          grep -q 'Desktop CI: PENDING/waiting' <<< "$(grep -F '| [#556]' <<< "$output")"
+          if grep -q 'Desktop CI: COMPLETED/success' <<< "$(grep -F '| [#556]' <<< "$output")"; then
+            echo "new waiting run was hidden by an older successful run" >&2; exit 1
+          fi
           grep -q 'iOS CI: COMPLETED/skipped' <<< "$(grep -F '| [#557]' <<< "$output")"
           grep -q 'Desktop CI: IN_PROGRESS' <<< "$(grep -F '| [#558]' <<< "$output")"
           grep -q 'Windows CI: COMPLETED/cancelled' <<< "$(grep -F '| [#559]' <<< "$output")"
