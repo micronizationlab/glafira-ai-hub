@@ -387,7 +387,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     ) {
         val marker = rollbackOwnerMarker()
         val parent = checkNotNull(marker.parentFile)
-        check(!Files.exists(marker.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+        check(Files.notExists(marker.toPath(), LinkOption.NOFOLLOW_LINKS)) {
             "A previous test-owned rollback operation must be recovered first."
         }
         val temporary = File(parent, ".${marker.name}.$runId.tmp")
@@ -463,9 +463,10 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             parent.resolve("glafira-backup-instrumentation-owner"),
             LinkOption.NOFOLLOW_LINKS
         )
-        val rollbackOwnerTempsAbsent = parent.toFile().listFiles { file ->
+        val rollbackOwnerTemps = parent.toFile().listFiles { file ->
             file.name.startsWith(".glafira-backup-instrumentation-owner.") && file.name.endsWith(".tmp")
-        }.orEmpty().isEmpty()
+        } ?: return false
+        val rollbackOwnerTempsAbsent = rollbackOwnerTemps.isEmpty()
         return journalAbsent && rollbackOwnerAbsent && rollbackOwnerTempsAbsent
     }
 
@@ -478,8 +479,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         syncDirectory: (File) -> Unit = ::syncMarkerDirectory
     ) {
         val marker = fixtureRootOwnerMarker(root)
-        check(!Files.exists(marker.toPath(), LinkOption.NOFOLLOW_LINKS)) {
-            "Fixture root ownership marker already exists."
+        check(Files.notExists(marker.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+            "Fixture root ownership marker already exists or its state is indeterminate."
         }
         val temporary = File(root, ".fixture.owner.$runId.tmp")
         check(temporary.createNewFile()) { "Fixture root ownership temporary marker already exists." }
@@ -623,7 +624,11 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         )
         // Only the rollback-marker temporary scan depends on this marker. Independent,
         // exactly-owned alias and staging cleanup must still proceed when it is unsafe.
-        if (publishedRollbackAbsent && publishedRollbackIsSafe) {
+        val rollbackJournalDefinitelyAbsent = Files.notExists(
+            ownerDirectory.toPath().resolve("glafira-restore-journal"),
+            LinkOption.NOFOLLOW_LINKS
+        )
+        if (publishedRollbackAbsent && publishedRollbackIsSafe && rollbackJournalDefinitelyAbsent) {
             val abandonedRollbackMarkerTemps = ownerDirectory.listFiles { file ->
                 rollbackMarkerTemporaryPattern.matches(file.name) &&
                     Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS) &&
@@ -753,9 +758,10 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 return@forEach
             }
             val aliasPrefix = "glafira-test-key-owner-$runId-"
-            if (ownerDirectory.listFiles { marker -> marker.name.startsWith(aliasPrefix) }.orEmpty().isNotEmpty()) {
-                return@forEach
-            }
+            val remainingAliasMarkers = ownerDirectory.listFiles { marker ->
+                marker.name.startsWith(aliasPrefix)
+            } ?: return@forEach
+            if (remainingAliasMarkers.isNotEmpty()) return@forEach
             val expectedAlias = "glafira_test_rollback_" + runId.replace("-", "")
             val owner = fixtureRootOwnerMarker(root)
             if (Files.isSymbolicLink(owner.toPath()) ||
@@ -989,14 +995,19 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val temporary = File(
             checkNotNull(marker.parentFile),
             ".${marker.name}.$runId.tmp"
-        ).apply { writeText(runId) }
+        ).apply {
+            check(createNewFile()) { "Rollback marker temporary already exists." }
+            writeText(runId)
+        }
+        var markerCreatedByTest = false
         try {
             Files.createSymbolicLink(marker.toPath(), missingTarget.toPath())
+            markerCreatedByTest = true
             cleanupOwnedLeftoverRollbackFixture()
             assertTrue("Dangling published rollback marker remains occupied", Files.isSymbolicLink(marker.toPath()))
             assertTrue("Its temporary owner record is not reclaimed", temporary.isFile)
         } finally {
-            if (Files.isSymbolicLink(marker.toPath())) Files.delete(marker.toPath())
+            if (markerCreatedByTest && Files.isSymbolicLink(marker.toPath())) Files.delete(marker.toPath())
             temporary.delete()
         }
     }
@@ -1068,8 +1079,11 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         ).apply { writeText(abandonedRunId) }
         val malformedTemporary = File(
             appContext.noBackupFilesDir,
-            ".glafira-backup-instrumentation-owner.not-a-run-id.tmp"
-        ).apply { writeText("not-owned") }
+            ".glafira-backup-instrumentation-owner.not-a-run-id-$abandonedRunId.tmp"
+        ).apply {
+            check(createNewFile()) { "Malformed marker fixture already exists." }
+            writeText("not-owned")
+        }
         try {
             cleanupOwnedLeftoverRollbackFixture()
             assertFalse("Canonical abandoned rollback marker temporary is reclaimed", validTemporary.exists())
@@ -1284,12 +1298,20 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val source = File(appContext.cacheDir, "orphan-key-source-$staleRunId").apply { writeText("orphan-fixture") }
         val secondCipher = GlafiraRollbackSnapshotCipher(secondAlias)
         val thirdCipher = GlafiraRollbackSnapshotCipher(thirdAlias)
+        val secondKeyExistedBefore = secondCipher.keyExists()
+        val thirdKeyExistedBefore = thirdCipher.keyExists()
+        var secondMarkerPublished = false
+        var thirdMarkerPublished = false
+        var rootOwnerMarkerPublished = false
         val secondEncrypted = File(appContext.cacheDir, "orphan-second-$staleRunId.enc")
         val thirdEncrypted = File(appContext.cacheDir, "orphan-third-$staleRunId.enc")
         try {
             writeFixtureRootOwnerMarker(staleRunId, root, primaryAlias)
+            rootOwnerMarkerPublished = true
             registerFixtureKeyAlias(secondAlias, staleRunId)
+            secondMarkerPublished = true
             registerFixtureKeyAlias(thirdAlias, staleRunId)
+            thirdMarkerPublished = true
             secondCipher.encrypt(source, secondEncrypted)
             thirdCipher.encrypt(source, thirdEncrypted)
 
@@ -1301,11 +1323,13 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             assertFalse("Secondary owner marker is reclaimed", fixtureKeyOwnerMarker(secondAlias, staleRunId).exists())
             assertFalse("Third owner marker is reclaimed", fixtureKeyOwnerMarker(thirdAlias, staleRunId).exists())
         } finally {
-            secondCipher.deleteKey()
-            thirdCipher.deleteKey()
-            fixtureKeyOwnerMarker(secondAlias, staleRunId).delete()
-            fixtureKeyOwnerMarker(thirdAlias, staleRunId).delete()
-            if (root.exists()) deleteTreeWithoutFollowingLinks(root.toPath())
+            if (!secondKeyExistedBefore && secondCipher.keyExists()) secondCipher.deleteKey()
+            if (!thirdKeyExistedBefore && thirdCipher.keyExists()) thirdCipher.deleteKey()
+            if (secondMarkerPublished) clearFixtureKeyAliasOwner(secondAlias, staleRunId)
+            if (thirdMarkerPublished) clearFixtureKeyAliasOwner(thirdAlias, staleRunId)
+            if (rootOwnerMarkerPublished && root.exists() && !Files.isSymbolicLink(root.toPath())) {
+                deleteTreeWithoutFollowingLinks(root.toPath())
+            }
             source.delete()
             secondEncrypted.delete()
             thirdEncrypted.delete()
@@ -1723,15 +1747,23 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
 
         try {
             withOwnedRestoreJournal {
-                val failure = assertThrows(IllegalArgumentException::class.java) {
-                    runBlocking { isolatedCoordinator().restore(archive, passphrase) }
+                var reservationCalls = 0
+                fixtureRuntimeHooks.beforeRollbackJournalReservation = { reservationCalls++ }
+                try {
+                    val failure = assertThrows(IllegalArgumentException::class.java) {
+                        runBlocking { isolatedCoordinator().restore(archive, passphrase) }
+                    }
+                    assertEquals("Неполный набор таблиц Core.", failure.message)
+                    assertEquals("must-survive-invalid-snapshot", store.getTask("must-survive-invalid-snapshot")?.taskId)
+                    val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
+                    assertTrue("Validation must reject before rollback journal creation.",
+                        Files.notExists(journal.toPath(), LinkOption.NOFOLLOW_LINKS))
+                    assertTrue("Validation must not publish a pending rollback marker.",
+                        Files.notExists(File(journal, "restore.pending").toPath(), LinkOption.NOFOLLOW_LINKS))
+                    assertEquals("Malformed archive validation must happen before journal reservation.", 0, reservationCalls)
+                } finally {
+                    fixtureRuntimeHooks.beforeRollbackJournalReservation = null
                 }
-                assertEquals("Неполный набор таблиц Core.", failure.message)
-                assertEquals("must-survive-invalid-snapshot", store.getTask("must-survive-invalid-snapshot")?.taskId)
-                assertFalse("Validation must reject before rollback journal creation.",
-                    File(context.noBackupFilesDir, "glafira-restore-journal").exists())
-                assertFalse("Validation must not publish a pending rollback marker.",
-                    File(context.noBackupFilesDir, "glafira-restore-journal/restore.pending").exists())
             }
         } finally {
             archive.delete()
