@@ -172,12 +172,16 @@ class GlafiraCoreBackupCoordinator internal constructor(
 
     private fun createArchive(passphrase: CharArray): File {
         val directory = File(app.filesDir, ".glafira-core-snapshot")
-        if (directory.exists()) check(directory.deleteRecursively())
+        // Never recursively erase an unexpected sibling left in the private staging
+        // directory; remove only the known plaintext export and fail closed otherwise.
+        deleteCommittedPortableSnapshot()
         check(directory.mkdirs())
         return try {
             portable.exportTo(File(app.filesDir, GlafiraPortableCoreSnapshot.PATH))
             BackupArchive.create(app, passphrase)
-        } finally { directory.deleteRecursively() }
+        } finally {
+            deleteCommittedPortableSnapshot()
+        }
     }
 
     internal fun prepareRollback(passphrase: CharArray) {
@@ -261,7 +265,18 @@ class GlafiraCoreBackupCoordinator internal constructor(
             }
             return false
         }
-        require(safetyArchive.isFile && safetyDatabase.isFile) { "Повреждён журнал восстановления; Core заблокирован." }
+        require(
+            Files.isRegularFile(marker.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+                !Files.isSymbolicLink(marker.toPath())
+        ) {
+            "Маркер восстановления заменён ссылкой или небезопасным файлом; Core заблокирован."
+        }
+        require(
+            Files.isRegularFile(safetyArchive.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+                !Files.isSymbolicLink(safetyArchive.toPath()) &&
+                Files.isRegularFile(safetyDatabase.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+                !Files.isSymbolicLink(safetyDatabase.toPath())
+        ) { "Повреждён или небезопасен журнал восстановления; Core заблокирован." }
         val markerVersion = marker.readText(Charsets.UTF_8).trim()
         val encryptedRollback = markerVersion == "GLAFIRA_RESTORE_ROLLBACK_V3"
         require(encryptedRollback || markerVersion == "GLAFIRA_RESTORE_ROLLBACK_V2") {
@@ -323,8 +338,32 @@ class GlafiraCoreBackupCoordinator internal constructor(
 
     /** Idempotent after the durable commit marker; never discards that marker on partial cleanup. */
     private fun cleanupCommittedJournal() {
-        require(committedMarker.isFile && committedMarker.readText(Charsets.UTF_8) == COMMITTED_VALUE) {
-            "Некорректная отметка завершения восстановления; журнал сохранён."
+        require(
+            Files.isDirectory(journal.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+                !Files.isSymbolicLink(journal.toPath()) &&
+                Files.isRegularFile(committedMarker.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+                !Files.isSymbolicLink(committedMarker.toPath()) &&
+                committedMarker.readText(Charsets.UTF_8) == COMMITTED_VALUE
+        ) {
+            "Некорректная отметка или каталог завершения восстановления; журнал сохранён."
+        }
+        // Validate the complete cleanup set before deleting any rollback evidence.
+        // Unknown files and symlinks are owner data, not disposable journal contents.
+        val allowedEntries = setOf(
+            COMMITTED_MARKER,
+            JOURNAL_MARKER,
+            "database.db",
+            "files.glb",
+            "$COMMITTED_MARKER.tmp",
+            "$JOURNAL_MARKER.tmp"
+        )
+        val entries = Files.newDirectoryStream(journal.toPath()).use { stream -> stream.toList() }
+        require(entries.all { entry ->
+            entry.fileName.toString() in allowedEntries &&
+                Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS) &&
+                !Files.isSymbolicLink(entry)
+        }) {
+            "В журнале завершения восстановления обнаружены неизвестные или небезопасные данные; они сохранены."
         }
         runtimeHooks.beforeCommittedJournalCleanup()
         // Portable Core exports contain decrypted task/result data. Remove a crash-left
