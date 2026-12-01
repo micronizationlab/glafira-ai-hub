@@ -210,6 +210,27 @@ jobs:
                         printf 'UNKNOWN: cannot open GraphQL boundary validation diagnostic log; jq was not run.\n' >&2
                         exit 1
                       fi
+                      if ! jq -s -e '
+                        length == 1
+                        and (.[0].data.repository.pullRequests.totalCount | type) == "number"
+                        and (.[0].data.repository.pullRequests.totalCount >= 0)
+                        and (.[0].data.repository.pullRequests.totalCount | floor) == .[0].data.repository.pullRequests.totalCount
+                        and (.[0].data.repository.pullRequests.nodes | type) == "array"
+                        and (
+                          if .[0].data.repository.pullRequests.totalCount == 0 then
+                            (.[0].data.repository.pullRequests.nodes | length) == 0
+                          else
+                            (.[0].data.repository.pullRequests.nodes | length) == 1
+                            and (.[0].data.repository.pullRequests.nodes[0].number | type) == "number"
+                            and (.[0].data.repository.pullRequests.nodes[0].number > 0)
+                            and (.[0].data.repository.pullRequests.nodes[0].number | floor) == .[0].data.repository.pullRequests.nodes[0].number
+                          end
+                        )
+                      ' >/dev/null 2>&"$boundary_validation_fd" <<< "$boundary"; then
+                        exec {boundary_validation_fd}>&-
+                        printf 'UNKNOWN: GraphQL open-PR boundary response has an invalid schema; no inventory comparison was accepted.\\n' >&2
+                        exit 1
+                      fi
                       if jq -s -e --argjson total "$expected_total" --argjson boundary "$expected_boundary" '
                         length == 1
                         and .[0].data.repository.pullRequests.totalCount == $total
