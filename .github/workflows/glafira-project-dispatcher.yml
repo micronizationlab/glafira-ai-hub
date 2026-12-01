@@ -139,8 +139,8 @@ jobs:
           first_pr_page="true"
           seen_pr_cursors_file="$(mktemp "$RUNNER_TEMP/glafira-seen-pr-cursors.XXXXXX")"
           seen_pr_numbers_file="$(mktemp "$RUNNER_TEMP/glafira-seen-pr-numbers.XXXXXX")"
-          printf '{}\\n' > "$seen_pr_cursors_file"
-          printf '{}\\n' > "$seen_pr_numbers_file"
+          printf '%s\\n' '{}' > "$seen_pr_cursors_file"
+          printf '%s\\n' '{}' > "$seen_pr_numbers_file"
           total_page_bytes=0
           max_inventory_bytes=20971520
           while [[ "$has_next" == "true" ]]; do
@@ -149,7 +149,7 @@ jobs:
                 first_pr_page="false"
               else
                 gh_status=$?
-                transport_detail="$(tail -n 3 "$graphql_error" 2>/dev/null || true)"
+                transport_detail="$(tail -c 8192 "$graphql_error" 2>/dev/null || true)"
                 transport_safe="$(redact_detail "$transport_detail" 700)"
                 [[ -n "$transport_safe" ]] || transport_safe="No transport diagnostic was captured."
                 echo "UNKNOWN: first GraphQL PR page fetch failed; gh exit $gh_status. $transport_safe" >&2
@@ -166,7 +166,7 @@ jobs:
                 :
               else
                 gh_status=$?
-                transport_detail="$(tail -n 3 "$graphql_error" 2>/dev/null || true)"
+                transport_detail="$(tail -c 8192 "$graphql_error" 2>/dev/null || true)"
                 transport_safe="$(redact_detail "$transport_detail" 700)"
                 [[ -n "$transport_safe" ]] || transport_safe="No transport diagnostic was captured."
                 echo "UNKNOWN: continuation GraphQL PR page fetch failed; gh exit $gh_status. $transport_safe" >&2
@@ -227,7 +227,7 @@ jobs:
             fi
             has_next="$(jq -r '.data.repository.pullRequests.pageInfo.hasNextPage' <<< "$pr_page")"
             cursor="$(jq -r '.data.repository.pullRequests.pageInfo.endCursor // empty' <<< "$pr_page")"
-            if [[ "$has_next" == "true" && ( -z "$cursor" || "$(jq -r --arg cursor "$cursor" 'has($cursor)' <<< "$seen_pr_cursors")" == "true" ) ]]; then
+            if [[ "$has_next" == "true" && ( -z "$cursor" || "$(jq -r --slurpfile seen "$seen_pr_cursors_file" --arg cursor "$cursor" '$seen[0] | has($cursor)')" == "true" ) ]]; then
               echo "UNKNOWN: PR pagination has a missing or repeated continuation cursor." >&2
               exit 1
             fi
@@ -244,7 +244,7 @@ jobs:
                 cursor=""
                 first_check_page="true"
                 seen_check_cursors_file="$(mktemp "$RUNNER_TEMP/glafira-seen-check-cursors.XXXXXX")"
-                printf '{}\\n' > "$seen_check_cursors_file"
+                printf '%s\\n' '{}' > "$seen_check_cursors_file"
                 while [[ "$has_next" == "true" ]]; do
                   check_page_is_initial="$first_check_page"
                   if [[ "$first_check_page" == "true" ]]; then
@@ -252,7 +252,7 @@ jobs:
                       first_check_page="false"
                     else
                       gh_status=$?
-                      transport_detail="$(tail -n 3 "$graphql_check_error" 2>/dev/null || true)"
+                      transport_detail="$(tail -c 8192 "$graphql_check_error" 2>/dev/null || true)"
                       transport_safe="$(redact_detail "$transport_detail" 700)"
                       [[ -n "$transport_safe" ]] || transport_safe="No transport diagnostic was captured."
                       echo "UNKNOWN: first status-check page fetch failed for PR #$number; gh exit $gh_status. $transport_safe" >&2
@@ -269,7 +269,7 @@ jobs:
                       :
                     else
                       gh_status=$?
-                      transport_detail="$(tail -n 3 "$graphql_check_error" 2>/dev/null || true)"
+                      transport_detail="$(tail -c 8192 "$graphql_check_error" 2>/dev/null || true)"
                       transport_safe="$(redact_detail "$transport_detail" 700)"
                       [[ -n "$transport_safe" ]] || transport_safe="No transport diagnostic was captured."
                       echo "UNKNOWN: nested status-check page fetch failed for PR #$number; gh exit $gh_status. $transport_safe" >&2
