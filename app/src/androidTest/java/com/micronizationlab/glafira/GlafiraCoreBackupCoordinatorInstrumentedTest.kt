@@ -58,6 +58,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         var failPauseForRestoreCount = 0
         var failPlaintextSnapshotDirectorySyncOnce = false
         var armPlaintextSnapshotDirectorySyncOnLastPauseFailure = false
+        var seedUnexpectedSnapshotSiblingAtParentSyncFailure = false
         var plaintextSnapshotAbsentAtParentDirectorySyncFailure = false
         var failJournalDirectorySyncAfterSnapshotCleanupCount = 0
         var journalDirectorySyncCalls = 0
@@ -117,6 +118,12 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 if (failPlaintextSnapshotDirectorySyncOnce) {
                     plaintextSnapshotAbsentAtParentDirectorySyncFailure =
                         !File(context.filesDir, ".glafira-core-snapshot").exists()
+                    if (seedUnexpectedSnapshotSiblingAtParentSyncFailure) {
+                        seedUnexpectedSnapshotSiblingAtParentSyncFailure = false
+                        val directory = File(context.filesDir, ".glafira-core-snapshot")
+                        check(directory.mkdir())
+                        File(directory, "unowned-sibling.bin").writeText("preserve-unowned-data")
+                    }
                     failPlaintextSnapshotDirectorySyncOnce = false
                     throw IOException("injected plaintext snapshot parent-directory fsync failure")
                 }
@@ -1488,6 +1495,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             withOwnedRollbackKey {
                 fixtureRuntimeHooks.failPauseForRestoreCount = 2
                 fixtureRuntimeHooks.armPlaintextSnapshotDirectorySyncOnLastPauseFailure = true
+                fixtureRuntimeHooks.seedUnexpectedSnapshotSiblingAtParentSyncFailure = true
                 val failure = assertThrows(IOException::class.java) {
                     runBlocking { coordinator.restore(archive, passphrase) }
                 }
@@ -1497,10 +1505,15 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                     failure.suppressed.any { it is IOException && it.message?.contains("parent-directory fsync") == true })
                 assertTrue("Catch-path cleanup removed the snapshot before attempting its parent fsync",
                     fixtureRuntimeHooks.plaintextSnapshotAbsentAtParentDirectorySyncFailure)
-                assertFalse("Failed restore must not leave its plaintext snapshot directory", snapshotDirectory.exists())
+                assertTrue("The recognized plaintext export is removed even when an unrelated sibling remains",
+                    !File(snapshotDirectory, GlafiraPortableCoreSnapshot.PATH.substringAfterLast('/')).exists())
+                val unexpectedSibling = File(snapshotDirectory, "unowned-sibling.bin")
+                assertEquals("preserve-unowned-data", unexpectedSibling.readText(Charsets.UTF_8))
                 assertTrue("Rollback journal remains available for owner recovery", File(journal, "restore.pending").isFile)
                 assertTrue("Original Core task remains present after failed restore",
                     store.getTask("restore-failure-existing-task") != null)
+                check(unexpectedSibling.delete())
+                check(snapshotDirectory.delete())
                 fixtureRuntimeHooks.failPauseForRestoreCount = 0
                 isolatedCoordinator().recover(passphrase)
                 assertFalse("Owner recovery clears the retained rollback journal", journal.exists())
@@ -1510,6 +1523,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         } finally {
             fixtureRuntimeHooks.failPauseForRestoreCount = 0
             fixtureRuntimeHooks.armPlaintextSnapshotDirectorySyncOnLastPauseFailure = false
+            fixtureRuntimeHooks.seedUnexpectedSnapshotSiblingAtParentSyncFailure = false
             fixtureRuntimeHooks.failPlaintextSnapshotDirectorySyncOnce = false
             archive.delete()
             passphrase.fill(0.toChar())
