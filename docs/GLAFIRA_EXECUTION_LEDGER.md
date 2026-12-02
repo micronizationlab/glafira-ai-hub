@@ -1186,3 +1186,10 @@ Owner directive: “Удалить все найденные дефекты из
 - **Work item:** `GLAFIRA-S000-W14`; **PR:** #868; **branch:** `fix/W14-bounded-file-maintenance-lock-20261202`.
 - **Regression test:** commit `52f9db6a71f6689939ca5393328149f8dcaade4e` adds `durableJsonFileSerializesConcurrentUpdatesThroughMaintenanceGate`. Forty concurrent read-modify-write updates are submitted from a four-thread pool and the final durable value is asserted to be 40. This directly verifies that the process-wide maintenance gate still serializes DurableJsonFile updates after removing the redundant per-file monitor.
 - **Verification:** test source and fixture cleanup inspected. The test has not run in GitHub Actions or a local Android/JVM environment in this session; no pass is claimed.
+
+
+### W14 defect-removal correction 0011 — append-only — 2026-12-02
+
+- **Ownership cleanup:** the current branch version of `app/src/main/java/com/micronizationlab/glafira/SettingsScreen.kt` did not match `main`, despite an earlier status note saying the out-of-reservation edit had been restored. The file was restored byte-for-byte to the current Main content; resulting blob SHA: `8b0646137f9c67f75dc1f8d5b16578474cd5458d`.
+- **Commit:** `cebbffcf75706ab16ff7da9d662b53036843e63d` on the existing W14 branch. This removes the unowned SettingsScreen delta without rewriting history or changing PR ancestry.
+- **Verification:** Main and branch blob SHAs match after the commit. Exact-head CI remains absent; this ownership cleanup is not a build/test pass.
