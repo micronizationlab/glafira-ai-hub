@@ -505,7 +505,8 @@ jobs:
           graphql_stderr="$(mktemp)"
           rest_stderr="$(mktemp)"
           rest_validation_stderr="$(mktemp)"
-          trap 'rm -f "$graphql_stderr" "$rest_stderr" "$rest_validation_stderr"' EXIT
+          projection_file="$(mktemp")"
+          trap 'rm -f "$graphql_stderr" "$rest_stderr" "$rest_validation_stderr" "$projection_file"' EXIT
           gh_api_with_rate_limit_retry() {
             local error_file="$1"
             shift
@@ -568,14 +569,22 @@ jobs:
             ' >/dev/null 2>"$diagnostic_file"
           }
           if pages="$(gh_api_with_rate_limit_retry "$graphql_stderr" --graphql graphql -f query="$query")" && valid_graphql_pages "$graphql_stderr" <<< "$pages"; then
-            jq -s '[
+            if jq -s '[
               .[].data.repository.pullRequests.nodes[] |
               {
                 number, title, headRefName, headRefOid, baseRefName, baseRefOid, isDraft, url,
                 statusCheckRollup: []
               }
-            ]' <<< "$pages"
-            exit 0
+            ]' <<< "$pages" > "$projection_file" 2>"$graphql_stderr"; then
+              cat "$projection_file"
+              exit 0
+            else
+              projection_status=$?
+              projection_diagnostic="$(redact_diagnostic "$graphql_stderr" 512)"
+              [[ -n "$projection_diagnostic" ]] || projection_diagnostic="GraphQL projection diagnostic unavailable."
+              echo "ERROR: GraphQL response projection failed (jq exit $projection_status): $projection_diagnostic" >&2
+              exit 1
+            fi
           fi
           # Fail closed on malformed REST pages; never turn bad records into an empty report.
           # state=open keeps pagination bounded by active PRs rather than repository history.
