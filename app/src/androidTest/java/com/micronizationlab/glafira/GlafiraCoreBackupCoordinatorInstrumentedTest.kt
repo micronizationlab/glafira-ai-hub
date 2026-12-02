@@ -557,11 +557,22 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         check(fixtureLifetimeFileLock?.isValid == true) {
             "Rollback journal entry removal requires the cross-process fixture lifetime lock."
         }
-        // Atomically move the validated name to an unpredictable quarantine name.
-        // If the source was replaced between validation and move, preserve the moved
-        // inode in quarantine instead of unlinking an object that was never validated.
-        val quarantineName = name.fileSystem.getPath(".cleanup-" + runId + "-" + UUID.randomUUID())
-        directory.move(name, directory, quarantineName)
+        // A deterministic quarantine name makes a completed rename discoverable on
+        // the next cleanup attempt. A crash between move and unlink leaves retryable
+        // evidence instead of an unrecognised random entry.
+        val isQuarantine = name.toString().startsWith(".cleanup-" + runId + "-")
+        val quarantineName = if (isQuarantine) name else
+            name.fileSystem.getPath(".cleanup-" + runId + "-" + name.fileName)
+        if (!isQuarantine) {
+            try {
+                directory.getFileAttributeView(
+                    quarantineName, BasicFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS
+                )?.readAttributes()
+                throw IOException("Rollback cleanup quarantine already exists; refusing ambiguous retry state.")
+            } catch (_: NoSuchFileException) {
+                directory.move(name, directory, quarantineName)
+            }
+        }
         val moved = directory.getFileAttributeView(
             quarantineName, BasicFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS
         )?.readAttributes() ?: throw IOException("Quarantined rollback entry attributes are unavailable.")
@@ -762,6 +773,11 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                 "restore.committed.tmp", "database.db", "files.glb", "test-owner",
                                 *additionalAllowedNames.toTypedArray()
                             )
+                            fun originalNameForQuarantine(name: String): String? {
+                                val prefix = ".cleanup-" + runId + "-"
+                                if (!name.startsWith(prefix)) return null
+                                return name.removePrefix(prefix).takeIf { it in allowedNames }
+                            }
                             // The parent owner marker is the durable retry proof. The in-journal
                             // marker is additional proof, but after crash-safe partial cleanup it
                             // may already be gone from an otherwise-empty journal.
@@ -774,8 +790,10 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                 null
                             }
                             if (journalOwnerAttributes == null) {
-                                check(entries.isEmpty() && recordedOwner == runId) {
-                                    "Missing in-journal retry marker is accepted only for an empty journal with external owner proof."
+                                check(recordedOwner == runId && entries.all {
+                                    originalNameForQuarantine(it.fileName.toString()) != null
+                                }) {
+                                    "Missing in-journal retry marker is accepted only when external owner proof and recognised cleanup quarantines remain."
                                 }
                             } else {
                                 check(journalOwnerAttributes.isRegularFile && !journalOwnerAttributes.isSymbolicLink) {
@@ -795,7 +813,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                             val validatedEntryKeys = linkedMapOf<Path, Any>()
                             for (entry in entries) {
                                 val name = entry.fileName
-                                check(name.toString() in allowedNames) {
+                                val originalName = originalNameForQuarantine(name.toString())
+                                check(name.toString() in allowedNames || originalName != null) {
                                     "Refusing to delete unexpected rollback journal content: $name"
                                 }
                                 val attributes = journalDirectory.getFileAttributeView(
@@ -811,6 +830,16 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                 if (name.toString() != "test-owner") {
                                     beforeJournalEntryRemoval(name)
                                     removeValidatedJournalEntry(journalDirectory, name, expectedEntryKey, runId)
+                                } else {
+                                    // A prior attempt may have renamed the owner marker
+                                    // immediately before interruption. Reclaim only its
+                                    // deterministic quarantine after validating external proof.
+                                    val ownerQuarantine = dataRoot.fileSystem.getPath(".cleanup-" + runId + "-test-owner")
+                                    if (entries.any { it.fileName == ownerQuarantine }) {
+                                        removeValidatedJournalEntry(
+                                            journalDirectory, ownerQuarantine, expectedEntryKey, runId, runId
+                                        )
+                                    }
                                 }
                             }
                             beforeJournalPathValidation()
