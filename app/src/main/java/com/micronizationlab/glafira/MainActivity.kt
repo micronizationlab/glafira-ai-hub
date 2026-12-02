@@ -145,20 +145,31 @@ private fun WorkspaceApp() {
     var showTaskQueue by remember { mutableStateOf(false) }
     var statusRefresh by remember { mutableStateOf(0) }
     val context = LocalContext.current
-    var projects by remember { mutableStateOf(defaultProjects()) }
+    var projects by remember { mutableStateOf(emptyList<Project>()) }
     var currentProject by remember { mutableStateOf(defaultProjects().first()) }
+    var projectsLoaded by remember { mutableStateOf(false) }
+    var projectLoadError by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+
+    suspend fun loadProjectCatalog() {
+        projectLoadError = null
+        val loaded = withContext(Dispatchers.IO) { loadProjects(context) }
+        if (loaded.isEmpty()) throw java.io.IOException("Каталог проектов пуст.")
+        projects = loaded
+        currentProject = loaded.firstOrNull { it.id == currentProject.id } ?: loaded.first()
+        projectsLoaded = true
+    }
 
     LaunchedEffect(context) {
         SoundHelper.init(context)
         try {
-            val loaded = withContext(Dispatchers.IO) { loadProjects(context) }
-            projects = loaded
-            currentProject = loaded.firstOrNull() ?: defaultProjects().first()
+            loadProjectCatalog()
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            ToastHelper.short(context, error.message ?: "Не удалось загрузить проекты.")
+            projects = emptyList()
+            projectsLoaded = false
+            projectLoadError = error.message ?: "Не удалось загрузить проекты."
         }
     }
 
@@ -219,7 +230,40 @@ private fun WorkspaceApp() {
     }
 
     Surface(Modifier.fillMaxSize(), color = Bg) {
-        when {
+        if (!projectsLoaded) {
+            Column(
+                Modifier.fillMaxSize().background(Bg).padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Text(
+                    if (projectLoadError == null) "ЗАГРУЗКА ПРОЕКТОВ…" else "НЕ УДАЛОСЬ ЗАГРУЗИТЬ ПРОЕКТЫ",
+                    color = Gr,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace
+                )
+                projectLoadError?.let {
+                    Spacer(Modifier.height(10.dp))
+                    Text(it, color = Tx, fontSize = 12.sp)
+                    Spacer(Modifier.height(14.dp))
+                    Button(onClick = {
+                        scope.launch {
+                            try {
+                                loadProjectCatalog()
+                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                throw cancelled
+                            } catch (error: Exception) {
+                                projects = emptyList()
+                                projectsLoaded = false
+                                projectLoadError = error.message ?: "Не удалось загрузить проекты."
+                            }
+                        }
+                    }) { Text("ПОВТОРИТЬ") }
+                }
+            }
+        } else {
+            when {
             showSettings -> SettingsScreen(
                 onBack = {
                     showSettings = false
@@ -327,6 +371,7 @@ private fun WorkspaceApp() {
                 onBack = { currentAgent = null },
                 onOpenSettings = { showSettings = true }
             )
+            }
         }
     }
 }
@@ -945,6 +990,16 @@ fun ChatScreen(
             scope.launch {
                 val recoveryPending = try {
                     withContext(Dispatchers.IO) { isPendingDispatchBlocked(context) }
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            recordStorageDiagnostic(context.filesDir, "pending_queue.json", "preflight_${error.javaClass.simpleName}")
+                        }
+                    }
+                    ToastHelper.short(context, error.message ?: "Не удалось проверить состояние восстановления. Повтори попытку.")
+                    return@launch
                 } finally {
                     recoveryCheckInProgress = false
                 }
@@ -987,43 +1042,49 @@ fun ChatScreen(
                     var projectMissingAtAdmission = false
                     var updatedMessages: List<Msg>? = null
                     var storageWarning: String? = null
-                    val accepted = GlafiraFileMaintenance.withExclusive {
-                        if (GlafiraBackupRecoveryStatus.hasInterruptedRestoreFast(context)) {
-                            recoveryPendingAtAdmission = true
-                            false
-                        } else if (loadProjects(context).none { it.id == requestedProjectId }) {
-                            projectMissingAtAdmission = true
-                            false
-                        } else {
-                            val admitted = PendingMessageStore(context.filesDir).addIfNoOutstanding(pending)
-                            if (admitted) {
-                                try {
-                                    updatedMessages = appendPendingUserMessage(context, pending)
-                                } catch (error: Exception) {
-                                    storageWarning = "Запрос сохранён в очереди, но историю чата не удалось обновить."
-                                }
-                                if (clearCurrentDraft &&
-                                    loadDraft(context, requestedProjectId, requestedAgentName) == text
-                                ) {
+                    val accepted = GlafiraCoreMaintenanceGate.withExecution {
+                        GlafiraFileMaintenance.withExclusive {
+                            if (GlafiraBackupRecoveryStatus.hasInterruptedRestoreFast(context)) {
+                                recoveryPendingAtAdmission = true
+                                false
+                            } else if (loadProjects(context).none { it.id == requestedProjectId }) {
+                                projectMissingAtAdmission = true
+                                false
+                            } else {
+                                val admitted = PendingMessageStore(context.filesDir).addIfNoOutstanding(pending)
+                                if (admitted) {
                                     try {
-                                        clearDraft(context, requestedProjectId, requestedAgentName)
+                                        updatedMessages = appendPendingUserMessage(context, pending)
                                     } catch (error: Exception) {
-                                        storageWarning = "Запрос сохранён, но черновик не удалось очистить."
+                                        storageWarning = "Запрос сохранён в очереди, но историю чата не удалось обновить."
+                                    }
+                                    if (clearCurrentDraft &&
+                                        loadDraft(context, requestedProjectId, requestedAgentName) == text
+                                    ) {
+                                        try {
+                                            clearDraft(context, requestedProjectId, requestedAgentName)
+                                        } catch (error: Exception) {
+                                            storageWarning = "Запрос сохранён, но черновик не удалось очистить."
+                                        }
                                     }
                                 }
+                                admitted
                             }
-                            admitted
                         }
                     }
                     Pair(
-                        Triple(pending to fullPrompt, accepted to recoveryPendingAtAdmission, updatedMessages),
+                        Triple(
+                            pending to fullPrompt,
+                            Triple(accepted, recoveryPendingAtAdmission, projectMissingAtAdmission),
+                            updatedMessages
+                        ),
                         storageWarning
                     )
                 }
                 val (admissionData, storageWarning) = admission
                 val (pendingAndPrompt, admissionStatus, updatedMessages) = admissionData
                 val (pending, fullPrompt) = pendingAndPrompt
-                val (accepted, recoveryPendingAtAdmission) = admissionStatus
+                val (accepted, recoveryPendingAtAdmission, projectMissingAtAdmission) = admissionStatus
                 if (recoveryPendingAtAdmission) {
                     ToastHelper.short(context, "Сначала заверши восстановление резервной копии в настройках.")
                     return@launch
@@ -1413,10 +1474,27 @@ fun ChatScreen(
                 text = { Text("Все сообщения и закрепления в этом чате будут удалены безвозвратно.") },
                 confirmButton = {
                     TextButton(onClick = {
-                        clearChat(context, historyKey)
-                        messages = emptyList()
-                        pinned = emptySet()
-                        showClearConfirm = false
+                        val clearingHistoryKey = historyKey
+                        scope.launch {
+                            try {
+                                val cleared = withContext(draftIoDispatcher) {
+                                    GlafiraCoreMaintenanceGate.withExecution {
+                                        clearChat(context, clearingHistoryKey)
+                                    }
+                                }
+                                if (cleared) {
+                                    messages = emptyList()
+                                    pinned = emptySet()
+                                    showClearConfirm = false
+                                } else {
+                                    ToastHelper.short(context, "Не удалось полностью очистить историю и закрепления.")
+                                }
+                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                throw cancelled
+                            } catch (error: Exception) {
+                                ToastHelper.short(context, error.message ?: "Не удалось очистить чат.")
+                            }
+                        }
                     }) { Text("УДАЛИТЬ", color = Red) }
                 },
                 dismissButton = {
@@ -1492,12 +1570,21 @@ fun ChatScreen(
                                     val sysMsg = Msg("[Передано от ${agent.n}]:\n$transferText", false, SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date()), today)
                                     scope.launch {
                                         try {
-                                            withContext(Dispatchers.IO) { appendHistory(context, targetKey, listOf(sysMsg)) }
+                                            withContext(draftIoDispatcher) {
+                                                GlafiraCoreMaintenanceGate.withExecution {
+                                                    GlafiraFileMaintenance.withExclusive {
+                                                        if (loadProjects(context).none { it.id == project.id }) {
+                                                            throw java.io.IOException("Проект уже удалён.")
+                                                        }
+                                                        appendHistory(context, targetKey, listOf(sysMsg))
+                                                    }
+                                                }
+                                            }
                                             showTransferDialog = false
                                             copyToClipboard(context, "Передано агенту $name")
                                         } catch (cancelled: kotlinx.coroutines.CancellationException) {
                                             throw cancelled
-                                        } catch (error: java.io.IOException) {
+                                        } catch (error: Exception) {
                                             ToastHelper.short(context, error.message ?: "Не удалось сохранить передачу агенту.")
                                         }
                                     }
