@@ -1268,6 +1268,27 @@ jobs:
           [[ "$(wc -l < "$tmp/truncated-check-calls.log")" -eq 1 ]]
 
 
+          # A nonempty final page is still incomplete when it accounts for fewer rows than totalCount.
+          cat > "$tmp/fake-bin/gh" <<'GH_SHORT_FINAL_CHECK_PAGE'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          if [[ "$1" == "api" && "$2" == "graphql" ]]; then
+            if [[ "$*" == *"object(oid:"* ]]; then
+              printf '%s\\n' '{"data":{"repository":{"object":{"oid":"short-final-head","statusCheckRollup":{"contexts":{"totalCount":2,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"__typename":"CheckRun","id":"check-node-one","databaseId":1,"name":"only returned check","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":""}]}}}}}}'
+            else
+              printf '%s\\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":43,"state":"OPEN","title":"short final check page","headRefName":"short","headRefOid":"short-final-head","baseRefOid":"short-base","isDraft":false,"url":"https://example.test/43"}]}}}}'
+            fi
+            exit 0
+          fi
+          exit 2
+          GH_SHORT_FINAL_CHECK_PAGE
+          chmod +x "$tmp/fake-bin/gh"
+          if short_final_checks="$(PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub 2>"$tmp/short-final-checks.err")"; then
+            echo "nonempty but incomplete final status-check page was accepted" >&2; exit 1
+          fi
+          [[ -z "$short_final_checks" ]]
+          grep -Fq "status-check pagination ended after 1 of 2 reported contexts for PR #43" "$tmp/short-final-checks.err"
+
           # An oversized status-check page is rejected even when every node is otherwise valid.
           cat > "$tmp/fake-bin/gh" <<'GH'
           #!/usr/bin/env bash
