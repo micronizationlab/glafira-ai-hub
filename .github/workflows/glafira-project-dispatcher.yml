@@ -1960,7 +1960,7 @@ jobs:
           fi
           [[ ! -s "$tmp/invalid-json.stdout" ]]
           [[ "$(cat "$tmp/invalid-json.calls")" == "graphql" ]]
-          grep -Fq "GraphQL response validation failed (jq exit 4)" "$tmp/invalid-json.err"
+          grep -Fq "GraphQL response validation failed; refusing malformed or empty inventory." "$tmp/invalid-json.err"
 
           # A failed tail must not erase the original UNKNOWN state or command exit status.
           mkdir -p "$tmp/failing-tail-bin"
