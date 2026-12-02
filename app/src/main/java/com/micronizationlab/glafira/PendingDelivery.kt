@@ -103,18 +103,33 @@ internal suspend fun executePendingMessage(
     networkCheckPassed: Boolean = false,
     recoveryCheckPassed: Boolean = false
 ) {
+    var queueDirectory: File? = null
     var store: PendingMessageStore? = null
     var claimedByThisAttempt: PendingMessage? = null
     try {
-        // Connectivity and restore-recovery guards must run before constructing the queue store.
-        if (!networkCheckPassed && !networkAvailableProvider(context)) return
-        val recoveryBlocked = if (recoveryCheckPassed) {
-            GlafiraBackupRecoveryStatus.hasInterruptedRestoreFast(context)
-        } else {
-            isPendingDispatchBlocked(context)
+        // Preflight is deliberately isolated: failures here must not even resolve filesDir.
+        try {
+            if (!networkCheckPassed && !networkAvailableProvider(context)) return
+            val recoveryBlocked = if (recoveryCheckPassed) {
+                GlafiraBackupRecoveryStatus.hasInterruptedRestoreFast(context)
+            } else {
+                isPendingDispatchBlocked(context)
+            }
+            if (recoveryBlocked) return
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (preflightError: Exception) {
+            android.util.Log.w(
+                "PendingDelivery",
+                "Pending delivery preflight failed before queue storage was opened.",
+                preflightError
+            )
+            return
         }
-        if (recoveryBlocked) return
-        val queueStore = PendingMessageStore(context.filesDir)
+
+        val directory = context.filesDir
+        queueDirectory = directory
+        val queueStore = PendingMessageStore(directory)
         store = queueStore
         val claimed = claimPending(queueStore, pending.id) ?: return
         claimedByThisAttempt = claimed
@@ -140,14 +155,32 @@ internal suspend fun executePendingMessage(
         }
     } catch (cancelled: CancellationException) {
         withContext(NonCancellable + Dispatchers.IO) {
-            runCatching { store?.let { markPendingCancellationUncertain(it, claimedByThisAttempt) } }
+            val activeStore = store
+            val ownedClaim = claimedByThisAttempt
+            val storageFailure = runCatching {
+                if (activeStore != null && ownedClaim != null) {
+                    markPendingCancellationUncertain(activeStore, ownedClaim)
+                }
+            }.exceptionOrNull()
+            if (storageFailure != null) {
+                if (storageFailure !== cancelled) cancelled.addSuppressed(storageFailure)
+                queueDirectory?.let { directory ->
+                    runCatching {
+                        recordStorageDiagnostic(
+                            directory,
+                            "pending_queue.json",
+                            "cancellation_outcome_${storageFailure.javaClass.simpleName}"
+                        )
+                    }
+                }
+            }
         }
         throw cancelled
     } catch (error: Exception) {
         withContext(NonCancellable + Dispatchers.IO) {
             // Only the invocation that acquired this exact claim may quarantine it.
             // A competing pre-claim failure must not alter another worker's active delivery.
-            runCatching {
+            val stateFailure = runCatching {
                 val ownedClaim = claimedByThisAttempt
                 val activeStore = store
                 val current = if (activeStore != null) {
@@ -167,9 +200,19 @@ internal suspend fun executePendingMessage(
                         unknown = true
                     )
                 }
-            }
-            runCatching {
-                recordStorageDiagnostic(context.filesDir, "pending_queue.json", "delivery_${error.javaClass.simpleName}")
+            }.exceptionOrNull()
+            if (stateFailure != null && stateFailure !== error) error.addSuppressed(stateFailure)
+            val directory = queueDirectory
+            if (directory != null) {
+                runCatching {
+                    recordStorageDiagnostic(directory, "pending_queue.json", "delivery_${error.javaClass.simpleName}")
+                }
+            } else {
+                android.util.Log.e(
+                    "PendingDelivery",
+                    "Pending delivery failed before queue storage could be opened.",
+                    error
+                )
             }
         }
     }
