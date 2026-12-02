@@ -912,6 +912,7 @@ fun ChatScreen(
                     )
                     var recoveryPendingAtAdmission = false
                     var updatedMessages: List<Msg>? = null
+                    var storageWarning: String? = null
                     val accepted = GlafiraFileMaintenance.withExclusive {
                         if (GlafiraBackupRecoveryStatus.hasInterruptedRestoreFast(context)) {
                             recoveryPendingAtAdmission = true
@@ -919,15 +920,29 @@ fun ChatScreen(
                         } else {
                             val admitted = PendingMessageStore(context.filesDir).addIfNoOutstanding(pending)
                             if (admitted) {
-                                updatedMessages = appendPendingUserMessage(context, pending)
-                                if (clearCurrentDraft) clearDraft(context, requestedProjectId, requestedAgentName)
+                                try {
+                                    updatedMessages = appendPendingUserMessage(context, pending)
+                                } catch (error: Exception) {
+                                    storageWarning = "Запрос сохранён в очереди, но историю чата не удалось обновить."
+                                }
+                                if (clearCurrentDraft) {
+                                    try {
+                                        clearDraft(context, requestedProjectId, requestedAgentName)
+                                    } catch (error: Exception) {
+                                        storageWarning = "Запрос сохранён, но черновик не удалось очистить."
+                                    }
+                                }
                             }
                             admitted
                         }
                     }
-                    Triple(pending to fullPrompt, accepted to recoveryPendingAtAdmission, updatedMessages)
+                    Triple(
+                        Triple(pending to fullPrompt, accepted to recoveryPendingAtAdmission, updatedMessages),
+                        storageWarning
+                    )
                 }
-                val (pendingAndPrompt, admissionStatus, updatedMessages) = admission
+                val (admissionData, storageWarning) = admission
+                val (pendingAndPrompt, admissionStatus, updatedMessages) = admissionData
                 val (pending, fullPrompt) = pendingAndPrompt
                 val (accepted, recoveryPendingAtAdmission) = admissionStatus
                 if (recoveryPendingAtAdmission) {
@@ -938,6 +953,7 @@ fun ChatScreen(
                     ToastHelper.short(context, "В этом чате уже есть незавершённый запрос.")
                     return@launch
                 }
+                storageWarning?.let { ToastHelper.short(context, it) }
                 val stillSelected = latestProjectId == requestedProjectId &&
                     latestAgentName == requestedAgentName &&
                     latestChatSelectionToken === requestedSelectionToken
