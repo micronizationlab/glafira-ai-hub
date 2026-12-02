@@ -162,6 +162,47 @@ class PendingDeliveryInstrumentedTest {
         assertEquals("claim must be attempted exactly once", 1, claimCalls)
         assertEquals("provider must not run when queue claim fails", 0, providerCalls)
         assertEquals("failure before claim must leave the durable item queued", PendingDeliveryState.QUEUED, store.all().single().state)
+        val diagnostics = File(files, "storage_diagnostics.log")
+        assertTrue("pre-claim storage failure must be diagnosed", diagnostics.isFile)
+        assertTrue(
+            "diagnostic must identify the queue and IOException",
+            diagnostics.readText().contains("pending_queue.json delivery_IOException")
+        )
+    }
+
+    @Test
+    fun preClaimFailureCannotQuarantineAnotherInvocationsActiveClaim() = runBlocking {
+        val pending = PendingMessage(
+            projectId = "project-overlap",
+            agentName = "ГЛАФИРА",
+            text = "Проверка чужого захвата",
+            time = "12:05"
+        )
+        val store = PendingMessageStore(files).apply { add(pending) }
+        val activeClaim = checkNotNull(store.claim(pending.id))
+        var providerCalls = 0
+
+        executePendingMessage(
+            context = context,
+            pending = pending,
+            prompt = "test",
+            networkCheckPassed = true,
+            recoveryCheckPassed = true,
+            claimPending = { _, _ ->
+                throw java.io.IOException("Competing pre-claim lock timeout")
+            },
+            providerCall = { _, _, _, _, _ ->
+                providerCalls++
+                AiProviderResult.Success("must-not-be-produced")
+            }
+        )
+
+        assertEquals(0, providerCalls)
+        assertEquals(
+            "a pre-claim failure must not change another invocation's exact active claim",
+            activeClaim,
+            store.all().single()
+        )
     }
 
     @Test
