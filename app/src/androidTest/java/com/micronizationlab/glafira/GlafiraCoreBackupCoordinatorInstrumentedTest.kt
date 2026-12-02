@@ -1301,6 +1301,47 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
+    fun freshRestoreCannotReuseRetainedRollbackJournal() = runBlocking {
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
+        val source = File(context.cacheDir, "rollback-fresh-restore-source-$testRunId").apply { writeText("source") }
+        val encrypted = File(context.cacheDir, "rollback-fresh-restore-encrypted-$testRunId")
+        try {
+            val cleanupFailure = assertThrows(IOException::class.java) {
+                runBlocking {
+                    withOwnedRollbackKey(deleteKey = { throw IOException("injected rollback key deletion failure") }) {
+                        check(journal.mkdir())
+                        writeTestJournalOwnerMarker(journal, testRunId)
+                        File(journal, "restore.pending").writeText("retained-recovery-evidence")
+                        rollbackCipher.encrypt(source, encrypted)
+                    }
+                }
+            }
+            assertTrue(cleanupFailure.message.orEmpty().contains("injected rollback key deletion failure"))
+            assertTrue("Failed cleanup retains the rollback key", rollbackKeyExists())
+            assertTrue("Failed cleanup retains its journal retry record", File(journal, "test-owner").isFile)
+
+            val rejected = assertThrows(IllegalStateException::class.java) {
+                runBlocking {
+                    withOwnedRollbackKey {
+                        fail("Fresh restore must not run against retained rollback evidence.")
+                    }
+                }
+            }
+            assertTrue(
+                "Retained evidence requires the cleanup-only entry point",
+                rejected.message.orEmpty().contains("cleanup-only retry")
+            )
+            retryOwnedRollbackCleanup()
+            assertFalse("Cleanup-only retry removes the retained journal", journal.exists())
+            assertFalse("Cleanup-only retry removes the rollback key", rollbackKeyExists())
+            assertFalse("Cleanup-only retry clears the external owner marker", rollbackOwnerMarker().exists())
+        } finally {
+            source.delete()
+            encrypted.delete()
+        }
+    }
+
+    @Test
     fun lateJournalEntryPreservesRollbackKeyAndRetryMarker() = runBlocking {
         val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
         val source = File(context.cacheDir, "rollback-late-entry-source-$testRunId").apply { writeText("source") }
