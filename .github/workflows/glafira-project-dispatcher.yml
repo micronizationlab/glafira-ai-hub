@@ -1155,7 +1155,7 @@ jobs:
           count=$((count + 1))
           printf '%s' "$count" > "$DISPATCHER_RETRY_AFTER_COUNTER"
           if [[ "$count" -eq 1 ]]; then
-            printf 'HTTP/2.0 429 Too Many Requests\r\nRetry-After: 9\r\n\r\n{"message":"secondary rate limit"}\n'
+            printf 'HTTP/2.0 429 Too Many Requests\r\nRetry-After: 08\r\n\r\n{"message":"secondary rate limit"}\n'
             echo "gh: secondary rate limit exceeded (HTTP 429)" >&2
             exit 1
           fi
@@ -1174,7 +1174,7 @@ jobs:
           echo "dispatcher honors server-provided Retry-After without leaking response headers into JSON: PASS"
 
           # Secondary abuse limits can leave primary quota remaining and omit Retry-After.
-          printf '%s\\n' '[{"number":7010,"headRefOid":"secondary-head","baseRefOid":"secondary-base"}]' > "$tmp/secondary-prs.json"
+          printf '%s\n' '[{"number":7010,"headRefOid":"secondary-head","baseRefOid":"secondary-base"}]' > "$tmp/secondary-prs.json"
           cat > "$tmp/fake-bin/date" <<'DATE_SECONDARY'
           #!/usr/bin/env bash
           printf '1000\n'
