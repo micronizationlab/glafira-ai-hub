@@ -484,6 +484,24 @@ jobs:
           [[ "$(cat "$tmp/invalid-row.calls")" == "graphql" ]]
           grep -Fq "GraphQL response validation failed (jq exit 1)" "$tmp/invalid-row.err"
 
+          # Nonempty head and base commit identities are mandatory for every accepted PR row.
+          cat > "$tmp/fake-bin/gh" <<'GH_MISSING_IDENTITY'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          printf '%s\\n' 'graphql' >> "${CALL_LOG:?CALL_LOG must be set for malformed-response fixtures}"
+          printf '%s\\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":41,"title":"missing head identity","headRefName":"fixture-41","headRefOid":"","baseRefOid":"base-41","isDraft":false,"url":"https://example.test/41"}]}}}}'
+          GH_MISSING_IDENTITY
+          chmod +x "$tmp/fake-bin/gh"
+          : > "$tmp/missing-identity.calls"
+          if CALL_LOG="$tmp/missing-identity.calls" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/missing-identity.stdout" 2>"$tmp/missing-identity.err"; then
+            echo "GraphQL inventory with a missing commit identity was incorrectly accepted" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          [[ ! -s "$tmp/missing-identity.stdout" ]]
+          [[ "$(cat "$tmp/missing-identity.calls")" == "graphql" ]]
+          grep -Fq "GraphQL response validation failed (jq exit 1)" "$tmp/missing-identity.err"
+
           # A positive fractional number must fail the integer predicate independently
           # of the positivity predicate.
           cat > "$tmp/fake-bin/gh" <<'GH_FRACTIONAL_ROW'
