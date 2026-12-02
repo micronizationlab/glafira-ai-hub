@@ -145,7 +145,7 @@ class PendingDeliveryInstrumentedTest {
             // Remove only the marker created by this test; preserve any pre-existing shared-cache artifact.
             if (!markerExistedBefore) check(externalRecoveryMarker.delete())
         }
-        if (markerExistedBefore) assertArrayEquals(markerBytesBefore, externalRecoveryMarker.readBytes())
+        if (markerExistedBefore) assertArrayEquals(checkNotNull(markerBytesBefore), externalRecoveryMarker.readBytes())
 
         assertEquals("normal dispatch reaches the provider exactly once", 1, providerCalls)
         assertEquals("provider receives the pending message's persisted system prompt", expectedPrompt, receivedPrompt)
