@@ -219,7 +219,7 @@ jobs:
                     if ($matching | length) == 0 and ($pr.isDraft == true) then
                         "| [#\($pr.number)](\($pr.url // "")) \($pr | clean_title) | <code>\($pr | clean_branch)</code> | <code>\(($pr.headRefOid // "")[0:12])</code> | DRAFT / NOT READY — targeted Actions lookup deferred until Ready; exact PR/head/base evidence required before merge | true |"
                       elif ($matching | length) == 0 then
-                        "| [#\($pr.number)](\($pr.url // "")) \($pr | clean_title) | <code>\($pr | clean_branch)</code> | <code>\(($pr.headRefOid // "")[0:12])</code> | NO EXACT PR/HEAD/BASE CI EVIDENCE — NO MATCHING RUN FOR EXACT PR/HEAD/BASE IN NEWEST 1,000 ACTIONS RUNS | false |"
+                        "| [#\($pr.number)](\($pr.url // "")) \($pr | clean_title) | <code>\($pr | clean_branch)</code> | <code>\(($pr.headRefOid // "")[0:12])</code> | NO EXACT PR/HEAD/BASE CI EVIDENCE — NO EXACT PR/HEAD/BASE MATCH IN AVAILABLE ACTIONS HISTORY | false |"
                       else
                         "| [#\($pr.number)](\($pr.url // "")) \($pr | clean_title) | <code>\($pr | clean_branch)</code> | <code>\(($pr.headRefOid // "")[0:12])</code> | \($matching | map(((.workflowName // .name // "workflow") | clean_workflow_name) + ": " + run_status + " ([run](\(.url // "")))") | join("<br>")) | \($pr.isDraft // false) |"
                       end
@@ -1650,8 +1650,8 @@ jobs:
           grep -q 'GLAFIRA Java Format Check: COMPLETED/success' <<< "$row562"
           grep -q 'Security Scan: COMPLETED/success' <<< "$row562"
           if grep -q 'metadata-skipped' <<< "$row562"; then echo "metadata-skipped leaked into the rendered row" >&2; exit 1; fi
-          grep -q 'NO EXACT PR/HEAD/BASE CI EVIDENCE — NO MATCHING RUN FOR EXACT PR/HEAD/BASE IN NEWEST 1,000 ACTIONS RUNS' <<< "$(grep -F '| [#563]' <<< "$output")"
-          grep -q 'NO EXACT PR/HEAD/BASE CI EVIDENCE — NO MATCHING RUN FOR EXACT PR/HEAD/BASE IN NEWEST 1,000 ACTIONS RUNS' <<< "$(grep -F '| [#564]' <<< "$output")"
+          grep -q 'NO EXACT PR/HEAD/BASE CI EVIDENCE — NO EXACT PR/HEAD/BASE MATCH IN AVAILABLE ACTIONS HISTORY' <<< "$(grep -F '| [#563]' <<< "$output")"
+          grep -q 'NO EXACT PR/HEAD/BASE CI EVIDENCE — NO EXACT PR/HEAD/BASE MATCH IN AVAILABLE ACTIONS HISTORY' <<< "$(grep -F '| [#564]' <<< "$output")"
           jq -n '[{number:572,title:"malformed draft string",headRefName:"feature/draft-string",headRefOid:"draft-string-head",baseRefName:"main",baseRefOid:"draft-string-base",isDraft:"false",url:"https://example.test/572"}]' > "$tmp/string-draft.json"
            if bash "$renderer" "$tmp/string-draft.json" "$tmp/no-runs.json"; then
              echo "renderer accepted non-Boolean isDraft" >&2; exit 1
@@ -3334,7 +3334,7 @@ jobs:
            jq -n '[{number:5552,title:"metadata-only evidence",headRefName:"feature/metadata-only",headRefOid:"metadata-only-head",baseRefName:"main",baseRefOid:"metadata-only-base",isDraft:false,url:"https://example.test/5552"}]' > "$tmp/metadata-only-pr.json"
            jq -n '[{headSha:"metadata-only-head",workflowName:"GLAFIRA Java Format Check",displayTitle:"METADATA_ONLY - PR metadata edit",status:"completed",conclusion:"success",createdAt:"2026-11-30T00:00:00Z",url:"https://example.test/run/metadata-only",pullRequests:[{number:5552,base:{sha:"metadata-only-base"}}]}]' > "$tmp/metadata-only-runs.json"
            metadata_only_render="$(bash "$renderer" "$tmp/metadata-only-pr.json" "$tmp/metadata-only-runs.json")"
-           grep -Fq 'NO EXACT PR/HEAD/BASE CI EVIDENCE — NO MATCHING RUN FOR EXACT PR/HEAD/BASE IN NEWEST 1,000 ACTIONS RUNS' <<< "$metadata_only_render"
+           grep -Fq 'NO EXACT PR/HEAD/BASE CI EVIDENCE — NO EXACT PR/HEAD/BASE MATCH IN AVAILABLE ACTIONS HISTORY' <<< "$metadata_only_render"
            : > "$tmp/metadata-only-summary.md"
            if RUNNER_TEMP="$RUNNER_TEMP" bash "$RUNNER_TEMP/render-stable-report.sh" "$tmp/metadata-only-pr.json" "$tmp/metadata-only-runs.json" "$tmp/metadata-only-summary.md"; then
              echo "metadata-only Java format run incorrectly satisfied the gate" >&2; exit 1
@@ -3379,12 +3379,19 @@ jobs:
           if grep -Fq 'run/5002' <<< "$row5001" || grep -Fq 'run/5001' <<< "$row5002"; then
             echo "two-PR fixture linked a row to the other PR's Actions run" >&2; exit 1
           fi
+          for reconciliation_result in CHANGED UNCHANGED; do
+            printf 'Reconciliation result: %s\n' "$reconciliation_result" > "$tmp/reconciliation-notes.md"
+            : > "$tmp/reconciliation-prefix-summary.md"
+            RUNNER_TEMP="$RUNNER_TEMP" bash "$RUNNER_TEMP/render-stable-report.sh" "$tmp/small-open-prs.json" "$tmp/opened-pr-runs.json" "$tmp/reconciliation-prefix-summary.md" "$tmp/reconciliation-notes.md"
+            grep -Fq "Reconciliation result: $reconciliation_result" "$tmp/reconciliation-prefix-summary.md"
+          done
+          echo "dispatcher stable renderer preserves CHANGED and UNCHANGED reconciliation evidence: PASS"
           grep -Fq 'Policy: historical PR inventory does not request statusCheckRollup' "$tmp/opened-pr-report.md"
           # A renamed workflow cannot impersonate the Dispatcher by changing its display name.
           jq -n '[{number:5004,title:"workflow identity gate",headRefName:"feature/identity",headRefOid:"identity-head",baseRefName:"main",baseRefOid:"identity-base",isDraft:false,url:"https://example.test/5004",statusCheckRollup:[]}]' > "$tmp/workflow-identity-pr.json"
           jq -n '[{headSha:"identity-head",workflowName:"Renamed workflow",workflowPath:".github/workflows/glafira-project-dispatcher.yml@refs/heads/main",displayTitle:"VALIDATION - Java format",status:"completed",conclusion:"success",createdAt:"2026-11-30T00:00:00Z",url:"https://example.test/run/renamed-dispatcher",pullRequests:[{number:5004,base:{sha:"identity-base"}}]}]' > "$tmp/workflow-identity-runs.json"
           workflow_identity_render="$(bash "$renderer" "$tmp/workflow-identity-pr.json" "$tmp/workflow-identity-runs.json")"
-          grep -Fq 'NO EXACT PR/HEAD/BASE CI EVIDENCE — NO MATCHING RUN FOR EXACT PR/HEAD/BASE IN NEWEST 1,000 ACTIONS RUNS' <<< "$workflow_identity_render"
+          grep -Fq 'NO EXACT PR/HEAD/BASE CI EVIDENCE — NO EXACT PR/HEAD/BASE MATCH IN AVAILABLE ACTIONS HISTORY' <<< "$workflow_identity_render"
           echo "dispatcher production report: []→[] confirmed empty; []→[PR]→[PR] includes exact matching Actions status; renamed workflow identity excluded: PASS"
 
           # The original snapshot remains byte-for-byte unchanged even after a valid delta.
@@ -3694,6 +3701,17 @@ jobs:
           grep -Fq '"recordType":"string"' "$tmp/rest-string-record.err"
           echo "REST malformed record/base diagnostics preserve per-field types: PASS"
            printf '%s\n' '[{"number":7001,"state":"open","head":{"sha":"h1"},"base":{"ref":"main","sha":"b1"},"draft":false}]' '[{"number":7001,"state":"open","head":{"sha":"h1"},"base":{"ref":"main","sha":"b1"},"draft":false}]' > "$tmp/rest-duplicate.jsonl"
+          # Multiple valid REST pages are not a completeness proof: offset pagination can shift.
+          printf '%s\n' '[{"number":7010,"state":"open","head":{"sha":"h10"},"base":{"ref":"main","sha":"b10"},"draft":false}]' '[{"number":7011,"state":"open","head":{"sha":"h11"},"base":{"ref":"main","sha":"b11"},"draft":false}]' > "$tmp/rest-two-pages.jsonl"
+          if DISPATCHER_GRAPHQL_EXIT=42 DISPATCHER_GRAPHQL_FIXTURE="$tmp/graphql-complete.jsonl" DISPATCHER_REST_RAW=1 DISPATCHER_REST_FIXTURE="$tmp/rest-two-pages.jsonl" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/rest-two-pages.stdout" 2>"$tmp/rest-two-pages.stderr"; then
+            echo "multi-page offset REST inventory was incorrectly accepted as complete" >&2; exit 1
+          else
+            [[ "$?" -eq 2 ]]
+          fi
+          grep -Fq 'REST offset pagination returned multiple pages' "$tmp/rest-two-pages.stderr"
+          [[ ! -s "$tmp/rest-two-pages.stdout" ]]
+          echo "dispatcher rejects multi-page REST inventory without a stable snapshot: PASS"
+
           echo "REST malformed-record test: duplicate page IDs"
            if DISPATCHER_GRAPHQL_EXIT=42 DISPATCHER_GRAPHQL_FIXTURE="$tmp/graphql-complete.jsonl" DISPATCHER_REST_FIXTURE="$tmp/rest-duplicate.jsonl" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub; then
             echo "overlapping REST pages were incorrectly accepted" >&2; exit 1
@@ -3837,6 +3855,9 @@ jobs:
             [[ "$?" -eq 2 ]]
           fi
           grep -Fq 'malformed Actions history page 1' "$tmp/bad-path.stderr"
+          TEST
+          chmod +x "$RUNNER_TEMP/test-renderer.sh"
+          bash "$RUNNER_TEMP/test-renderer.sh"
       - name: Build cross-workstream status report
         env:
           GH_TOKEN: ${{ github.token }}
