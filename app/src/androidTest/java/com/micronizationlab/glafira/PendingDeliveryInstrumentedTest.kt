@@ -319,7 +319,7 @@ class PendingDeliveryInstrumentedTest {
         assertTrue("pre-claim storage failure must be diagnosed", diagnostics.isFile)
         assertTrue(
             "diagnostic must identify the queue and IOException",
-            diagnostics.readText().contains("pending_queue.json delivery_IOException")
+            diagnostics.readText().contains("pending_queue.json queue_delivery_IOException")
         )
     }
 
