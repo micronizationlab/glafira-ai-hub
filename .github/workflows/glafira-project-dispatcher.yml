@@ -1826,7 +1826,7 @@ jobs:
           fi
           [[ ! -s "$tmp/invalid-row.stdout" ]]
           [[ "$(cat "$tmp/invalid-row.calls")" == "graphql" ]]
-          grep -Fq "GraphQL response validation failed (jq exit 1)" "$tmp/invalid-row.err"
+          grep -Fq "GraphQL response validation failed; refusing malformed or empty inventory." "$tmp/invalid-row.err"
 
           # Nonempty head and base commit identities are mandatory for every accepted PR row.
           cat > "$tmp/fake-bin/gh" <<'GH_MISSING_IDENTITY'
