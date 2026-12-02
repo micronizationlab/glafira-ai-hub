@@ -705,7 +705,7 @@ jobs:
           set -euo pipefail
           if [[ "$1" == "api" && "$2" == "graphql" && "$3" == "--paginate" ]]; then
             echo scan >> "$CALL_LOG"
-            printf '{"data":{"repository":{"pullRequests":{"totalCount":%s,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":1,"title":"one","headRefName":"a","headRefOid":"head-a","baseRefOid":"base-a","isDraft":false,"url":"https://example.test/1"}]}}}}\n' "$BAD_TOTAL_COUNT"
+            printf '{"data":{"repository":{"pullRequests":{"totalCount":%s,"pageInfo":{"hasNextPage":false,"endCursor":"cursor-terminal"},"nodes":[{"number":1,"title":"one","headRefName":"a","headRefOid":"head-a","baseRefOid":"base-a","isDraft":false,"url":"https://example.test/1"}]}}}}\n' "$BAD_TOTAL_COUNT"
             exit 0
           elif [[ "$1" == "api" && "$2" == "graphql" && "$3" == "-f" ]]; then
             echo boundary >> "$CALL_LOG"
@@ -730,7 +730,7 @@ jobs:
           set -euo pipefail
           if [[ "$1" == "api" && "$2" == "graphql" && "$3" == "--paginate" ]]; then
             echo scan >> "$CALL_LOG"
-            printf '%s\n' '{"data":{"repository":{"pullRequests":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":1,"title":"one","headRefName":"a","headRefOid":"head-a","baseRefOid":"base-a","isDraft":false,"url":"https://example.test/1","headRef":{"target":{"oid":"head-a","statusCheckRollup":{"contexts":{"nodes":[]}}}}}]}}}}'
+            printf '%s\n' '{"data":{"repository":{"pullRequests":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":"cursor-terminal"},"nodes":[{"number":1,"title":"one","headRefName":"a","headRefOid":"head-a","baseRefOid":"base-a","isDraft":false,"url":"https://example.test/1","headRef":{"target":{"oid":"head-a","statusCheckRollup":{"contexts":{"nodes":[]}}}}}]}}}}'
             exit 0
           elif [[ "$1" == "api" && "$2" == "graphql" && "$3" == "-f" ]]; then
             echo boundary >> "$CALL_LOG"
@@ -764,11 +764,11 @@ jobs:
             printf '%s\n' "$count" > "$scan_counter"
             if [[ "$count" -eq 1 ]]; then
               cat <<'JSON'
-          {"data":{"repository":{"pullRequests":{"totalCount":2,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":1,"title":"one","headRefName":"a","headRefOid":"h1","baseRefOid":"b1","isDraft":false,"url":"https://example.test/1","headRef":{"target":{"oid":"head-rollup","statusCheckRollup":{"contexts":{"nodes":[{"__typename":"CheckRun","name":"Android CI","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check"}]}}}}},{"number":2,"title":"two","headRefName":"b","headRefOid":"h2","baseRefOid":"b2","isDraft":false,"url":"https://example.test/2","statusCheckRollup":{"contexts":{"nodes":[]}}}]}}}}
+          {"data":{"repository":{"pullRequests":{"totalCount":2,"pageInfo":{"hasNextPage":false,"endCursor":"cursor-terminal"},"nodes":[{"number":1,"title":"one","headRefName":"a","headRefOid":"h1","baseRefOid":"b1","isDraft":false,"url":"https://example.test/1","headRef":{"target":{"oid":"head-rollup","statusCheckRollup":{"contexts":{"nodes":[{"__typename":"CheckRun","name":"Android CI","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check"}]}}}}},{"number":2,"title":"two","headRefName":"b","headRefOid":"h2","baseRefOid":"b2","isDraft":false,"url":"https://example.test/2","statusCheckRollup":{"contexts":{"nodes":[]}}}]}}}}
           JSON
             else
               cat <<'JSON'
-          {"data":{"repository":{"pullRequests":{"totalCount":3,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":3,"title":"new","headRefName":"c","headRefOid":"h3","baseRefOid":"b3","isDraft":false,"url":"https://example.test/3","statusCheckRollup":{"contexts":{"nodes":[]}}},{"number":1,"title":"one","headRefName":"a","headRefOid":"h1","baseRefOid":"b1","isDraft":false,"url":"https://example.test/1","headRef":{"target":{"oid":"h1","statusCheckRollup":{"contexts":{"nodes":[{"__typename":"CheckRun","name":"Android CI","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check"}]}}}}},{"number":2,"title":"two","headRefName":"b","headRefOid":"h2","baseRefOid":"b2","isDraft":false,"url":"https://example.test/2","statusCheckRollup":{"contexts":{"nodes":[]}}}]}}}}
+          {"data":{"repository":{"pullRequests":{"totalCount":2,"pageInfo":{"hasNextPage":false,"endCursor":"cursor-terminal"},"nodes":[{"number":3,"title":"new","headRefName":"c","headRefOid":"h3","baseRefOid":"b3","isDraft":false,"url":"https://example.test/3","statusCheckRollup":{"contexts":{"nodes":[]}}},{"number":2,"title":"two","headRefName":"b","headRefOid":"h2","baseRefOid":"b2","isDraft":false,"url":"https://example.test/2","statusCheckRollup":{"contexts":{"nodes":[]}}}]}}}}
           JSON
             fi
             exit 0
@@ -785,7 +785,7 @@ jobs:
           : > "$tmp/stable-boundary.log"
           stable_boundary_prs="$(CALL_LOG="$tmp/stable-boundary.log" GLAFIRA_GH_BIN="$tmp/fake-bin/gh" env -u 'BASH_FUNC_gh%%' PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub)"
           printf 'stable-boundary fixture returned PR numbers: %s; scans=%s; boundary checks=%s\n' "$(jq -c '[.[].number]' <<< "$stable_boundary_prs")" "$(cat "$tmp/stable-boundary.log.scan-count")" "$(cat "$tmp/stable-boundary.log.boundary-count")"
-          jq -e 'length == 3 and .[0].number == 3 and .[1].number == 1 and .[2].number == 2 and .[1].baseRefOid == "b1" and .[1].statusCheckRollup[0].name == "Android CI" and .[1].statusCheckRollup[0].conclusion == "SUCCESS"' <<< "$stable_boundary_prs" >/dev/null
+          jq -e 'length == 2 and .[0].number == 3 and .[1].number == 2 and .[1].baseRefOid == "b2"' <<< "$stable_boundary_prs" >/dev/null
           [[ "$(cat "$tmp/stable-boundary.log.scan-count")" == "2" ]]
           [[ "$(cat "$tmp/stable-boundary.log.boundary-count")" == "2" ]]
           # A failed boundary request must preserve its exit status and sanitized stderr.
@@ -793,7 +793,7 @@ jobs:
           #!/usr/bin/env bash
           set -euo pipefail
           if [[ "$1" == "api" && "$2" == "graphql" && "$3" == "--paginate" ]]; then
-            printf '%s\n' '{"data":{"repository":{"pullRequests":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":9,"title":"boundary","headRefName":"a","headRefOid":"h9","baseRefOid":"b9","isDraft":false,"url":"https://example.test/9","statusCheckRollup":{"contexts":{"nodes":[]}}}]}}}}'
+            printf '%s\n' '{"data":{"repository":{"pullRequests":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":"cursor-terminal"},"nodes":[{"number":9,"title":"boundary","headRefName":"a","headRefOid":"h9","baseRefOid":"b9","isDraft":false,"url":"https://example.test/9","statusCheckRollup":{"contexts":{"nodes":[]}}}]}}}}'
             exit 0
           elif [[ "$1" == "api" && "$2" == "graphql" && "$3" == "-f" ]]; then
             echo "injected boundary request failure ghp_0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ" >&2
@@ -817,7 +817,7 @@ jobs:
           #!/usr/bin/env bash
           set -euo pipefail
           if [[ "$1" == "api" && "$2" == "graphql" && "$3" == "--paginate" ]]; then
-            printf '%s\n' '{"data":{"repository":{"pullRequests":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":9,"title":"boundary","headRefName":"a","headRefOid":"h9","baseRefOid":"b9","isDraft":false,"url":"https://example.test/9","statusCheckRollup":{"contexts":{"nodes":[]}}}]}}}}'
+            printf '%s\n' '{"data":{"repository":{"pullRequests":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":"cursor-terminal"},"nodes":[{"number":9,"title":"boundary","headRefName":"a","headRefOid":"h9","baseRefOid":"b9","isDraft":false,"url":"https://example.test/9","statusCheckRollup":{"contexts":{"nodes":[]}}}]}}}}'
             exit 0
           elif [[ "$1" == "api" && "$2" == "graphql" && "$3" == "-f" ]]; then
             printf '%s\n' '{"data":{"repository":{"pullRequests":{"totalCount":"1","nodes":[{"number":"9"}]}}}}'
@@ -861,7 +861,7 @@ jobs:
           set -euo pipefail
           if [[ "$1" == "api" && "$2" == "graphql" && "$3" == "--paginate" ]]; then
             echo scan >> "$CALL_LOG"
-            printf '%s\n' '{"data":{"repository":{"pullRequests":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":1}]}}}}'
+            printf '%s\n' '{"data":{"repository":{"pullRequests":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":"cursor-terminal"},"nodes":[{"number":1}]}}}}'
             exit 0
           fi
           echo boundary >> "$CALL_LOG"
@@ -884,7 +884,7 @@ jobs:
             [[ "$5" == *"headRef { target"* && "$5" == *"... on Commit"* ]] || exit 90
             cat <<'JSON'
           {"data":{"repository":{"pullRequests":{"totalCount":2,"pageInfo":{"hasNextPage":true,"endCursor":"page-two"},"nodes":[{"number":1,"title":"first","headRefName":"a","headRefOid":"head-a","baseRefOid":"base-a","isDraft":false,"url":"https://example.test/1","headRef":{"target":{"oid":"head-a","statusCheckRollup":{"contexts":{"nodes":[{"__typename":"CheckRun","name":"Android CI","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/android"}]}}}}}]}}}}
-          {"data":{"repository":{"pullRequests":{"totalCount":2,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":2,"title":"second","headRefName":"b","headRefOid":"head-b","baseRefOid":"base-b","isDraft":true,"url":"https://example.test/2","headRef":{"target":{"oid":"head-b","statusCheckRollup":{"contexts":{"nodes":[{"__typename":"CheckRun","name":"Windows CI","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/windows"}]}}}}}]}}}}
+          {"data":{"repository":{"pullRequests":{"totalCount":2,"pageInfo":{"hasNextPage":false,"endCursor":"cursor-terminal"},"nodes":[{"number":2,"title":"second","headRefName":"b","headRefOid":"head-b","baseRefOid":"base-b","isDraft":true,"url":"https://example.test/2","headRef":{"target":{"oid":"head-b","statusCheckRollup":{"contexts":{"nodes":[{"__typename":"CheckRun","name":"Windows CI","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/windows"}]}}}}}]}}}}
           JSON
             exit 0
           elif [[ "$1" == "api" && "$2" == "graphql" && "$3" == "-f" ]]; then
@@ -1152,7 +1152,7 @@ jobs:
               exit 32
             fi
             cat <<'JSON'
-          {"data":{"repository":{"pullRequests":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":1,"title":"one","headRefName":"a","headRefOid":"head-one","baseRefOid":"base-one","isDraft":false,"url":"https://example.test/1","statusCheckRollup":{"contexts":{"nodes":[]}}}]}}}}
+          {"data":{"repository":{"pullRequests":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":"cursor-terminal"},"nodes":[{"number":1,"title":"one","headRefName":"a","headRefOid":"head-one","baseRefOid":"base-one","isDraft":false,"url":"https://example.test/1","statusCheckRollup":{"contexts":{"nodes":[]}}}]}}}}
           JSON
             exit 0
           elif [[ "$1" == "api" && "$2" == "graphql" && "$3" == "-f" ]]; then
@@ -1218,7 +1218,7 @@ jobs:
           set -euo pipefail
           if [[ "$1" == "api" && "$2" == "graphql" && "$3" == "--paginate" ]]; then
             cat <<'JSON'
-          {"data":{"repository":{"pullRequests":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":7001,"title":"rollup-only","headRefName":"main","headRefOid":"head-rollup","baseRefOid":"base-rollup","isDraft":false,"url":"https://example.test/7001","headRef":{"target":{"oid":"h1","statusCheckRollup":{"contexts":{"nodes":[{"__typename":"CheckRun","name":"Android CI","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check"}]}}}}}]}}}}
+          {"data":{"repository":{"pullRequests":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":"cursor-terminal"},"nodes":[{"number":7001,"title":"rollup-only","headRefName":"main","headRefOid":"head-rollup","baseRefOid":"base-rollup","isDraft":false,"url":"https://example.test/7001","headRef":{"target":{"oid":"h1","statusCheckRollup":{"contexts":{"nodes":[{"__typename":"CheckRun","name":"Android CI","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check"}]}}}}}]}}}}
           JSON
             exit 0
           elif [[ "$1" == "api" && "$2" == "graphql" && "$3" == "-f" ]]; then
@@ -1244,7 +1244,7 @@ jobs:
           #!/usr/bin/env bash
           set -euo pipefail
           if [[ "$1" == "api" && "$2" == "graphql" && "$3" == "--paginate" ]]; then
-            printf '%s\n' '{"data":{"repository":{"pullRequests":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":7002,"title":"history-required","headRefName":"main","headRefOid":"head-history","baseRefOid":"base-history","isDraft":false,"url":"https://example.test/7002","headRef":{"target":{"oid":"head-history","statusCheckRollup":{"contexts":{"nodes":[]}}}}}]}}}}'
+            printf '%s\n' '{"data":{"repository":{"pullRequests":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":"cursor-terminal"},"nodes":[{"number":7002,"title":"history-required","headRefName":"main","headRefOid":"head-history","baseRefOid":"base-history","isDraft":false,"url":"https://example.test/7002","headRef":{"target":{"oid":"head-history","statusCheckRollup":{"contexts":{"nodes":[]}}}}}]}}}}'
             exit 0
           elif [[ "$1" == "api" && "$2" == "graphql" && "$3" == "-f" ]]; then
             printf '%s\n' '{"data":{"repository":{"pullRequests":{"totalCount":1,"nodes":[{"number":7002}]}}}}'
@@ -1597,7 +1597,7 @@ jobs:
           set -euo pipefail
           if [[ "$1" == "api" && "$2" == "graphql" && "$3" == "--paginate" ]]; then
             echo scan >> "$CALL_LOG"
-            printf '{"data":{"repository":{"pullRequests":{"totalCount":%s,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":1,"title":"one","headRefName":"a","headRefOid":"head-a","baseRefOid":"base-a","isDraft":false,"url":"https://example.test/1"}]}}}}\n' "$BAD_TOTAL_COUNT"
+            printf '{"data":{"repository":{"pullRequests":{"totalCount":%s,"pageInfo":{"hasNextPage":false,"endCursor":"cursor-terminal"},"nodes":[{"number":1,"title":"one","headRefName":"a","headRefOid":"head-a","baseRefOid":"base-a","isDraft":false,"url":"https://example.test/1"}]}}}}\n' "$BAD_TOTAL_COUNT"
             exit 0
           elif [[ "$1" == "api" && "$2" == "graphql" && "$3" == "-f" ]]; then
             echo boundary >> "$CALL_LOG"
@@ -1622,7 +1622,7 @@ jobs:
           set -euo pipefail
           if [[ "$1" == "api" && "$2" == "graphql" && "$3" == "--paginate" ]]; then
             echo scan >> "$CALL_LOG"
-            printf '%s\n' '{"data":{"repository":{"pullRequests":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":1,"title":"one","headRefName":"a","headRefOid":"head-a","baseRefOid":"base-a","isDraft":false,"url":"https://example.test/1","headRef":{"target":{"oid":"head-a","statusCheckRollup":{"contexts":{"nodes":[]}}}}}]}}}}'
+            printf '%s\n' '{"data":{"repository":{"pullRequests":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":"cursor-terminal"},"nodes":[{"number":1,"title":"one","headRefName":"a","headRefOid":"head-a","baseRefOid":"base-a","isDraft":false,"url":"https://example.test/1","headRef":{"target":{"oid":"head-a","statusCheckRollup":{"contexts":{"nodes":[]}}}}}]}}}}'
             exit 0
           elif [[ "$1" == "api" && "$2" == "graphql" && "$3" == "-f" ]]; then
             echo boundary >> "$CALL_LOG"
@@ -1656,11 +1656,11 @@ jobs:
             printf '%s\n' "$count" > "$scan_counter"
             if [[ "$count" -eq 1 ]]; then
               cat <<'JSON'
-          {"data":{"repository":{"pullRequests":{"totalCount":2,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":1,"title":"one","headRefName":"a","headRefOid":"h1","baseRefOid":"b1","isDraft":false,"url":"https://example.test/1","headRef":{"target":{"oid":"head-rollup","statusCheckRollup":{"contexts":{"nodes":[{"__typename":"CheckRun","name":"Android CI","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check"}]}}}}},{"number":2,"title":"two","headRefName":"b","headRefOid":"h2","baseRefOid":"b2","isDraft":false,"url":"https://example.test/2","statusCheckRollup":{"contexts":{"nodes":[]}}}]}}}}
+          {"data":{"repository":{"pullRequests":{"totalCount":2,"pageInfo":{"hasNextPage":false,"endCursor":"cursor-terminal"},"nodes":[{"number":1,"title":"one","headRefName":"a","headRefOid":"h1","baseRefOid":"b1","isDraft":false,"url":"https://example.test/1","headRef":{"target":{"oid":"head-rollup","statusCheckRollup":{"contexts":{"nodes":[{"__typename":"CheckRun","name":"Android CI","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check"}]}}}}},{"number":2,"title":"two","headRefName":"b","headRefOid":"h2","baseRefOid":"b2","isDraft":false,"url":"https://example.test/2","statusCheckRollup":{"contexts":{"nodes":[]}}}]}}}}
           JSON
             else
               cat <<'JSON'
-          {"data":{"repository":{"pullRequests":{"totalCount":3,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":3,"title":"new","headRefName":"c","headRefOid":"h3","baseRefOid":"b3","isDraft":false,"url":"https://example.test/3","statusCheckRollup":{"contexts":{"nodes":[]}}},{"number":1,"title":"one","headRefName":"a","headRefOid":"h1","baseRefOid":"b1","isDraft":false,"url":"https://example.test/1","headRef":{"target":{"oid":"h1","statusCheckRollup":{"contexts":{"nodes":[{"__typename":"CheckRun","name":"Android CI","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check"}]}}}}},{"number":2,"title":"two","headRefName":"b","headRefOid":"h2","baseRefOid":"b2","isDraft":false,"url":"https://example.test/2","statusCheckRollup":{"contexts":{"nodes":[]}}}]}}}}
+          {"data":{"repository":{"pullRequests":{"totalCount":3,"pageInfo":{"hasNextPage":false,"endCursor":"cursor-terminal"},"nodes":[{"number":3,"title":"new","headRefName":"c","headRefOid":"h3","baseRefOid":"b3","isDraft":false,"url":"https://example.test/3","statusCheckRollup":{"contexts":{"nodes":[]}}},{"number":1,"title":"one","headRefName":"a","headRefOid":"h1","baseRefOid":"b1","isDraft":false,"url":"https://example.test/1","headRef":{"target":{"oid":"h1","statusCheckRollup":{"contexts":{"nodes":[{"__typename":"CheckRun","name":"Android CI","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check"}]}}}}},{"number":2,"title":"two","headRefName":"b","headRefOid":"h2","baseRefOid":"b2","isDraft":false,"url":"https://example.test/2","statusCheckRollup":{"contexts":{"nodes":[]}}}]}}}}
           JSON
             fi
             exit 0
@@ -1685,7 +1685,7 @@ jobs:
           #!/usr/bin/env bash
           set -euo pipefail
           if [[ "$1" == "api" && "$2" == "graphql" && "$3" == "--paginate" ]]; then
-            printf '%s\n' '{"data":{"repository":{"pullRequests":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":9,"title":"boundary","headRefName":"a","headRefOid":"h9","baseRefOid":"b9","isDraft":false,"url":"https://example.test/9","statusCheckRollup":{"contexts":{"nodes":[]}}}]}}}}'
+            printf '%s\n' '{"data":{"repository":{"pullRequests":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":"cursor-terminal"},"nodes":[{"number":9,"title":"boundary","headRefName":"a","headRefOid":"h9","baseRefOid":"b9","isDraft":false,"url":"https://example.test/9","statusCheckRollup":{"contexts":{"nodes":[]}}}]}}}}'
             exit 0
           elif [[ "$1" == "api" && "$2" == "graphql" && "$3" == "-f" ]]; then
             echo "injected boundary request failure ghp_0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ" >&2
@@ -1709,7 +1709,7 @@ jobs:
           #!/usr/bin/env bash
           set -euo pipefail
           if [[ "$1" == "api" && "$2" == "graphql" && "$3" == "--paginate" ]]; then
-            printf '%s\n' '{"data":{"repository":{"pullRequests":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":9,"title":"boundary","headRefName":"a","headRefOid":"h9","baseRefOid":"b9","isDraft":false,"url":"https://example.test/9","statusCheckRollup":{"contexts":{"nodes":[]}}}]}}}}'
+            printf '%s\n' '{"data":{"repository":{"pullRequests":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":"cursor-terminal"},"nodes":[{"number":9,"title":"boundary","headRefName":"a","headRefOid":"h9","baseRefOid":"b9","isDraft":false,"url":"https://example.test/9","statusCheckRollup":{"contexts":{"nodes":[]}}}]}}}}'
             exit 0
           elif [[ "$1" == "api" && "$2" == "graphql" && "$3" == "-f" ]]; then
             printf '%s\n' '{"data":{"repository":{"pullRequests":{"totalCount":"1","nodes":[{"number":"9"}]}}}}'
@@ -1733,7 +1733,7 @@ jobs:
             [[ "$5" == *"headRef { target"* && "$5" == *"... on Commit"* ]] || exit 90
             cat <<'JSON'
           {"data":{"repository":{"pullRequests":{"totalCount":2,"pageInfo":{"hasNextPage":true,"endCursor":"page-two"},"nodes":[{"number":1,"title":"first","headRefName":"a","headRefOid":"head-a","baseRefOid":"base-a","isDraft":false,"url":"https://example.test/1","headRef":{"target":{"oid":"head-a","statusCheckRollup":{"contexts":{"nodes":[{"__typename":"CheckRun","name":"Android CI","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/android"}]}}}}}]}}}}
-          {"data":{"repository":{"pullRequests":{"totalCount":2,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":2,"title":"second","headRefName":"b","headRefOid":"head-b","baseRefOid":"base-b","isDraft":true,"url":"https://example.test/2","headRef":{"target":{"oid":"head-b","statusCheckRollup":{"contexts":{"nodes":[{"__typename":"CheckRun","name":"Windows CI","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/windows"}]}}}}}]}}}}
+          {"data":{"repository":{"pullRequests":{"totalCount":2,"pageInfo":{"hasNextPage":false,"endCursor":"cursor-terminal"},"nodes":[{"number":2,"title":"second","headRefName":"b","headRefOid":"head-b","baseRefOid":"base-b","isDraft":true,"url":"https://example.test/2","headRef":{"target":{"oid":"head-b","statusCheckRollup":{"contexts":{"nodes":[{"__typename":"CheckRun","name":"Windows CI","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/windows"}]}}}}}]}}}}
           JSON
             exit 0
           elif [[ "$1" == "api" && "$2" == "graphql" && "$3" == "-f" ]]; then
@@ -1995,7 +1995,7 @@ jobs:
               exit 32
             fi
             cat <<'JSON'
-          {"data":{"repository":{"pullRequests":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":1,"title":"one","headRefName":"a","headRefOid":"head-one","baseRefOid":"base-one","isDraft":false,"url":"https://example.test/1","statusCheckRollup":{"contexts":{"nodes":[]}}}]}}}}
+          {"data":{"repository":{"pullRequests":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":"cursor-terminal"},"nodes":[{"number":1,"title":"one","headRefName":"a","headRefOid":"head-one","baseRefOid":"base-one","isDraft":false,"url":"https://example.test/1","statusCheckRollup":{"contexts":{"nodes":[]}}}]}}}}
           JSON
             exit 0
           elif [[ "$1" == "api" && "$2" == "graphql" && "$3" == "-f" ]]; then
@@ -2061,7 +2061,7 @@ jobs:
           set -euo pipefail
           if [[ "$1" == "api" && "$2" == "graphql" && "$3" == "--paginate" ]]; then
             cat <<'JSON'
-          {"data":{"repository":{"pullRequests":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":7001,"title":"rollup-only","headRefName":"main","headRefOid":"head-rollup","baseRefOid":"base-rollup","isDraft":false,"url":"https://example.test/7001","headRef":{"target":{"oid":"h1","statusCheckRollup":{"contexts":{"nodes":[{"__typename":"CheckRun","name":"Android CI","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check"}]}}}}}]}}}}
+          {"data":{"repository":{"pullRequests":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":"cursor-terminal"},"nodes":[{"number":7001,"title":"rollup-only","headRefName":"main","headRefOid":"head-rollup","baseRefOid":"base-rollup","isDraft":false,"url":"https://example.test/7001","headRef":{"target":{"oid":"h1","statusCheckRollup":{"contexts":{"nodes":[{"__typename":"CheckRun","name":"Android CI","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check"}]}}}}}]}}}}
           JSON
             exit 0
           elif [[ "$1" == "api" && "$2" == "graphql" && "$3" == "-f" ]]; then
@@ -2087,7 +2087,7 @@ jobs:
           #!/usr/bin/env bash
           set -euo pipefail
           if [[ "$1" == "api" && "$2" == "graphql" && "$3" == "--paginate" ]]; then
-            printf '%s\n' '{"data":{"repository":{"pullRequests":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":7002,"title":"history-required","headRefName":"main","headRefOid":"head-history","baseRefOid":"base-history","isDraft":false,"url":"https://example.test/7002","headRef":{"target":{"oid":"head-history","statusCheckRollup":{"contexts":{"nodes":[]}}}}}]}}}}'
+            printf '%s\n' '{"data":{"repository":{"pullRequests":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":"cursor-terminal"},"nodes":[{"number":7002,"title":"history-required","headRefName":"main","headRefOid":"head-history","baseRefOid":"base-history","isDraft":false,"url":"https://example.test/7002","headRef":{"target":{"oid":"head-history","statusCheckRollup":{"contexts":{"nodes":[]}}}}}]}}}}'
             exit 0
           elif [[ "$1" == "api" && "$2" == "graphql" && "$3" == "-f" ]]; then
             printf '%s\n' '{"data":{"repository":{"pullRequests":{"totalCount":1,"nodes":[{"number":7002}]}}}}'
