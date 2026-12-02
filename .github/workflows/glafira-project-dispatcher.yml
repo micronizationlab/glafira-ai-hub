@@ -1102,6 +1102,11 @@ jobs:
           fi
           comparison_file="$(mktemp)"
           trap 'rm -f "$comparison_file" "$fetch_error"' EXIT
+          # Reject stdin marker before filesystem checks or any fetch operation.
+          if [[ "$previous_file" == "-" ]]; then
+            echo "ERROR: previous PR snapshot must be a file path" >&2
+            exit 1
+          fi
           # Diagnose the caller's snapshot before copying it into private working state.
           if [[ ! -f "$previous_file" || ! -r "$previous_file" ]]; then
             echo "UNKNOWN: previous PR inventory snapshot is missing or unreadable: $previous_file" >&2
