@@ -29,6 +29,9 @@ concurrency:
 jobs:
   project-status:
     name: Reconcile all active GLAFIRA workstreams
+    # Draft PRs are deferred in the report; skip their own PR events and run
+    # reconciliation only when ready_for_review (or a later non-PR trigger).
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft != true }}
     runs-on: ubuntu-latest
     steps:
       - name: Prepare and test exact-head renderer
