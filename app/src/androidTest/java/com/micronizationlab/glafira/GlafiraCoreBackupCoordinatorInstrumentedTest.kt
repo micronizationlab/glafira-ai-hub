@@ -699,6 +699,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             throw error
         }
         var recordedOwner: String? = null
+        var cleanupFailure: Throwable? = null
         try {
         beforeFixtureHandleValidation()
         // Validate ownership relative to the pinned no-backup directory below. A
@@ -967,11 +968,27 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             Os.fsync(noBackupDirectoryFd)
             checkDirectoryDescriptorIdentity(expectedNoBackupRoot, noBackupDirectoryFd, expectedNoBackupKey, expectedNoBackupStat.st_dev, expectedNoBackupStat.st_ino)
         }
+        } catch (failure: Throwable) {
+            cleanupFailure = failure
+            throw failure
         } finally {
+            var closeFailure: Throwable? = null
             try {
                 Os.close(journalDirectoryFd)
-            } finally {
+            } catch (error: Throwable) {
+                closeFailure = error
+            }
+            try {
                 Os.close(noBackupDirectoryFd)
+            } catch (error: Throwable) {
+                if (closeFailure == null) closeFailure = error else closeFailure.addSuppressed(error)
+            }
+            if (closeFailure != null) {
+                if (cleanupFailure != null) {
+                    cleanupFailure.addSuppressed(closeFailure)
+                } else {
+                    throw closeFailure
+                }
             }
         }
     }
