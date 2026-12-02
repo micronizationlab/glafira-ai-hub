@@ -1274,9 +1274,9 @@ jobs:
           set -euo pipefail
           if [[ "$1" == "api" && "$2" == "graphql" ]]; then
             if [[ "$*" == *"object(oid:"* ]]; then
-              printf '%s\\n' '{"data":{"repository":{"object":{"oid":"short-final-head","statusCheckRollup":{"contexts":{"totalCount":2,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"__typename":"CheckRun","id":"check-node-one","databaseId":1,"name":"only returned check","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":""}]}}}}}}'
+              printf '%s\n' '{"data":{"repository":{"object":{"oid":"short-final-head","statusCheckRollup":{"contexts":{"totalCount":2,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"__typename":"CheckRun","id":"check-node-one","databaseId":1,"name":"only returned check","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":""}]}}}}}}'
             else
-              printf '%s\\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":43,"state":"OPEN","title":"short final check page","headRefName":"short","headRefOid":"short-final-head","baseRefOid":"short-base","isDraft":false,"url":"https://example.test/43"}]}}}}'
+              printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":43,"state":"OPEN","title":"short final check page","headRefName":"short","headRefOid":"short-final-head","baseRefOid":"short-base","isDraft":false,"url":"https://example.test/43"}]}}}}'
             fi
             exit 0
           fi
