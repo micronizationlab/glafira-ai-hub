@@ -1384,7 +1384,7 @@ jobs:
             {
               echo "# GLAFIRA Project Dispatcher"
               echo ""
-              echo "ERROR: GraphQL and REST open-PR inventory are unavailable; no status is reported as passing."
+              echo "ERROR: Initial GraphQL cursor-based open-PR inventory is unavailable; REST fallback also failed, so no status is reported as passing."
               echo ""
               echo "Fetch diagnostic: $failure_detail"
               echo ""
