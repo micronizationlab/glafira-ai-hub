@@ -216,7 +216,7 @@ This section is the controlling clarification wherever earlier wording in this f
 
 ### PR-size exceptions — one consistent approval deadline
 
-- The binding size policy is `docs/engineering/PR_SIZE_AND_MERGE_POLICY.md`. Any 201–300-line exception requires written owner/integrator approval **before implementation starts**; approval at PR submission is too late. More than 300 changed lines must be split.
+- The binding size policy is `docs/engineering/PR_SIZE_AND_MERGE_POLICY.md`. Any ordinary 201–300-line exception requires written owner/integrator approval **before implementation starts**; approval at PR submission is too late. More than 300 changed lines must be split, subject only to a specific written owner-authorized exception recorded under Section 9 for its named PR and existing scope.
 - The five-file limit is independent of line count. A file-count-only exception for 6–10 files and no more than 200 changed lines requires the same written approval before implementation, a single coherent change, exact file list and reason. It is not automatically granted by a line-count exception. More than 10 files must be split.
 - All mandatory review steps, design fallback instructions and branch guidance must use these same deadlines and limits. No local wording may weaken or delay the binding approval gate.
 
