@@ -12,11 +12,15 @@ import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import java.io.BufferedReader
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.CodingErrorAction
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.NoSuchFileException
@@ -83,6 +87,71 @@ private fun syncSmokeTestParentDirectory(path: Path) {
     } finally {
         android.system.Os.close(descriptor)
     }
+}
+
+private const val MAX_BACKUP_TREE_SNAPSHOT_BYTES = 16 * 1024
+private const val MAX_BIOMETRIC_SNAPSHOT_BYTES = 128
+private const val MAX_PROJECT_RESTORE_MANIFEST_BYTES = 64 * 1024
+private const val MAX_PROJECT_RESTORE_ENTRIES = 256
+
+private fun readBoundedUtf8(file: File, maxBytes: Int, label: String): String {
+    val path = file.toPath()
+    if (Files.isSymbolicLink(path) || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
+        throw IOException("Unsafe " + label + " file.")
+    }
+    val size = Files.size(path)
+    if (size > maxBytes) throw IOException(label + " exceeds its " + maxBytes + "-byte limit.")
+    val output = ByteArrayOutputStream(size.toInt().coerceAtMost(maxBytes))
+    Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS).use { input ->
+        val buffer = ByteArray(4096)
+        var total = 0
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) break
+            total += count
+            if (total > maxBytes) throw IOException(label + " exceeds its " + maxBytes + "-byte limit.")
+            output.write(buffer, 0, count)
+        }
+    }
+    return try {
+        Charsets.UTF_8.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+            .decode(ByteBuffer.wrap(output.toByteArray()))
+            .toString()
+    } catch (error: CharacterCodingException) {
+        throw IOException(label + " is not valid UTF-8.", error)
+    }
+}
+
+private fun decodeBase64Utf8Strict(value: String, label: String): String {
+    val bytes = try {
+        android.util.Base64.decode(value, android.util.Base64.NO_WRAP)
+    } catch (error: IllegalArgumentException) {
+        throw IOException(label + " contains invalid Base64.", error)
+    }
+    if (bytes.size > MAX_BACKUP_TREE_SNAPSHOT_BYTES) {
+        throw IOException(label + " exceeds the decoded byte limit.")
+    }
+    return try {
+        Charsets.UTF_8.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+            .decode(ByteBuffer.wrap(bytes))
+            .toString()
+    } catch (error: CharacterCodingException) {
+        throw IOException(label + " is not valid UTF-8.", error)
+    }
+}
+
+private fun removeSafeRecoveryTemp(temporary: File, label: String) {
+    val path = temporary.toPath()
+    if (!pathExistsNoFollowOrThrow(path)) return
+    if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
+        throw IOException("Unsafe " + label + " temporary record.")
+    }
+    check(temporary.delete()) { "Could not remove " + label + " temporary record." }
+    syncSmokeTestParentDirectory(path)
 }
 
 private const val PROJECT_RESTORE_TEMP_PREFIX = ".android-ui-smoke-restore-"
@@ -287,21 +356,22 @@ private fun backupTreeSmokeSnapshotFile(context: Context) =
     File(context.noBackupFilesDir, "android-ui-smoke-backup-tree.snapshot")
 
 /** Persist the original backup destination before the Backup Settings smoke test clears it. */
-internal fun persistBackupTreePreferenceSnapshot(context: Context, present: Boolean, value: String?) {
+internal fun persistBackupTreePreferenceSnapshot(context: Context, value: String?) {
     val snapshot = backupTreeSmokeSnapshotFile(context)
     val temporary = File(snapshot.path + ".tmp")
     check(!Files.isSymbolicLink(snapshot.toPath()) && !Files.isSymbolicLink(temporary.toPath())) {
         "Refusing to follow a backup-tree smoke snapshot symlink."
     }
-    if (temporary.exists()) check(temporary.isFile && temporary.delete()) {
-        "Could not remove an abandoned backup-tree smoke snapshot temp."
+    if (temporary.exists()) removeSafeRecoveryTemp(temporary, "backup-tree snapshot")
+    val encoded = if (value == null) {
+        "absent"
+    } else {
+        val valueBytes = value.toByteArray(Charsets.UTF_8)
+        if (valueBytes.size > MAX_BACKUP_TREE_SNAPSHOT_BYTES / 2) {
+            throw IOException("Backup-tree destination exceeds the smoke snapshot size limit.")
+        }
+        "present:" + android.util.Base64.encodeToString(valueBytes, android.util.Base64.NO_WRAP)
     }
-    val encoded = if (present) {
-        "present:" + android.util.Base64.encodeToString(
-            (value ?: "").toByteArray(Charsets.UTF_8),
-            android.util.Base64.NO_WRAP
-        )
-    } else "absent"
     FileOutputStream(temporary).use { output ->
         output.write(encoded.toByteArray(Charsets.UTF_8))
         output.fd.sync()
@@ -311,7 +381,6 @@ internal fun persistBackupTreePreferenceSnapshot(context: Context, present: Bool
     } catch (_: AtomicMoveNotSupportedException) {
         Files.move(temporary.toPath(), snapshot.toPath(), StandardCopyOption.REPLACE_EXISTING)
     }
-    // The snapshot is the only durable recovery record after this rename.
     syncSmokeTestParentDirectory(snapshot.toPath())
 }
 
@@ -319,32 +388,26 @@ internal fun persistBackupTreePreferenceSnapshot(context: Context, present: Bool
 internal fun recoverInterruptedBackupTreePreference(context: Context) {
     val snapshot = backupTreeSmokeSnapshotFile(context)
     val temporary = File(snapshot.path + ".tmp")
-    check(!Files.isSymbolicLink(snapshot.toPath()) && !Files.isSymbolicLink(temporary.toPath())) {
-        "Refusing to follow a backup-tree smoke snapshot symlink."
-    }
-    if (!Files.exists(snapshot.toPath(), LinkOption.NOFOLLOW_LINKS)) {
-        if (temporary.exists()) check(temporary.isFile && temporary.delete()) {
-            "Could not remove an abandoned backup-tree smoke snapshot temp."
-        }
+    val snapshotExists = pathExistsNoFollowOrThrow(snapshot.toPath())
+    if (!snapshotExists) {
+        removeSafeRecoveryTemp(temporary, "backup-tree snapshot")
         return
     }
-    check(Files.isRegularFile(snapshot.toPath(), LinkOption.NOFOLLOW_LINKS)) {
-        "Backup-tree smoke snapshot is not a regular file."
+    val payload = readBoundedUtf8(snapshot, MAX_BACKUP_TREE_SNAPSHOT_BYTES, "Backup-tree smoke snapshot")
+    val restoredValue: String? = when {
+        payload == "absent" -> null
+        payload.startsWith("present:") ->
+            decodeBase64Utf8Strict(payload.removePrefix("present:"), "Backup-tree destination")
+        else -> throw IOException("Backup-tree smoke snapshot is malformed; refusing to overwrite the preference.")
     }
+    // Validate and retire the temp before changing preferences or consuming the snapshot.
+    removeSafeRecoveryTemp(temporary, "backup-tree snapshot")
     val backupPreferences = context.getSharedPreferences(GlafiraBackupWorker.BACKUP_PREFS, Context.MODE_PRIVATE)
     val editor = backupPreferences.edit()
-    val payload = snapshot.readText(Charsets.UTF_8)
-    when {
-        payload == "absent" -> editor.remove(GlafiraBackupWorker.KEY_TREE_URI)
-        payload.startsWith("present:") -> {
-            val decoded = android.util.Base64.decode(payload.removePrefix("present:"), android.util.Base64.NO_WRAP)
-            editor.putString(GlafiraBackupWorker.KEY_TREE_URI, String(decoded, Charsets.UTF_8))
-        }
-        else -> error("Backup-tree smoke snapshot is malformed; refusing to overwrite the preference.")
-    }
+    if (restoredValue == null) editor.remove(GlafiraBackupWorker.KEY_TREE_URI)
+    else editor.putString(GlafiraBackupWorker.KEY_TREE_URI, restoredValue)
     check(editor.commit()) { "Could not recover backup destination after interrupted smoke test." }
     check(snapshot.delete()) { "Could not remove recovered backup-tree smoke snapshot." }
-    if (temporary.exists()) check(temporary.delete()) { "Could not remove stale backup-tree smoke snapshot temp." }
     syncSmokeTestParentDirectory(snapshot.toPath())
 }
 
