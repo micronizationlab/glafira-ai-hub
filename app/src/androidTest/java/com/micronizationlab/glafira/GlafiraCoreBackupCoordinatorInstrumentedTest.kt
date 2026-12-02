@@ -574,43 +574,6 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             "Orphan fixture reclamation requires the lifetime lock held from setup through teardown."
         }
         val ownerDirectory = appContext.noBackupFilesDir
-        val rollbackOwnerMarkerFile = File(ownerDirectory, "glafira-backup-instrumentation-owner")
-        val rollbackJournal = File(ownerDirectory, "glafira-restore-journal")
-        val rollbackTemporaryPattern = Regex(
-            """\.glafira-backup-instrumentation-owner\.([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.tmp"""
-        )
-        // A synced temporary rollback-owner record identifies the exact interrupted
-        // fixture only when no published marker or restore journal exists.
-        if (!Files.exists(rollbackOwnerMarkerFile.toPath(), LinkOption.NOFOLLOW_LINKS) &&
-            !Files.exists(rollbackJournal.toPath(), LinkOption.NOFOLLOW_LINKS)
-        ) {
-            ownerDirectory.listFiles { file ->
-                rollbackTemporaryPattern.matches(file.name) &&
-                    Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS)
-            }.orEmpty().forEach { temporary ->
-                val match = rollbackTemporaryPattern.matchEntire(temporary.name) ?: return@forEach
-                val runId = match.groupValues[1]
-                val parsed = try { UUID.fromString(runId) } catch (_: IllegalArgumentException) { null }
-                if (parsed == null || parsed.toString() != runId) return@forEach
-                if (::testRunId.isInitialized && runId == testRunId) return@forEach
-                val root = File(appContext.cacheDir, "glafira-backup-test-$runId")
-                if (Files.isSymbolicLink(root.toPath()) ||
-                    !Files.isDirectory(root.toPath(), LinkOption.NOFOLLOW_LINKS)
-                ) return@forEach
-                val alias = "glafira_test_rollback_" + runId.replace("-", "")
-                val rootOwner = fixtureRootOwnerMarker(root)
-                if (!Files.isRegularFile(rootOwner.toPath(), LinkOption.NOFOLLOW_LINKS) ||
-                    rootOwner.readText(Charsets.UTF_8) != "$runId\n$alias" ||
-                    File(root, "no-backup/glafira-restore-journal").exists() ||
-                    temporary.readText(Charsets.UTF_8) != runId
-                ) return@forEach
-                GlafiraRollbackSnapshotCipher(alias).deleteKey()
-                deleteTreeWithoutFollowingLinks(root.toPath())
-                syncMarkerDirectory(appContext.cacheDir)
-                check(temporary.delete()) { "Could not reclaim interrupted rollback-owner publication." }
-                syncMarkerDirectory(ownerDirectory)
-            }
-        }
         val temporaryMarkerPattern = Regex(
             """\.glafira-test-key-owner-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})-(primary|second|third)\.([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.tmp"""
         )
@@ -686,6 +649,12 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             if (::testRunId.isInitialized && runId == testRunId) return@forEach
             val owner = fixtureRootOwnerMarker(root)
             val alias = "glafira_test_rollback_" + runId.replace("-", "")
+            val rollbackDirectory = File(root, "no-backup")
+            val publishedRollbackMarker = File(rollbackDirectory, "glafira-backup-instrumentation-owner")
+            val rollbackJournal = File(rollbackDirectory, "glafira-restore-journal")
+            if (Files.exists(publishedRollbackMarker.toPath(), LinkOption.NOFOLLOW_LINKS) ||
+                Files.exists(rollbackJournal.toPath(), LinkOption.NOFOLLOW_LINKS)
+            ) return@forEach
             if (!owner.exists()) {
                 val temporaryOwnerPattern = Regex(
                     """\.fixture\.owner\.$runId\.([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.tmp"""
@@ -697,12 +666,33 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 val temporaryOwner = temporaryOwners.singleOrNull()
                 if (temporaryOwner != null &&
                     temporaryOwner.readText(Charsets.UTF_8) == "$runId\n$alias" &&
-                    !File(root, "no-backup/glafira-restore-journal").exists() &&
                     root.listFiles().orEmpty().all { it == temporaryOwner }
                 ) {
                     GlafiraRollbackSnapshotCipher(alias).deleteKey()
                     deleteTreeWithoutFollowingLinks(root.toPath())
                     syncMarkerDirectory(appContext.cacheDir)
+                }
+                return@forEach
+            }
+            if (!owner.isFile || Files.isSymbolicLink(owner.toPath()) ||
+                owner.readText(Charsets.UTF_8) != "$runId\n$alias"
+            ) return@forEach
+            val rollbackTemporaryPattern = Regex(
+                """\.glafira-backup-instrumentation-owner\.$runId\.([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.tmp"""
+            )
+            val rollbackTemporaries = rollbackDirectory.listFiles { file ->
+                rollbackTemporaryPattern.matches(file.name) &&
+                    Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS)
+            }.orEmpty()
+            val rollbackTemporary = rollbackTemporaries.singleOrNull()
+            if (rollbackTemporary != null && rollbackTemporary.readText(Charsets.UTF_8) != runId) {
+                return@forEach
+            }
+            // A temporary rollback-owner record is unpublished; the complete fixture
+            // owner record plus absent published marker/journal authorizes exact cleanup.
+            GlafiraRollbackSnapshotCipher(alias).deleteKey()
+            deleteTreeWithoutFollowingLinks(root.toPath())
+            syncMarkerDirectory(appContext.cacheDir)
                 }
                 return@forEach
             }
