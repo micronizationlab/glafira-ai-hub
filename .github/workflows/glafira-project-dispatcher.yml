@@ -1381,7 +1381,10 @@ jobs:
             {
               echo "# GLAFIRA Project Dispatcher"
               echo ""
-              echo "ERROR: Initial open-PR inventory could not be established; current identity is UNKNOWN. No status is reported as passing."
+              echo "ERROR: Initial open-PR inventory could not be established."
+              echo ""
+              echo "Current identity is UNKNOWN; this run is not a successful reconciliation."
+              echo "No status is reported as passing."
               echo ""
               echo "Fetch diagnostic: $failure_detail"
             } >> "$report_file"
@@ -2987,7 +2990,7 @@ jobs:
           else
             [[ "$?" -eq 1 ]]
           fi
-          grep -Fq "Initial open-PR inventory could not be established; current identity is UNKNOWN" "$tmp/report-initial-failure.md"
+          grep -Fq "Initial open-PR inventory could not be established." "$tmp/report-initial-failure.md"
           grep -Fq "Current identity is UNKNOWN" "$tmp/report-initial-failure.md"
           if grep -Fq "| PR |" "$tmp/report-initial-failure.md"; then
             echo "PR status table appeared after initial inventory failure" >&2; exit 1
