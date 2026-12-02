@@ -1432,6 +1432,53 @@ jobs:
           fi
           BUILD_REPORT
           chmod +x "$RUNNER_TEMP/build-dispatcher-status-report.sh"
+          cat > "$RUNNER_TEMP/build-dispatcher-status-report.sh" <<'BUILD'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          repo="${GH_REPO:?GH_REPO is required}"
+          summary_file="${GITHUB_STEP_SUMMARY:?GITHUB_STEP_SUMMARY is required}"
+          runner_temp="${RUNNER_TEMP:?RUNNER_TEMP is required}"
+          fetch_script="$runner_temp/fetch-open-prs.sh"
+          runs_fetch_script="$runner_temp/fetch-workflow-runs.sh"
+          comparator="$runner_temp/compare-pr-inventory.sh"
+          reconcile="$runner_temp/reconcile-pr-inventory.sh"
+          count_script="$runner_temp/count-initial-inventory.sh"
+          render_script="$runner_temp/render-stable-report.sh"
+          failure_summary_script="$runner_temp/write-reconciliation-failure-summary.sh"
+          initial_file="$(mktemp "$runner_temp/dispatcher-initial-prs.XXXXXX")"
+          latest_file="$(mktemp "$runner_temp/dispatcher-latest-prs.XXXXXX")"
+          runs_file="$(mktemp "$runner_temp/dispatcher-actions-runs.XXXXXX")"
+          initial_error="$(mktemp "$runner_temp/dispatcher-initial-error.XXXXXX")"
+          reconciliation_error="$(mktemp "$runner_temp/dispatcher-reconciliation-error.XXXXXX")"
+          count_file="$(mktemp "$runner_temp/dispatcher-initial-count.XXXXXX")"
+          trap 'rm -f "$initial_file" "$latest_file" "$runs_file" "$initial_error" "$reconciliation_error" "$count_file"' EXIT
+
+          if ! bash "$fetch_script" "$repo" > "$initial_file" 2>"$initial_error"; then
+            diagnostic="$(head -c 700 "$initial_error" 2>/dev/null | tr '\n' ' ' || true)"
+            [[ -n "$diagnostic" ]] || diagnostic="Initial PR inventory diagnostic unavailable."
+            {
+              echo "## ERROR: Dispatcher initial inventory unavailable"
+              echo ""
+              echo "Initial GraphQL cursor-based open-PR inventory is unavailable: $diagnostic"
+              echo ""
+              echo "Current identity is UNKNOWN; no PR status table was published."
+            } >> "$summary_file"
+            echo "ERROR: Initial GraphQL cursor-based open-PR inventory is unavailable: $diagnostic" >&2
+            exit 1
+          fi
+
+          if ! bash "$count_script" "$initial_file" "$summary_file" > "$count_file"; then
+            exit 1
+          fi
+          if ! bash "$reconcile" "$initial_file" "$latest_file" "$fetch_script" "$comparator" "$repo" "$runs_fetch_script" "$runs_file" > "$runner_temp/reconciliation-result.log" 2>"$reconciliation_error"; then
+            bash "$failure_summary_script" "$summary_file" "$reconciliation_error"
+            exit 1
+          fi
+          if ! bash "$render_script" "$latest_file" "$runs_file" "$summary_file"; then
+            bash "$failure_summary_script" "$summary_file" "$reconciliation_error"
+            exit 1
+          fi
+          BUILD
           cat > "$RUNNER_TEMP/test-renderer.sh" <<'TEST'
           #!/usr/bin/env bash
           set -euo pipefail
