@@ -187,7 +187,7 @@ class GlafiraPortableSnapshotInstrumentedTest {
     }
 
     private fun syncFixtureDirectory(directory: File) {
-        val descriptor = Os.open(directory.absolutePath, OsConstants.O_RDONLY, 0)
+        val descriptor = Os.open(directory.absolutePath, OsConstants.O_RDONLY or OsConstants.O_DIRECTORY, 0)
         try {
             Os.fsync(descriptor)
         } finally {
@@ -656,6 +656,7 @@ class GlafiraPortableSnapshotInstrumentedTest {
             preferences.edit().putString("state", "committed").commit()
         )
         assertEquals("committed", preferences.getString("state", null))
+        assertEquals("The post-commit cleanup directory sync was exercised", 2, directorySyncCount)
         assertEquals(
             "Reopened readers must observe the durably committed snapshot",
             "committed",
