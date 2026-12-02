@@ -2036,7 +2036,7 @@ jobs:
           cat > "$tmp/fake-bin/gh" <<'GH_VALID_PROJECTION'
           #!/usr/bin/env bash
           set -euo pipefail
-          printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":1,"state":"OPEN","title":"projection fixture","headRefName":"fixture","headRefOid":"projection-head","baseRefOid":"projection-base","isDraft":false,"url":"https://example.test/1","statusCheckRollup":{"contexts":{"nodes":[]}}}]}}}}'
+          printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":1,"state":"OPEN","title":"projection fixture","headRefName":"fixture","headRefOid":"projection-head","baseRefName":"main","baseRefOid":"projection-base","isDraft":false,"url":"https://example.test/1","statusCheckRollup":{"contexts":{"nodes":[]}}}]}}}}'
           GH_VALID_PROJECTION
           chmod +x "$tmp/fake-bin/gh"
           if PATH="$tmp/failing-projection-jq:$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/projection-failure.stdout" 2>"$tmp/projection-failure.err"; then
