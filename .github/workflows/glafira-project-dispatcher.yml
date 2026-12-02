@@ -27,7 +27,7 @@ jobs:
     # Job-level concurrency prevents skipped Draft events from replacing ready checks.
     concurrency:
       group: ${{ github.event_name == 'pull_request' && format('glafira-project-dispatcher-pr-{0}', github.event.pull_request.number) || (github.event_name == 'workflow_run' && format('glafira-project-dispatcher-workflow-run-{0}', github.event.workflow_run.id)) || format('glafira-project-dispatcher-run-{0}', github.run_id) }}
-      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+      cancel-in-progress: true
     name: Reconcile all active GLAFIRA workstreams
     # Draft PRs are deferred in the report; skip their own PR events and run
     # reconciliation only when ready_for_review (or a later non-PR trigger).
