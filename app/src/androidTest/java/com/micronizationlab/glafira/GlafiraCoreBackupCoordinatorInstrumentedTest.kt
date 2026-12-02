@@ -1714,10 +1714,12 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
 
             secondCipher.deleteKey()
             thirdCipher.deleteKey()
-            fixtureKeyOwnerMarker(secondAlias, staleRunId).delete()
-            fixtureKeyOwnerMarker(thirdAlias, staleRunId).delete()
+            assertTrue("Secondary marker remains until the orphan sweep validates its missing key", fixtureKeyOwnerMarker(secondAlias, staleRunId).isFile)
+            assertTrue("Third marker remains until the orphan sweep validates its missing key", fixtureKeyOwnerMarker(thirdAlias, staleRunId).isFile)
             cleanupOwnedLeftoverRollbackFixture()
             assertFalse("Stale fixture root is reclaimed after all three aliases are absent", root.exists())
+            assertFalse("Orphan sweep removes the stale secondary marker", fixtureKeyOwnerMarker(secondAlias, staleRunId).exists())
+            assertFalse("Orphan sweep removes the stale third marker", fixtureKeyOwnerMarker(thirdAlias, staleRunId).exists())
         } finally {
             secondCipher.deleteKey()
             thirdCipher.deleteKey()
