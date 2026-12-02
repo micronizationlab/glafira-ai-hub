@@ -69,8 +69,8 @@ internal object ChatStorageQueue {
         Thread(runnable, "glafira-chat-storage").apply { isDaemon = true }
     }
 
-    fun <T> submit(block: () -> T): java.util.concurrent.Future<T> =
-        executor.submit<T> { block() }
+    fun <T> submit(block: suspend () -> T): java.util.concurrent.Future<T> =
+        executor.submit<T> { kotlinx.coroutines.runBlocking { block() } }
 }
 
 // Shared ICQ/XP palette is declared once in GlafiraDesignSystem.kt.
