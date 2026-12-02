@@ -833,6 +833,49 @@ jobs:
           fi
           grep -Fq "GraphQL open-PR boundary response has an invalid schema" "$tmp/malformed-boundary.err"
 
+          # Nonterminal pages require a nonempty cursor before the next page can be trusted.
+          cat > "$tmp/fake-bin/gh" <<'GH_MISSING_CURSOR'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          if [[ "$1" == "api" && "$2" == "graphql" && "$3" == "--paginate" ]]; then
+            echo scan >> "$CALL_LOG"
+            printf '%s\n' '{"data":{"repository":{"pullRequests":{"totalCount":2,"pageInfo":{"hasNextPage":true,"endCursor":null},"nodes":[{"number":1}]}}}}'
+            printf '%s\n' '{"data":{"repository":{"pullRequests":{"totalCount":2,"pageInfo":{"hasNextPage":false,"endCursor":"cursor-2"},"nodes":[{"number":2}]}}}}'
+            exit 0
+          fi
+          echo boundary >> "$CALL_LOG"
+          exit 99
+          GH_MISSING_CURSOR
+          chmod +x "$tmp/fake-bin/gh"
+          : > "$tmp/missing-cursor.log"
+          if missing_cursor="$(CALL_LOG="$tmp/missing-cursor.log" GLAFIRA_GH_BIN="$tmp/fake-bin/gh" env -u 'BASH_FUNC_gh%%' PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub 2>"$tmp/missing-cursor.err")"; then
+            echo "nonterminal page without endCursor was accepted" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          [[ -z "$missing_cursor" && "$(cat "$tmp/missing-cursor.log")" == "scan" ]]
+          grep -Fq "GraphQL open-PR response failed schema/completeness validation" "$tmp/missing-cursor.err"
+          # A nonempty terminal page must retain its final endCursor.
+          cat > "$tmp/fake-bin/gh" <<'GH_MISSING_TERMINAL_CURSOR'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          if [[ "$1" == "api" && "$2" == "graphql" && "$3" == "--paginate" ]]; then
+            echo scan >> "$CALL_LOG"
+            printf '%s\n' '{"data":{"repository":{"pullRequests":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":1}]}}}}'
+            exit 0
+          fi
+          echo boundary >> "$CALL_LOG"
+          exit 99
+          GH_MISSING_TERMINAL_CURSOR
+          chmod +x "$tmp/fake-bin/gh"
+          : > "$tmp/missing-terminal-cursor.log"
+          if missing_terminal_cursor="$(CALL_LOG="$tmp/missing-terminal-cursor.log" GLAFIRA_GH_BIN="$tmp/fake-bin/gh" env -u 'BASH_FUNC_gh%%' PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub 2>"$tmp/missing-terminal-cursor.err")"; then
+            echo "nonempty terminal page without endCursor was accepted" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          [[ -z "$missing_terminal_cursor" && "$(cat "$tmp/missing-terminal-cursor.log")" == "scan" ]]
+          grep -Fq "GraphQL open-PR response failed schema/completeness validation" "$tmp/missing-terminal-cursor.err"
           # A successful two-page inventory must retain every PR and its head-Commit check rollup.
           cat > "$tmp/fake-bin/gh" <<'GH_TWO_PAGES'
           #!/usr/bin/env bash
