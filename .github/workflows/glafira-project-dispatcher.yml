@@ -1217,7 +1217,7 @@ printf '%s\n' "$normalized_pr" >> "$normalized_prs_file"
                   printf '%s\n' '{"data":{"repository":{"object":{"oid":"h1","statusCheckRollup":{"contexts":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"__typename":"CheckRun","id":"check-node-101","databaseId":101,"name":"Android CI","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check"}]}}}}}}'
                   ;;
                 h2)
-                  printf '%s\n' '{"data":{"repository":{"object":{"oid":"h2","statusCheckRollup":{"contexts":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"__typename":"CheckRun","id":"check-node-202","databaseId":202,"name":"Windows CI","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/windows-check"}]}}}}}}'
+                  printf '%s\n' '{"data":{"repository":{"object":{"oid":"h2","statusCheckRollup":{"contexts":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"__typename":"CheckRun","id":"check-node-202","databaseId":null,"name":"Windows CI","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/windows-check"}]}}}}}}'
                   ;;
                 *) echo "missing or unexpected exact headOid argument: $requested_head" >&2; exit 25 ;;
               esac
@@ -1238,7 +1238,7 @@ printf '%s\n' "$normalized_pr" >> "$normalized_prs_file"
           GH
           chmod +x "$tmp/fake-bin/gh"
           gql_prs="$(PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub)"
-          jq -e 'length == 2 and .[0].baseRefOid == "b1" and .[0].statusCheckRollup[0].name == "Android CI" and .[0].statusCheckRollup[0].databaseId == 101 and .[1].number == 2 and .[1].statusCheckRollup[0].name == "Windows CI" and .[1].statusCheckRollup[0].databaseId == 202' <<< "$gql_prs" >/dev/null
+          jq -e 'length == 2 and .[0].baseRefOid == "b1" and .[0].statusCheckRollup[0].name == "Android CI" and .[0].statusCheckRollup[0].databaseId == 101 and .[1].number == 2 and .[1].statusCheckRollup[0].name == "Windows CI" and .[1].statusCheckRollup[0].databaseId == null' <<< "$gql_prs" >/dev/null
           mkdir -p "$tmp/failing-final-count-jq"
           cat > "$tmp/failing-final-count-jq/jq" <<'JQ'
           #!/usr/bin/env bash
