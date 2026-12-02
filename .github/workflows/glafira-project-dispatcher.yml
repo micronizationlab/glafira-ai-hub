@@ -70,7 +70,7 @@ jobs:
           runs_file="$2"
           jq_bin="$(type -P jq || true)"
           [[ -n "$jq_bin" && -x "$jq_bin" ]] || { echo "jq executable is unavailable" >&2; exit 2; }
-          trap 'status=$?; failed_command="$BASH_COMMAND"; printf "dispatcher renderer failed (exit %s): %s\n" "$status" "$failed_command" >&2; exit "$status"' ERR
+          trap 'status=$?; failed_command="$BASH_COMMAND"; printf "Dispatcher fixture failed (exit %s): %s\n" "$status" "$failed_command" >&2; exit "$status"' ERR
           if ! "$jq_bin" -s -e 'length == 1 and (.[0] | type == "array")' "$prs_file" >/dev/null 2>&1; then
             echo "pull request input must be a JSON array" >&2
             exit 2
@@ -3890,6 +3890,13 @@ jobs:
           # must never prevent either empty or non-empty inventories from being reported.
           bash -n "$RUNNER_TEMP/render-stable-report.sh"
           echo "dispatcher stable report shell syntax: PASS"
+
+          if [[ "${GLAFIRA_FIXTURE_FORCE_ERR_TRAP:-0}" == "1" ]]; then
+            bash -c 'exit 37'
+          fi
+          if [[ "${GLAFIRA_FIXTURE_FORCE_PROBE_FAILURE:-0}" == "1" ]]; then
+            force_probe_failure
+          fi
 
           TEST
           if ! bash -x "$RUNNER_TEMP/test-renderer.sh" >"$RUNNER_TEMP/test-renderer.log" 2>&1; then
