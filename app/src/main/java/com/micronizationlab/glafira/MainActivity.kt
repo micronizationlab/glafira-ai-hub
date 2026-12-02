@@ -761,16 +761,20 @@ fun ChatScreen(
 
     var inputText by remember(historyKey) { mutableStateOf("") }
     var draftInitialized by remember(historyKey) { mutableStateOf(false) }
-    LaunchedEffect(historyKey) {
+    var draftLoadError by remember(historyKey) { mutableStateOf<String?>(null) }
+    var draftLoadAttempt by remember(historyKey) { mutableIntStateOf(0) }
+    LaunchedEffect(historyKey, draftLoadAttempt) {
+        draftInitialized = false
+        draftLoadError = null
         try {
             val savedDraft = withContext(draftIoDispatcher) { loadDraft(context, project.id, agent.n) }
-            if (!draftInitialized) inputText = savedDraft
+            inputText = savedDraft
             draftInitialized = true
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            ToastHelper.short(context, error.message ?: "Не удалось загрузить черновик.")
-            draftInitialized = true
+            draftLoadError = error.message ?: "Не удалось загрузить черновик."
+            ToastHelper.short(context, draftLoadError!!)
         }
     }
     var selectedPhotoUri by remember(historyKey) { mutableStateOf<Uri?>(null) }
@@ -794,7 +798,7 @@ fun ChatScreen(
                             it.projectId == project.id && it.agentName == agent.n &&
                                 it.state != PendingDeliveryState.COMPLETED && it.state != PendingDeliveryState.CANCELLED
                         },
-                        if (shouldLoadPinned) loadPinned(context, historyKey) else null
+                        if (shouldLoadPinned) ChatStorageQueue.submit { loadPinned(context, historyKey) }.get() else null
                     )
                 }
                 messages = history
@@ -829,6 +833,7 @@ fun ChatScreen(
     var isSearching by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var showTransferDialog by remember { mutableStateOf(false) }
+    var transferInProgress by remember { mutableStateOf(false) }
     var showPinnedPanel by remember { mutableStateOf(false) }
     var messageActionIndex by remember { mutableStateOf<Int?>(null) }
     var showClearConfirm by remember { mutableStateOf(false) }
@@ -886,7 +891,7 @@ fun ChatScreen(
     fun persistPinned(updated: Set<Int>) {
         pinned = updated
         try {
-            draftIoDispatcher.executor.execute {
+            ChatStorageQueue.submit {
                 try {
                     savePinned(context, historyKey, updated)
                 } catch (error: Exception) {
@@ -925,8 +930,12 @@ fun ChatScreen(
             val spoken = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
             val text = spoken?.firstOrNull().orEmpty()
             if (text.isNotBlank()) {
-                inputText = (inputText + " " + text).trim()
-                enqueueDraftSave(inputText)
+                if (!draftInitialized) {
+                    ToastHelper.short(context, "Результат распознавания не применён: черновик ещё не загружен.")
+                } else {
+                    inputText = (inputText + " " + text).trim()
+                    enqueueDraftSave(inputText)
+                }
             }
         }
     }
@@ -966,6 +975,10 @@ fun ChatScreen(
     }
 
     fun startVoiceInput() {
+        if (!draftInitialized) {
+            ToastHelper.short(context, "Сначала загрузите черновик.")
+            return
+        }
         val hasPermission = ContextCompat.checkSelfPermission(
             context, Manifest.permission.RECORD_AUDIO
         ) == PackageManager.PERMISSION_GRANTED
@@ -1281,7 +1294,7 @@ fun ChatScreen(
                         }
                     }
                     Text("⬆", fontSize = 14.sp, color = Gr, modifier = Modifier.clickable { scope.launch { listState.animateScrollToItem(0) } }.padding(end = 8.dp))
-                    Text("📌", fontSize = 14.sp, modifier = Modifier.clickable { showPinnedPanel = !showPinnedPanel }.padding(end = 8.dp))
+                    Text("📌", fontSize = 14.sp, modifier = Modifier.clickable(enabled = historyInitialized) { showPinnedPanel = !showPinnedPanel }.padding(end = 8.dp))
                     Text("🔍", fontSize = 14.sp, modifier = Modifier.clickable { isSearching = true }.padding(end = 8.dp))
                     Text("↗", fontSize = 16.sp, color = Gr, modifier = Modifier.clickable { showTransferDialog = true }.padding(end = 8.dp))
                     Text("🔇", fontSize = 14.sp, modifier = Modifier.clickable {
@@ -1449,9 +1462,17 @@ fun ChatScreen(
                             )
                         }
                     }
+                    if (draftLoadError != null) {
+                        Text(
+                            "Черновик не загружен. Повторить",
+                            color = Red,
+                            fontSize = 11.sp,
+                            modifier = Modifier.clickable { draftLoadAttempt++ }.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
                     Row(Modifier.fillMaxWidth().padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(
-                        Modifier.size(36.dp).border(1.dp, if (isListening) Red else Gr, RoundedCornerShape(2.dp)).clickable { startVoiceInput() },
+                        Modifier.size(36.dp).border(1.dp, if (isListening) Red else if (draftInitialized) Gr else Tx, RoundedCornerShape(2.dp)).clickable(enabled = draftInitialized) { startVoiceInput() },
                         contentAlignment = Alignment.Center
                     ) { Text(if (isListening) "🔴" else "🎤", fontSize = 16.sp) }
                     Spacer(Modifier.width(6.dp))
@@ -1500,13 +1521,14 @@ fun ChatScreen(
                         val clearingHistoryKey = historyKey
                         scope.launch {
                             try {
-                                val cleared = withContext(draftIoDispatcher) {
+                                val clearFuture = ChatStorageQueue.submit {
                                     GlafiraCoreMaintenanceGate.withExecution {
                                         GlafiraFileMaintenance.withExclusive {
                                             clearChat(context, clearingHistoryKey)
                                         }
                                     }
                                 }
+                                val cleared = withContext(Dispatchers.IO) { clearFuture.get() }
                                 if (cleared) {
                                     messages = emptyList()
                                     pinned = emptySet()
@@ -1584,7 +1606,9 @@ fun ChatScreen(
                                 color = Gr,
                                 fontSize = 14.sp,
                                 fontFamily = FontFamily.Monospace,
-                                modifier = Modifier.fillMaxWidth().clickable {
+                                modifier = Modifier.fillMaxWidth().clickable(enabled = !transferInProgress) {
+                                    if (transferInProgress) return@clickable
+                                    transferInProgress = true
                                     val tail = messages.takeLast(5)
                                     val transferText = tail.joinToString("\n") { m ->
                                         val who = if (m.isUser) "Пользователь" else agent.n
@@ -1611,6 +1635,8 @@ fun ChatScreen(
                                             throw cancelled
                                         } catch (error: Exception) {
                                             ToastHelper.short(context, error.message ?: "Не удалось сохранить передачу агенту.")
+                                        } finally {
+                                            transferInProgress = false
                                         }
                                     }
                                 }.padding(vertical = 8.dp)
