@@ -70,7 +70,7 @@ jobs:
           runs_file="$2"
           jq_bin="$(type -P jq || true)"
           [[ -n "$jq_bin" && -x "$jq_bin" ]] || { echo "jq executable is unavailable" >&2; exit 2; }
-          trap 'status=$?; failed_command="$BASH_COMMAND"; printf "Dispatcher fixture failed (exit %s): %s\n" "$status" "$failed_command" >&2; exit "$status"' ERR
+          trap 'status=$?; failed_command="$BASH_COMMAND"; printf "dispatcher renderer failed (exit %s): %s\n" "$status" "$failed_command" >&2; exit "$status"' ERR
           if ! "$jq_bin" -s -e 'length == 1 and (.[0] | type == "array")' "$prs_file" >/dev/null 2>&1; then
             echo "pull request input must be a JSON array" >&2
             exit 2
@@ -1476,7 +1476,7 @@ jobs:
           bash "$RUNNER_TEMP/publish-dispatcher-summary.sh" "$RUNNER_TEMP/summary-unknown.md" "$RUNNER_TEMP/summary-unknown.out"
           cmp -s "$RUNNER_TEMP/summary-unknown.md" "$RUNNER_TEMP/summary-unknown.out"
           echo "Dispatcher summary publisher preserves normal and UNKNOWN reports and bounds large summaries: PASS"
-          trap 'status=$?; failed_command="$(printf "%s" "$BASH_COMMAND" | sed -E "s/(gh[pousr]_[A-Za-z0-9_-]{10,}|github_pat_[A-Za-z0-9_-]{10,}|[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+[^[:space:]]+)/[REDACTED]/g")"; printf "dispatcher renderer fixture failed (exit %s): %s\n" "$status" "$failed_command" >&2' ERR
+          trap 'status=$?; failed_command="$(printf "%s" "$BASH_COMMAND" | sed -E "s/(gh[pousr]_[A-Za-z0-9_-]{10,}|github_pat_[A-Za-z0-9_-]{10,}|[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+[^[:space:]]+)/[REDACTED]/g")"; printf "Dispatcher fixture failed (exit %s): %s\n" "$status" "$failed_command" >&2; exit "$status"' ERR
           print_probe_diagnostic() {
             local diagnostic_file="$1"
             if [[ -r "$diagnostic_file" ]]; then
