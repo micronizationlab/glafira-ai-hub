@@ -59,6 +59,36 @@ internal class PendingMessageStore(directory: File, private val sessionId: Strin
         return queue.first { it.id == message.id }
     }
 
+    /**
+     * Atomically admit at most one outstanding operation per chat. This closes the race
+     * between a UI recovery check and a concurrent explicit retry/replay transition.
+     */
+    fun addIfNoOutstanding(message: PendingMessage): Boolean {
+        var accepted = false
+        store.update({ emptyList() }) { current ->
+            when {
+                current.any { it.id == message.id } -> {
+                    accepted = true
+                    current
+                }
+                current.any {
+                    it.projectId == message.projectId &&
+                        it.agentName == message.agentName &&
+                        it.state in setOf(
+                            PendingDeliveryState.QUEUED,
+                            PendingDeliveryState.IN_FLIGHT,
+                            PendingDeliveryState.RESULT_READY
+                        )
+                } -> current
+                else -> {
+                    accepted = true
+                    current + message
+                }
+            }
+        }
+        return accepted
+    }
+
     fun claim(id: String, now: Long = System.currentTimeMillis()): PendingMessage? {
         var claimed: PendingMessage? = null
         store.update({ emptyList() }) { current -> current.map {

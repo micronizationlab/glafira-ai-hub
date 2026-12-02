@@ -3,23 +3,22 @@ package com.micronizationlab.glafira
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.NoSuchFileException
+import java.nio.file.Path
+import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.BasicFileAttributes
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
-import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
-import java.io.IOException
-import java.nio.file.Files
-import java.nio.file.LinkOption
-import java.nio.file.Path
-import java.nio.file.NoSuchFileException
-import java.nio.file.attribute.BasicFileAttributes
-import java.nio.file.StandardOpenOption
-import java.nio.file.StandardCopyOption
 import java.io.OutputStream
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -53,8 +52,6 @@ object BackupArchive {
     private const val TAG_BITS = 128
     private const val RESTORE_TEMP_REGISTRY = ".glafira-restore-temp-registry.json"
     private const val RESTORE_TEMP_REGISTRY_FORMAT = 1
-    // This ownership index contains paths only; keep diagnostics and smoke setup bounded to 1 MiB.
-    // Oversized/corrupt registries remain untouched and are treated as recovery evidence.
     private const val MAX_RESTORE_TEMP_REGISTRY_BYTES = 1 * 1024 * 1024
 
     fun create(context: Context, passphrase: CharArray): File {
@@ -153,6 +150,44 @@ object BackupArchive {
         }
     }
 
+    internal fun validatePortableSnapshotEntries(relativePaths: Collection<String>, requiredPath: String) {
+        require(requiredPath.isNotBlank() && !requiredPath.startsWith("/") &&
+            requiredPath.split("/").none { it == ".." || it.isBlank() }
+        ) { "Недопустимый путь переносимого снимка Core." }
+        val reservedDirectory = requiredPath.substringBeforeLast('/')
+        val reservedEntries = relativePaths.filter {
+            it == reservedDirectory || it.startsWith("$reservedDirectory/")
+        }
+        // Absence is reported by withVerifiedPortableSnapshot as a missing Core
+        // snapshot, not mislabeled as an unexpected sibling in the reserved directory.
+        if (reservedEntries.isEmpty()) return
+        require(reservedEntries.size == 1 && reservedEntries.single() == requiredPath) {
+            "Архив содержит посторонние данные в зарезервированном каталоге переносимого снимка Core."
+        }
+    }
+
+    internal fun <T> withVerifiedPortableSnapshot(
+        context: Context,
+        file: File,
+        passphrase: CharArray,
+        relativePath: String,
+        block: (File, BackupVerification) -> T
+    ): T {
+        require(relativePath.isNotBlank() && !relativePath.startsWith("/") &&
+            relativePath.split("/").none { it == ".." || it.isBlank() })
+        val extracted = decryptToStaging(context, file, passphrase)
+        try {
+            require(extracted.appId == context.packageName) { "Архив создан для другого приложения." }
+            validatePortableSnapshotEntries(extracted.files.map { it.relativePath }, relativePath)
+            val entry = requireNotNull(extracted.files.singleOrNull { it.relativePath == relativePath }) {
+                "Архив не содержит переносимый снимок Core. Старые raw SQLite архивы требуют исходного устройства."
+            }
+            return block(entry.file, extracted.verification)
+        } finally {
+            extracted.directory.deleteRecursively()
+        }
+    }
+
     internal fun <T> withVerifiedEntry(context: Context, file: File, passphrase: CharArray,
         relativePath: String, block: (File, BackupVerification) -> T): T {
         require(relativePath.isNotBlank() && !relativePath.startsWith("/") &&
@@ -205,6 +240,8 @@ object BackupArchive {
         } catch (restoreError: Exception) {
             safetySnapshotCanBeDeleted = false
             try {
+                // Remove only registered decrypted replacements before replaying the safety archive.
+                cleanupRestoreReplacementTemps(context)
                 val rollback = decryptToStaging(context, safetySnapshot, passphrase)
                 try {
                     val safePaths = rollback.files.map { it.relativePath }.toSet()
@@ -229,7 +266,98 @@ object BackupArchive {
         }
     }
 
-    /** A crash-left replacement is decrypted staging data and must keep Core gated until recovery. */
+    private fun applyStaged(context: Context, files: List<StagedFile>, safePreferences: JSONObject) {
+        val targetRoot = context.filesDir.canonicalFile
+        val restoredPaths = files.map { it.relativePath }.toSet()
+
+        // Restore an exact snapshot: files created after the selected backup must not survive it.
+        files.forEach { staged ->
+            require(!isLocalOnlyProtectedPath(staged.relativePath)) {
+                "Обычный архив не может заменять локальное хранилище паролей."
+            }
+            val target = File(targetRoot, staged.relativePath).canonicalFile
+            require(target.path.startsWith(targetRoot.path + File.separator)) { "Недопустимый путь в архиве." }
+            target.parentFile?.mkdirs()
+            val replacement = File(target.parentFile, target.name + ".restore-tmp")
+            val replacementRelative = replacement.relativeTo(targetRoot).invariantSeparatorsPath
+            var replacementCreated = false
+            var registryEntryCreated = false
+            var primaryFailure: Exception? = null
+            try {
+                if (Files.exists(replacement.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                    throw IOException("Временный файл восстановления уже существует и не принадлежит текущей операции: $replacementRelative")
+                }
+                registerRestoreReplacementTemp(context, replacementRelative)
+                registryEntryCreated = true
+                FileOutputStream(
+                    replacement,
+                    false
+                ).use { output ->
+                    // Sync the exact archive-mutated file while its write handle is open;
+                    // do not reopen unrelated files merely to force their contents.
+                    replacementCreated = true
+                    staged.file.inputStream().use { input -> input.copyTo(output) }
+                    output.fd.sync()
+                }
+                if (target.exists() && !target.delete()) {
+                    throw IllegalStateException("Не удалось заменить файл ${staged.relativePath}")
+                }
+                if (!replacement.renameTo(target)) {
+                    throw IllegalStateException("Не удалось восстановить файл ${staged.relativePath}")
+                }
+                replacementCreated = false
+                syncRestoreDirectory(checkNotNull(target.parentFile))
+                unregisterRestoreReplacementTemp(context, replacementRelative)
+                registryEntryCreated = false
+            } catch (failure: Exception) {
+                primaryFailure = failure
+                throw failure
+            } finally {
+                if (replacementCreated && Files.exists(replacement.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                    try {
+                        Files.delete(replacement.toPath())
+                        replacementCreated = false
+                    } catch (cleanup: Exception) {
+                        val primary = primaryFailure
+                        if (primary != null) primary.addSuppressed(cleanup) else throw cleanup
+                    }
+                }
+                if (registryEntryCreated && !replacementCreated) {
+                    try {
+                        val parent = replacement.parentFile
+                        if (parent != null && Files.isDirectory(parent.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+                            !Files.isSymbolicLink(parent.toPath())
+                        ) {
+                            syncRestoreDirectory(parent)
+                        }
+                        unregisterRestoreReplacementTemp(context, replacementRelative)
+                    } catch (cleanup: Exception) {
+                        val primary = primaryFailure
+                        if (primary != null) primary.addSuppressed(cleanup) else throw cleanup
+                    }
+                }
+            }
+        }
+
+        context.filesDir.walkTopDown()
+            .filter { it.isFile && !it.name.endsWith(".restore-tmp") && !it.name.endsWith(".tmp") }
+            .forEach { existing ->
+                val canonical = existing.canonicalFile
+                require(canonical.path.startsWith(targetRoot.path + File.separator)) {
+                    "Обнаружен файл вне каталога данных приложения."
+                }
+                val relative = canonical.relativeTo(targetRoot).invariantSeparatorsPath
+                if (!isLocalOnlyProtectedPath(relative) && relative !in restoredPaths) {
+                    if (!existing.delete()) {
+                        throw IllegalStateException("Не удалось удалить файл, отсутствующий в выбранной резервной копии: $relative")
+                    }
+                    existing.parentFile?.let(::syncRestoreDirectory)
+                }
+            }
+
+        restoreSafePreferences(context, safePreferences)
+    }
+
     internal fun hasRestoreReplacementTemps(context: Context): Boolean =
         hasRestoreReplacementTemps(restoreTempRegistry(context))
 
@@ -439,98 +567,6 @@ object BackupArchive {
         }
     }
 
-    private fun applyStaged(context: Context, files: List<StagedFile>, safePreferences: JSONObject) {
-        val targetRoot = context.filesDir.canonicalFile
-        val restoredPaths = files.map { it.relativePath }.toSet()
-
-        // Restore an exact snapshot: files created after the selected backup must not survive it.
-        files.forEach { staged ->
-            require(!isLocalOnlyProtectedPath(staged.relativePath)) {
-                "Обычный архив не может заменять локальное хранилище паролей."
-            }
-            val target = File(targetRoot, staged.relativePath).canonicalFile
-            require(target.path.startsWith(targetRoot.path + File.separator)) { "Недопустимый путь в архиве." }
-            target.parentFile?.mkdirs()
-            val replacement = File(target.parentFile, target.name + ".restore-tmp")
-            val replacementRelative = replacement.relativeTo(targetRoot).invariantSeparatorsPath
-            var replacementCreated = false
-            var registryEntryCreated = false
-            var primaryFailure: Exception? = null
-            try {
-                if (Files.exists(replacement.toPath(), LinkOption.NOFOLLOW_LINKS)) {
-                    throw IOException("Временный файл восстановления уже существует и не принадлежит текущей операции: $replacementRelative")
-                }
-                registerRestoreReplacementTemp(context, replacementRelative)
-                registryEntryCreated = true
-                FileOutputStream(
-                    replacement,
-                    false
-                ).use { output ->
-                    // Sync the exact archive-mutated file while its write handle is open;
-                    // do not reopen unrelated files merely to force their contents.
-                    replacementCreated = true
-                    staged.file.inputStream().use { input -> input.copyTo(output) }
-                    output.fd.sync()
-                }
-                if (target.exists() && !target.delete()) {
-                    throw IllegalStateException("Не удалось заменить файл ${staged.relativePath}")
-                }
-                if (!replacement.renameTo(target)) {
-                    throw IllegalStateException("Не удалось восстановить файл ${staged.relativePath}")
-                }
-                replacementCreated = false
-                syncRestoreDirectory(checkNotNull(target.parentFile))
-                unregisterRestoreReplacementTemp(context, replacementRelative)
-                registryEntryCreated = false
-            } catch (failure: Exception) {
-                primaryFailure = failure
-                throw failure
-            } finally {
-                if (replacementCreated && Files.exists(replacement.toPath(), LinkOption.NOFOLLOW_LINKS)) {
-                    try {
-                        Files.delete(replacement.toPath())
-                        replacementCreated = false
-                    } catch (cleanup: Exception) {
-                        val primary = primaryFailure
-                        if (primary != null) primary.addSuppressed(cleanup) else throw cleanup
-                    }
-                }
-                if (registryEntryCreated && !replacementCreated) {
-                    try {
-                        val parent = replacement.parentFile
-                        if (parent != null && Files.isDirectory(parent.toPath(), LinkOption.NOFOLLOW_LINKS) &&
-                            !Files.isSymbolicLink(parent.toPath())
-                        ) {
-                            syncRestoreDirectory(parent)
-                        }
-                        unregisterRestoreReplacementTemp(context, replacementRelative)
-                    } catch (cleanup: Exception) {
-                        val primary = primaryFailure
-                        if (primary != null) primary.addSuppressed(cleanup) else throw cleanup
-                    }
-                }
-            }
-        }
-
-        context.filesDir.walkTopDown()
-            .filter { it.isFile && !it.name.endsWith(".restore-tmp") && !it.name.endsWith(".tmp") }
-            .forEach { existing ->
-                val canonical = existing.canonicalFile
-                require(canonical.path.startsWith(targetRoot.path + File.separator)) {
-                    "Обнаружен файл вне каталога данных приложения."
-                }
-                val relative = canonical.relativeTo(targetRoot).invariantSeparatorsPath
-                if (!isLocalOnlyProtectedPath(relative) && relative !in restoredPaths) {
-                    if (!existing.delete()) {
-                        throw IllegalStateException("Не удалось удалить файл, отсутствующий в выбранной резервной копии: $relative")
-                    }
-                    existing.parentFile?.let(::syncRestoreDirectory)
-                }
-            }
-
-        restoreSafePreferences(context, safePreferences)
-    }
-
     private data class StagedFile(val relativePath: String, val file: File)
     private data class StagedArchive(
         val directory: File,
@@ -603,6 +639,9 @@ object BackupArchive {
                             } else {
                                 require(name.startsWith("data/")) { "Неизвестная запись в архиве." }
                                 val relative = name.removePrefix("data/")
+                                require(!isLocalOnlyProtectedPath(relative)) {
+                                    "Обычный архив не может содержать локальное хранилище паролей."
+                                }
                                 val destination = File(staging, relative).canonicalFile
                                 require(destination.path.startsWith(staging.canonicalPath + File.separator)) {
                                     "Недопустимый путь в архиве."
@@ -756,19 +795,15 @@ object BackupArchive {
             name.split("/").none { it == "." || it == ".." || it.isBlank() }) {
             "Обнаружен небезопасный путь в архиве."
         }
-        val relativePath = name.removePrefix("data/")
-        require(!isLocalOnlyProtectedPath(relativePath)) {
-            "Обычный архив не может содержать локальное хранилище паролей."
-        }
     }
-
-    private fun isLocalOnlyProtectedPath(relativePath: String): Boolean =
-        relativePath == LOCAL_ONLY_PASSWORD_VAULT_FILE
 
     /** Reject duplicate ZIP paths before staging; duplicate entries can otherwise shadow each other. */
     internal fun requireUniqueArchiveEntryName(names: MutableSet<String>, name: String) {
         require(names.add(name)) { "Повторная запись в архиве: $name" }
     }
+
+    private fun isLocalOnlyProtectedPath(relativePath: String): Boolean =
+        relativePath == LOCAL_ONLY_PASSWORD_VAULT_FILE
 
     private fun collectFiles(root: File): List<File> {
         val result = mutableListOf<File>()
@@ -776,8 +811,7 @@ object BackupArchive {
             val relativePath = file.relativeTo(root).invariantSeparatorsPath
             if (file.isFile && !isLocalOnlyProtectedPath(relativePath) &&
                 !file.name.startsWith("glafira-backup-") &&
-                !file.name.endsWith(".restore-tmp") && !file.name.endsWith(".tmp")
-            ) {
+                !file.name.endsWith(".restore-tmp") && !file.name.endsWith(".tmp")) {
                 result.add(file)
             }
         }

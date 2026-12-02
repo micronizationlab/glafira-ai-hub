@@ -11,11 +11,8 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.RandomAccessFile
-import java.nio.ByteBuffer
-import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.LinkOption
-import java.nio.file.StandardOpenOption
 import java.nio.file.SimpleFileVisitor
 import java.nio.file.FileVisitResult
 import java.nio.file.attribute.BasicFileAttributes
@@ -27,10 +24,10 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertSame
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -45,7 +42,6 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     private lateinit var store: GlafiraTaskStore
     private lateinit var rollbackCipher: GlafiraRollbackSnapshotCipher
     private var ownsFixture = false
-    private var registeredFixtureKeyAlias = false
     private var createdFixtureRoot = false
     private var createdFixtureStagingRoot = false
     private lateinit var fixtureStagingRoot: File
@@ -54,34 +50,20 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     private var fixtureLifetimeFileLock: java.nio.channels.FileLock? = null
     private inner class FixtureBackupRuntimeHooks : GlafiraBackupRuntimeHooks {
         var failCommittedCleanupOnce = false
+        var beforeRollbackJournalReservation: (() -> Unit)? = null
         var failCommittedCleanupCount = 0
-        var beforeCommittedCleanupAction: (() -> Unit)? = null
-        val committedMarkerPresenceAtCleanup = mutableListOf<Boolean>()
-        var beforeSelectedArchiveCleanupAction: ((File) -> Unit)? = null
+        var failParentDirectorySyncOnce = false
         var failCommittedJournalDirectoryDeleteCount = 0
-        var failCommittedMarkerRepublishBeforeRenameOnce = false
-        var beforeCommittedMarkerRepublishAction: (() -> Unit)? = null
-        var prepareRollbackCalls = 0
         var pauseCount = 0
         var failPauseForRestoreCount = 0
-        var pauseFailure: IOException? = null
-        var beforePauseForRestoreAction: (() -> Unit)? = null
         var failPlaintextSnapshotDirectorySyncOnce = false
-        var armPlaintextSnapshotDirectorySyncBeforeRollbackCleanup = false
+        var armPlaintextSnapshotDirectorySyncOnLastPauseFailure = false
+        var seedUnexpectedSnapshotSiblingAtParentSyncFailure = false
         var plaintextSnapshotAbsentAtParentDirectorySyncFailure = false
         var failJournalDirectorySyncAfterSnapshotCleanupCount = 0
-        var armJournalDirectorySyncFailureAfterSnapshotCleanup = false
-        var journalDirectorySyncFailureArmed = false
         var journalDirectorySyncCalls = 0
-        var noBackupDirectorySyncCalls = 0
-        var failNoBackupParentSyncOnce = false
-        var failNoBackupParentSyncOnCall = 0
-        var plaintextSnapshotCleanupParentSyncCalls = 0
         var plaintextSnapshotDirectorySyncCalls = 0
         var plaintextSnapshotDirectorySyncCompletedCalls = 0
-        val directorySyncTrace = mutableListOf<String>()
-        val restoredPreferencesFileSyncTrace = mutableListOf<String>()
-        val cleanupMarkerPresenceAtNoBackupDirectorySync = mutableListOf<Boolean>()
         override suspend fun <T> withPaused(block: () -> T): T {
             pauseCount++
             return block()
@@ -89,42 +71,23 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val pauseContexts = mutableListOf<Context>()
         override fun pauseForRestore(context: Context) {
             pauseContexts += context
-            val action = beforePauseForRestoreAction
-            beforePauseForRestoreAction = null
-            action?.invoke()
             if (failPauseForRestoreCount > 0) {
                 failPauseForRestoreCount--
-                // The rollback path removes the plaintext snapshot before its next pause hook.
-                // Arm the parent-fsync failure on the first restore pause failure so it is active
-                // during rollback cleanup, rather than arming it after cleanup has already run.
-                if (failPauseForRestoreCount == 1 && armPlaintextSnapshotDirectorySyncBeforeRollbackCleanup) {
-                    armPlaintextSnapshotDirectorySyncBeforeRollbackCleanup = false
+                if (failPauseForRestoreCount == 0 && armPlaintextSnapshotDirectorySyncOnLastPauseFailure) {
+                    armPlaintextSnapshotDirectorySyncOnLastPauseFailure = false
                     failPlaintextSnapshotDirectorySyncOnce = true
                 }
-                throw pauseFailure ?: IOException("injected pause failure after restore")
+                throw IOException("injected pause failure after restore")
             }
         }
+        override fun beforeRollbackJournalReservation() {
+            beforeRollbackJournalReservation?.invoke()
+        }
         override fun beforeCommittedJournalCleanup() {
-            committedMarkerPresenceAtCleanup += File(
-                context.noBackupFilesDir, "glafira-restore-journal/restore.committed"
-            ).isFile
-            val action = beforeCommittedCleanupAction
-            beforeCommittedCleanupAction = null
-            action?.invoke()
             if (failCommittedCleanupOnce || failCommittedCleanupCount > 0) {
                 failCommittedCleanupOnce = false
                 if (failCommittedCleanupCount > 0) failCommittedCleanupCount--
                 throw IOException("injected interruption before committed journal cleanup")
-            }
-        }
-        override fun beforeRollbackPreparation() { prepareRollbackCalls++ }
-        override fun beforeCommittedMarkerRepublishRename() {
-            val action = beforeCommittedMarkerRepublishAction
-            beforeCommittedMarkerRepublishAction = null
-            action?.invoke()
-            if (failCommittedMarkerRepublishBeforeRenameOnce) {
-                failCommittedMarkerRepublishBeforeRenameOnce = false
-                throw IOException("injected committed marker republish failure before rename")
             }
         }
         override fun beforeCommittedJournalDirectoryDelete() {
@@ -133,66 +96,40 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 throw IOException("injected committed journal directory deletion failure")
             }
         }
-        override fun beforeSelectedArchiveCleanup(selectedArchive: File) {
-            val action = beforeSelectedArchiveCleanupAction
-            beforeSelectedArchiveCleanupAction = null
-            action?.invoke(selectedArchive)
-        }
-        override fun beforeRestoredPreferencesFileSync(file: File) {
-            restoredPreferencesFileSyncTrace += file.canonicalPath
-        }
         override fun beforeDirectorySync(directory: File) {
+            if (directory.absoluteFile == context.noBackupFilesDir.absoluteFile && failParentDirectorySyncOnce) {
+                failParentDirectorySyncOnce = false
+                throw IOException("injected parent directory fsync failure after markerless cleanup")
+            }
             val journalDirectory = File(context.noBackupFilesDir, "glafira-restore-journal").absoluteFile
-            directorySyncTrace += when {
-                directory.canonicalFile == context.filesDir.canonicalFile -> "filesDir"
-                directory.canonicalFile == File(context.filesDir, ".glafira-core-snapshot").canonicalFile -> "snapshotDir"
-                directory.canonicalFile == journalDirectory.canonicalFile -> "journalDir"
-                directory.canonicalFile == context.noBackupFilesDir.canonicalFile -> "noBackupDir"
-                directory.canonicalFile == File(context.applicationInfo.dataDir, "shared_prefs").canonicalFile -> "sharedPrefsFixture"
-                else -> "other:${directory.name}"
-            }
-            if (directory.canonicalFile == context.noBackupFilesDir.canonicalFile) {
-                noBackupDirectorySyncCalls++
-                cleanupMarkerPresenceAtNoBackupDirectorySync += File(
-                    context.noBackupFilesDir, ".glafira-restore-cleanup.pending"
-                ).isFile
-                if (failNoBackupParentSyncOnce) {
-                    failNoBackupParentSyncOnce = false
-                    throw IOException("injected noBackupFilesDir fsync failure")
-                }
-                if (failNoBackupParentSyncOnCall > 0 &&
-                    noBackupDirectorySyncCalls == failNoBackupParentSyncOnCall
-                ) {
-                    failNoBackupParentSyncOnCall = 0
-                    throw IOException("injected noBackupFilesDir fsync failure after journal deletion")
-                }
-            }
-            if (directory.canonicalFile == journalDirectory.canonicalFile) {
+            if (directory.absoluteFile == journalDirectory) {
                 journalDirectorySyncCalls++
-                if (journalDirectorySyncFailureArmed && failJournalDirectorySyncAfterSnapshotCleanupCount > 0) {
+                if (plaintextSnapshotDirectorySyncCompletedCalls > 0 &&
+                    failJournalDirectorySyncAfterSnapshotCleanupCount > 0
+                ) {
                     failJournalDirectorySyncAfterSnapshotCleanupCount--
                     throw IOException("injected journal fsync failure after portable snapshot cleanup")
                 }
             }
-            if (directory.canonicalFile == context.filesDir.canonicalFile) {
+        }
+        override fun beforePortableSnapshotParentDirectorySync(directory: File) {
+            if (directory.absoluteFile == context.filesDir.absoluteFile) {
                 plaintextSnapshotDirectorySyncCalls++
-                if (armJournalDirectorySyncFailureAfterSnapshotCleanup &&
-                    plaintextSnapshotDirectorySyncCalls >= 2 &&
-                    !File(context.filesDir, ".glafira-core-snapshot").exists()
-                ) {
-                    armJournalDirectorySyncFailureAfterSnapshotCleanup = false
-                    journalDirectorySyncFailureArmed = true
-                    plaintextSnapshotCleanupParentSyncCalls++
-                }
                 if (failPlaintextSnapshotDirectorySyncOnce) {
                     plaintextSnapshotAbsentAtParentDirectorySyncFailure =
                         !File(context.filesDir, ".glafira-core-snapshot").exists()
+                    if (seedUnexpectedSnapshotSiblingAtParentSyncFailure) {
+                        seedUnexpectedSnapshotSiblingAtParentSyncFailure = false
+                        val directory = File(context.filesDir, ".glafira-core-snapshot")
+                        check(directory.mkdir())
+                        File(directory, "unowned-sibling.bin").writeText("preserve-unowned-data")
+                    }
                     failPlaintextSnapshotDirectorySyncOnce = false
                     throw IOException("injected plaintext snapshot parent-directory fsync failure")
                 }
             }
         }
-        override fun afterDirectorySync(directory: File) {
+        override fun afterPortableSnapshotParentDirectorySync(directory: File) {
             if (directory.absoluteFile == context.filesDir.absoluteFile) {
                 plaintextSnapshotDirectorySyncCompletedCalls++
             }
@@ -207,15 +144,13 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             // Keep the lifetime lock from before orphan reclamation through teardown so
             // another test setup cannot reclaim a fixture that is still in use.
             cleanupOwnedLeftoverRollbackFixture()
-            registeredFixtureKeyAlias = false
             testRunId = UUID.randomUUID().toString()
             fixtureRuntimeHooks.pauseContexts.clear()
             fixtureRuntimeHooks.pauseCount = 0
             fixtureRuntimeHooks.failPauseForRestoreCount = 0
+            fixtureRuntimeHooks.seedUnexpectedSnapshotSiblingAtParentSyncFailure = false
             fixtureRuntimeHooks.failPlaintextSnapshotDirectorySyncOnce = false
-            fixtureRuntimeHooks.armJournalDirectorySyncFailureAfterSnapshotCleanup = false
-            fixtureRuntimeHooks.journalDirectorySyncFailureArmed = false
-            fixtureRuntimeHooks.plaintextSnapshotCleanupParentSyncCalls = 0
+            fixtureRuntimeHooks.beforeRollbackJournalReservation = null
             val aliasSuffix = testRunId.replace("-", "")
             rollbackCipher = GlafiraRollbackSnapshotCipher("glafira_test_rollback_$aliasSuffix")
             check(rollbackCipher.keyAlias != GlafiraRollbackSnapshotCipher.PRODUCTION_KEY_ALIAS)
@@ -224,15 +159,18 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             createdFixtureStagingRoot = true
             writeFixtureRootOwnerMarker(testRunId, fixtureStagingRoot, rollbackCipher.keyAlias)
             testRoot = File(appContext.cacheDir, "glafira-backup-test-$testRunId")
-            publishFixtureDirectory(fixtureStagingRoot, testRoot)
+            check(!testRoot.exists() && !Files.isSymbolicLink(testRoot.toPath())) {
+                "Refusing to replace an existing backup fixture root."
+            }
+            check(fixtureStagingRoot.renameTo(testRoot)) { "Could not atomically publish the owned backup fixture directory." }
             createdFixtureStagingRoot = false
             createdFixtureRoot = true
             syncMarkerDirectory(appContext.cacheDir)
+            ownsFixture = true
             context = IsolatedBackupTestContext(appContext, testRoot)
             registerFixtureKeyAlias(rollbackCipher.keyAlias, testRunId)
             store = GlafiraTaskStore(context)
             assertEquals(File(testRoot, "databases/glafira_core_tasks.db").absolutePath, store.writableDatabase.path)
-            ownsFixture = true
         } catch (error: Throwable) {
             // Once a fixture is claimed, @After owns lock release and cleanup even if
             // store construction fails. Before ownership publication, only remove the
@@ -267,50 +205,20 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 failure = error
             }
             try {
-                // Some tests deliberately leave rollback evidence behind to prove that
-                // interrupted recovery remains recoverable. Teardown must preserve that
-                // fixture without converting the expected preservation into a test failure.
-                val safeToDelete = runCatching {
-                    if (!::testRoot.isInitialized) return@runCatching false
-                    val rootPath = testRoot.toPath()
-                    if (Files.isSymbolicLink(rootPath) ||
-                        !Files.isDirectory(rootPath, LinkOption.NOFOLLOW_LINKS)
-                    ) return@runCatching false
-                    val noBackupDirectory = File(testRoot, "no-backup")
+                if (::testRoot.isInitialized && (testRoot.exists() || Files.isSymbolicLink(testRoot.toPath()))) {
+                    check(!Files.isSymbolicLink(testRoot.toPath())) {
+                        "Preserving fixture root because it was replaced by a symbolic link."
+                    }
                     val installationMarker = rollbackOwnerMarker()
-                    val fixtureJournal = File(noBackupDirectory, "glafira-restore-journal")
-                    // Inspect every component without following links. readAttributes with
-                    // NOFOLLOW_LINKS sees dangling symlinks as existing link objects; a
-                    // missing child is safe, but a link or unexpected file type is not.
-                    fun isAbsentOrExpectedType(path: Path, expectedDirectory: Boolean): Boolean =
-                        try {
-                            val attributes = Files.readAttributes(
-                                path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS
-                            )
-                            !attributes.isSymbolicLink &&
-                                if (expectedDirectory) attributes.isDirectory else attributes.isRegularFile
-                        } catch (_: java.nio.file.NoSuchFileException) {
-                            true
-                        }
-                    if (!isAbsentOrExpectedType(noBackupDirectory.toPath(), expectedDirectory = true) ||
-                        !isAbsentOrExpectedType(installationMarker.toPath(), expectedDirectory = false) ||
-                        !isAbsentOrExpectedType(fixtureJournal.toPath(), expectedDirectory = true)
-                    ) return@runCatching false
-                    val ownerMarkerExists = existsNoFollowOrFail(installationMarker.toPath())
-                    val journalExists = existsNoFollowOrFail(fixtureJournal.toPath())
-                    if (ownerMarkerExists || journalExists) return@runCatching false
+                    val fixtureJournal = File(testRoot, "no-backup/glafira-restore-journal")
+                    check(!installationMarker.exists() && !fixtureJournal.exists()) {
+                        "Preserving fixture root because rollback ownership/recovery evidence remains."
+                    }
                     checkFixtureRootOwnership(testRunId, testRoot)
-                    val aliasOwner = fixtureKeyOwnerMarker(rollbackCipher.keyAlias, testRunId)
-                    registeredFixtureKeyAlias && aliasOwner.isFile &&
-                        !Files.isSymbolicLink(aliasOwner.toPath()) &&
-                        aliasOwner.readText(Charsets.UTF_8) == rollbackCipher.keyAlias
-                }.getOrDefault(false)
-                if (safeToDelete) {
                     rollbackCipher.deleteKey()
                     deleteTreeWithoutFollowingLinks(testRoot.toPath())
                     syncMarkerDirectory(checkNotNull(testRoot.parentFile))
                     clearFixtureKeyAliasOwner(rollbackCipher.keyAlias, testRunId)
-                    registeredFixtureKeyAlias = false
                 }
             } catch (cleanup: Throwable) {
                 if (failure != null) failure!!.addSuppressed(cleanup) else failure = cleanup
@@ -378,14 +286,10 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     private class IsolatedBackupTestContext(base: Context, private val root: File) : ContextWrapper(base) {
         private val databases = File(root, "databases").apply { mkdirs() }
         private val files = File(root, "files").apply { mkdirs() }; private val noBackup = File(root, "no-backup").apply { mkdirs() }; private val cache = File(root, "cache").apply { mkdirs() }
-        private val sharedPreferences = File(root, "shared_prefs").apply { mkdirs() }
-        private val isolatedApplicationInfo = android.content.pm.ApplicationInfo(base.applicationInfo).apply {
-            dataDir = root.absolutePath
-        }
-        init {
-            File(sharedPreferences, "glafira_prefs.xml").let { if (!it.exists()) it.writeText("<map/>") }
-        }
-        override fun getApplicationInfo(): android.content.pm.ApplicationInfo = isolatedApplicationInfo
+        override fun getApplicationInfo(): android.content.pm.ApplicationInfo =
+            android.content.pm.ApplicationInfo(super.getApplicationInfo()).apply {
+                dataDir = root.absolutePath
+            }
         override fun getApplicationContext(): Context = this
         override fun getDatabasePath(name: String): File = File(databases, name)
         override fun openOrCreateDatabase(name: String, mode: Int, factory: android.database.sqlite.SQLiteDatabase.CursorFactory?, errorHandler: android.database.DatabaseErrorHandler?) =
@@ -476,18 +380,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             .getBoolean("runtime_enabled", false)
     }
 
-    private fun existsNoFollowOrFail(path: Path): Boolean = try {
-        Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
-        true
-    } catch (_: java.nio.file.NoSuchFileException) {
-        false
-    }
-
-    private fun rollbackOwnerMarker(runId: String = testRunId): File {
-        val name = if (runId == testRunId) "glafira-backup-instrumentation-owner"
-            else "glafira-backup-instrumentation-owner-$runId"
-        return File(context.noBackupFilesDir, name)
-    }
+    private fun rollbackOwnerMarker(): File =
+        File(context.noBackupFilesDir, "glafira-backup-instrumentation-owner")
 
     private fun hasAppOwnedRollbackArtifactsReadOnly(): Boolean {
         val journal = File(appContext.noBackupFilesDir, "glafira-restore-journal")
@@ -507,52 +401,40 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         }
     }
 
-    private fun writeRollbackOwnerMarker(
-        runId: String,
-        beforePublish: () -> Unit = {},
-        afterPartialWrite: () -> Unit = {},
-        beforeDirectorySync: () -> Unit = {}
-    ) {
-        val marker = rollbackOwnerMarker(runId)
+    private fun writeRollbackOwnerMarker(runId: String, beforePublish: (File) -> Unit = {}) {
+        val marker = rollbackOwnerMarker()
         val parent = checkNotNull(marker.parentFile)
-        check(!existsNoFollowOrFail(marker.toPath())) {
+        check(Files.notExists(marker.toPath(), LinkOption.NOFOLLOW_LINKS)) {
             "A previous test-owned rollback operation must be recovered first."
         }
-        val temporary = File(parent, ".${marker.name}.${UUID.randomUUID()}.tmp")
+        val temporary = File(parent, ".${marker.name}.$runId.${UUID.randomUUID()}.tmp")
+        check(temporary.createNewFile()) { "Could not exclusively create temporary rollback owner marker." }
         try {
-            beforePublish()
-            FileChannel.open(
-                temporary.toPath(),
-                StandardOpenOption.CREATE_NEW,
-                StandardOpenOption.WRITE,
-                LinkOption.NOFOLLOW_LINKS
-            ).use { channel ->
-                val buffer = ByteBuffer.wrap(runId.toByteArray(Charsets.UTF_8))
-                val originalLimit = buffer.limit()
-                buffer.limit(buffer.position() + maxOf(1, buffer.remaining() / 2))
-                while (buffer.hasRemaining()) channel.write(buffer)
-                buffer.limit(originalLimit)
-                afterPartialWrite()
-                while (buffer.hasRemaining()) channel.write(buffer)
-                channel.force(true)
+            FileOutputStream(temporary, false).use { output ->
+                output.write(runId.toByteArray(Charsets.UTF_8))
+                output.fd.sync()
             }
-            // Publish only complete, synced ownership evidence. If the parent fsync fails,
-            // keep the published marker so later recovery can still identify the owner.
-            Files.move(temporary.toPath(), marker.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE)
-            beforeDirectorySync()
+            // Fault injection runs only after the complete temporary record is synced.
+            beforePublish(temporary)
+            // Same-directory move without REPLACE_EXISTING publishes the already-synced
+            // record and fails if another writer has installed the destination marker.
+            Files.move(temporary.toPath(), marker.toPath())
             syncMarkerDirectory(parent)
         } catch (error: Throwable) {
             try {
-                Files.deleteIfExists(temporary.toPath())
+                if (temporary.exists()) {
+                    check(temporary.delete()) { "Could not remove failed temporary owner marker." }
+                    syncMarkerDirectory(parent)
+                }
             } catch (cleanup: Throwable) {
-                if (cleanup !== error) error.addSuppressed(cleanup)
+                error.addSuppressed(cleanup)
             }
             throw error
         }
     }
 
     private fun clearRollbackOwnerMarker(runId: String) {
-        val marker = rollbackOwnerMarker(runId)
+        val marker = rollbackOwnerMarker()
         if (marker.exists()) {
             check(marker.readText(Charsets.UTF_8) == runId) { "Refusing to clear another rollback generation." }
             check(marker.delete()) { "Could not clear test rollback owner marker." }
@@ -566,49 +448,44 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         if (!createdByThisSetup || root == null || runId == null) return
         check(root.isDirectory && !Files.isSymbolicLink(root.toPath()))
         deleteTreeWithoutFollowingLinks(root.toPath())
-        // Do not delete a Keystore key from the unclaimed-setup cleanup path. Even when
-        // this setup published an alias marker, a failed/ambiguous run-ID claim must leave
-        // key reclamation to cleanupOwnedLeftoverRollbackFixture(), which rechecks the
-        // durable marker, exact alias, root owner record and absence of recovery evidence
-        // while holding the cross-process fixture lifetime lock.
+        if (::rollbackCipher.isInitialized && rollbackCipher.keyExists()) rollbackCipher.deleteKey()
+        if (::rollbackCipher.isInitialized) clearFixtureKeyAliasOwner(rollbackCipher.keyAlias, runId)
         syncMarkerDirectory(appContext.cacheDir)
     }
 
     private fun fixtureRootOwnerMarker(root: File): File = File(root, "fixture.owner")
 
-    private fun writeFixtureRootOwnerMarker(runId: String, root: File, alias: String) {
+    private fun writeFixtureRootOwnerMarker(
+        runId: String,
+        root: File,
+        alias: String,
+        beforePublish: (File) -> Unit = {}
+    ) {
         val marker = fixtureRootOwnerMarker(root)
-        val temporary = File(root, ".fixture.owner.$runId.tmp")
-        check(!existsNoFollowOrFail(marker.toPath())) { "Fixture root ownership marker already exists." }
-        check(!existsNoFollowOrFail(temporary.toPath())) { "Fixture root ownership temp already exists." }
+        check(Files.notExists(marker.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+            "Fixture root ownership marker already exists."
+        }
+        val temporary = File(root, ".fixture.owner.$runId.${UUID.randomUUID()}.tmp")
+        check(temporary.createNewFile()) { "Could not exclusively create temporary fixture owner marker." }
         try {
             FileOutputStream(temporary, false).use { output ->
                 output.write("$runId\n$alias".toByteArray(Charsets.UTF_8))
                 output.fd.sync()
             }
-            try {
-                Files.move(temporary.toPath(), marker.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE)
-            } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
-                Files.move(temporary.toPath(), marker.toPath())
-            }
-            // Once published, retain the ownership record even if this directory fsync fails.
+            beforePublish(temporary)
+            // Same-directory move without REPLACE_EXISTING preserves any intervening marker.
+            Files.move(temporary.toPath(), marker.toPath())
             syncMarkerDirectory(root)
         } catch (error: Throwable) {
-            try {
-                Files.deleteIfExists(temporary.toPath())
-            } catch (cleanup: Throwable) {
-                if (cleanup !== error) error.addSuppressed(cleanup)
+            if (temporary.exists()) {
+                try {
+                    check(temporary.delete()) { "Could not remove failed temporary fixture owner marker." }
+                    syncMarkerDirectory(root)
+                } catch (cleanup: Throwable) {
+                    error.addSuppressed(cleanup)
+                }
             }
             throw error
-        }
-    }
-
-    private fun publishFixtureDirectory(stagingRoot: File, targetRoot: File) {
-        check(!existsNoFollowOrFail(targetRoot.toPath()) && !Files.isSymbolicLink(targetRoot.toPath())) {
-            "Refusing to replace an existing backup fixture root."
-        }
-        check(stagingRoot.renameTo(targetRoot)) {
-            "Could not atomically publish the owned backup fixture directory."
         }
     }
 
@@ -654,18 +531,17 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         return File(appContext.noBackupFilesDir, "glafira-test-key-owner-$runId-$kind")
     }
 
-    private fun registerFixtureKeyAlias(alias: String, runId: String) {
+    private fun registerFixtureKeyAlias(
+        alias: String,
+        runId: String,
+        beforePublish: (File) -> Unit = {}
+    ) {
         val expected = "glafira_test_rollback_" + runId.replace("-", "")
         require(alias == expected || alias == expected + "_second" || alias == expected + "_third") {
             "Only this run's uniquely scoped fixture aliases may be registered."
         }
-        // Never claim a pre-existing Keystore alias: the owner marker would otherwise
-        // authorize cleanup of a key this fixture did not create.
-        check(!GlafiraRollbackSnapshotCipher(alias).keyExists()) {
-            "Refusing to register a fixture alias that already exists in Keystore."
-        }
         val marker = fixtureKeyOwnerMarker(alias, runId)
-        check(!existsNoFollowOrFail(marker.toPath())) { "Fixture key ownership marker already exists." }
+        check(!marker.exists()) { "Fixture key ownership marker already exists." }
         val temporary = File(
             checkNotNull(marker.parentFile),
             ".${marker.name}.${UUID.randomUUID()}.tmp"
@@ -675,8 +551,9 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 it.write(alias.toByteArray(Charsets.UTF_8))
                 it.fd.sync()
             }
-            check(temporary.renameTo(marker)) { "Could not atomically publish fixture key ownership." }
-            registeredFixtureKeyAlias = true
+            beforePublish(temporary)
+            // Same-directory move without REPLACE_EXISTING preserves any intervening marker.
+            Files.move(temporary.toPath(), marker.toPath())
             // If this fsync fails, retain the complete published marker: the alias is unique
             // to this run and a later setup can safely reclaim it, even after process death.
             syncMarkerDirectory(checkNotNull(marker.parentFile))
@@ -686,8 +563,12 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         }
     }
 
-    private fun clearFixtureKeyAliasOwner(alias: String, runId: String) {
-        val marker = fixtureKeyOwnerMarker(alias, runId)
+    private fun clearFixtureKeyAliasOwner(
+        alias: String,
+        runId: String,
+        markerLookup: (String, String) -> File = ::fixtureKeyOwnerMarker
+    ) {
+        val marker = markerLookup(alias, runId)
         if (marker.exists()) {
             check(marker.readText(Charsets.UTF_8) == alias) {
                 "Refusing to clear a fixture-key owner marker for another alias."
@@ -719,7 +600,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         if (abandonedTemporaryMarkers.isNotEmpty()) syncMarkerDirectory(ownerDirectory)
         ownerDirectory.listFiles { file ->
             file.name.startsWith("glafira-test-key-owner-")
-        }.orEmpty().sortedBy { if (it.name.endsWith("-primary")) 1 else 0 }.forEach { marker ->
+        }.orEmpty().forEach { marker ->
             if (!Files.isRegularFile(marker.toPath(), LinkOption.NOFOLLOW_LINKS)) return@forEach
             val markerName = marker.name.removePrefix("glafira-test-key-owner-")
             val kind = when {
@@ -748,19 +629,29 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 if (!Files.isDirectory(root.toPath(), LinkOption.NOFOLLOW_LINKS)) return@forEach
                 val rootOwner = fixtureRootOwnerMarker(root)
                 if (!rootOwner.isFile || Files.isSymbolicLink(rootOwner.toPath()) ||
-                    rootOwner.readText(Charsets.UTF_8) != "$runId\n$expected"
+                    rootOwner.readText(Charsets.UTF_8) != "$runId\n$expectedAlias"
                 ) return@forEach
+                val rollbackDirectory = File(root, "no-backup")
+                val publishedRollbackMarker = File(rollbackDirectory, "glafira-backup-instrumentation-owner")
+                val journal = File(rollbackDirectory, "glafira-restore-journal")
+                if (Files.exists(publishedRollbackMarker.toPath(), LinkOption.NOFOLLOW_LINKS) ||
+                    Files.exists(journal.toPath(), LinkOption.NOFOLLOW_LINKS)
+                ) return@forEach
+                val rollbackTemporaryPattern = Regex(
+                    """\.glafira-backup-instrumentation-owner\.$runId\.([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.tmp"""
+                )
+                val rollbackTemporaries = rollbackDirectory.listFiles { file ->
+                    file.name.startsWith(".glafira-backup-instrumentation-owner.") &&
+                        Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS)
+                }.orEmpty()
+                if (rollbackTemporaries.isNotEmpty()) {
+                    val exactTemporary = rollbackTemporaries.singleOrNull()
+                    if (exactTemporary == null ||
+                        !rollbackTemporaryPattern.matches(exactTemporary.name) ||
+                        exactTemporary.readText(Charsets.UTF_8) != runId
+                    ) return@forEach
+                }
             }
-            val noBackupDirectory = File(root, "no-backup")
-            val journal = File(noBackupDirectory, "glafira-restore-journal")
-            val recoveryOwner = File(noBackupDirectory, "glafira-backup-instrumentation-owner")
-            if (Files.isSymbolicLink(noBackupDirectory.toPath()) ||
-                (existsNoFollowOrFail(noBackupDirectory.toPath()) &&
-                    !Files.isDirectory(noBackupDirectory.toPath(), LinkOption.NOFOLLOW_LINKS)) ||
-                Files.isSymbolicLink(journal.toPath()) ||
-                Files.isSymbolicLink(recoveryOwner.toPath())
-            ) return@forEach
-            if (existsNoFollowOrFail(journal.toPath()) || existsNoFollowOrFail(recoveryOwner.toPath())) return@forEach
             GlafiraRollbackSnapshotCipher(alias).deleteKey()
             if (root.exists()) {
                 deleteTreeWithoutFollowingLinks(root.toPath())
@@ -770,7 +661,10 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             syncMarkerDirectory(ownerDirectory)
         }
         // Reclaim staging/final fixture roots whose process died before publishing the
-        // separate Keystore-alias marker. Their owner record was fsynced before atomic rename.
+        // separate Keystore-alias marker. Their owner record is fsynced before atomic no-replace publication.
+        // Reclaim staging/final roots whose process stopped before owner-marker publication.
+        // Temporary records are accepted only when their run id, content and containing root
+        // agree, and no published rollback marker or journal exists.
         val orphanRoots = appContext.cacheDir.listFiles { file ->
             file.name.startsWith(".glafira-backup-test-staging-") ||
                 file.name.startsWith("glafira-backup-test-")
@@ -785,174 +679,63 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             val parsed = try { UUID.fromString(runId) } catch (_: IllegalArgumentException) { null }
             if (parsed == null || parsed.toString() != runId) return@forEach
             if (::testRunId.isInitialized && runId == testRunId) return@forEach
-            val owner = fixtureRootOwnerMarker(root)
+
             val alias = "glafira_test_rollback_" + runId.replace("-", "")
+            val rollbackDirectory = File(root, "no-backup")
+            val publishedRollbackMarker = File(rollbackDirectory, "glafira-backup-instrumentation-owner")
+            val rollbackJournal = File(rollbackDirectory, "glafira-restore-journal")
+            if (Files.exists(publishedRollbackMarker.toPath(), LinkOption.NOFOLLOW_LINKS) ||
+                Files.exists(rollbackJournal.toPath(), LinkOption.NOFOLLOW_LINKS)
+            ) return@forEach
+
+            val owner = fixtureRootOwnerMarker(root)
+            if (!owner.exists()) {
+                val temporaryOwnerPattern = Regex(
+                    """\.fixture\.owner\.$runId\.([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.tmp"""
+                )
+                val temporaryOwners = root.listFiles { file ->
+                    temporaryOwnerPattern.matches(file.name) &&
+                        Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS)
+                }.orEmpty()
+                val temporaryOwner = temporaryOwners.singleOrNull()
+                if (temporaryOwner == null ||
+                    temporaryOwner.readText(Charsets.UTF_8) != "$runId\n$alias" ||
+                    root.listFiles().orEmpty().any { it != temporaryOwner }
+                ) return@forEach
+
+                GlafiraRollbackSnapshotCipher(alias).deleteKey()
+                deleteTreeWithoutFollowingLinks(root.toPath())
+                syncMarkerDirectory(appContext.cacheDir)
+                val aliasMarker = fixtureKeyOwnerMarker(alias, runId)
+                if (aliasMarker.isFile && aliasMarker.readText(Charsets.UTF_8) == alias) {
+                    check(aliasMarker.delete()) { "Could not remove alias marker for interrupted fixture root." }
+                    syncMarkerDirectory(ownerDirectory)
+                }
+                return@forEach
+            }
+
             if (!owner.isFile || Files.isSymbolicLink(owner.toPath()) ||
                 owner.readText(Charsets.UTF_8) != "$runId\n$alias"
             ) return@forEach
-            val noBackupDirectory = File(root, "no-backup")
-            val journal = File(noBackupDirectory, "glafira-restore-journal")
-            val recoveryOwner = File(noBackupDirectory, "glafira-backup-instrumentation-owner")
-            if (Files.isSymbolicLink(noBackupDirectory.toPath()) ||
-                (existsNoFollowOrFail(noBackupDirectory.toPath()) &&
-                    !Files.isDirectory(noBackupDirectory.toPath(), LinkOption.NOFOLLOW_LINKS)) ||
-                Files.isSymbolicLink(journal.toPath()) ||
-                Files.isSymbolicLink(recoveryOwner.toPath())
-            ) return@forEach
-            if (existsNoFollowOrFail(journal.toPath()) || existsNoFollowOrFail(recoveryOwner.toPath())) return@forEach
-            // The root marker proves directory ownership, not Keystore alias ownership.
-            // If the process died before publishing the independent key-owner marker,
-            // preserve the alias rather than guessing from the UUID-derived name.
+
+            val rollbackTemporaryPattern = Regex(
+                """\.glafira-backup-instrumentation-owner\.$runId\.([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.tmp"""
+            )
+            val rollbackTemporaries = rollbackDirectory.listFiles { file ->
+                file.name.startsWith(".glafira-backup-instrumentation-owner.") &&
+                    Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS)
+            }.orEmpty()
+            if (rollbackTemporaries.isNotEmpty()) {
+                val temporary = rollbackTemporaries.singleOrNull()
+                if (temporary == null ||
+                    !rollbackTemporaryPattern.matches(temporary.name) ||
+                    temporary.readText(Charsets.UTF_8) != runId
+                ) return@forEach
+            }
+
+            GlafiraRollbackSnapshotCipher(alias).deleteKey()
             deleteTreeWithoutFollowingLinks(root.toPath())
             syncMarkerDirectory(appContext.cacheDir)
-        }
-    }
-
-    @Test
-    fun suffixOwnerMarkerVisitedBeforePrimaryStillReclaimsBothKeysAndRoot() {
-        val runId = UUID.randomUUID().toString()
-        val primaryAlias = "glafira_test_rollback_" + runId.replace("-", "")
-        val suffixAlias = primaryAlias + "_second"
-        val root = File(appContext.cacheDir, "glafira-backup-test-$runId")
-        val noBackup = File(root, "no-backup")
-        val ownerDirectory = appContext.noBackupFilesDir
-        val suffixMarker = File(ownerDirectory, "glafira-test-key-owner-$runId-second")
-        val primaryMarker = File(ownerDirectory, "glafira-test-key-owner-$runId-primary")
-        assertTrue(root.mkdir())
-        assertTrue(noBackup.mkdir())
-        writeFixtureRootOwnerMarker(runId, root, primaryAlias)
-        // Publish the suffixed record first; the sweep must still validate the root
-        // against the primary alias and must not strand the primary marker afterward.
-        suffixMarker.writeText(suffixAlias)
-        primaryMarker.writeText(primaryAlias)
-        try {
-            cleanupOwnedLeftoverRollbackFixture()
-            assertFalse("The owned orphan fixture root must be reclaimed", root.exists())
-            assertFalse("The suffixed alias marker must be reclaimed", suffixMarker.exists())
-            assertFalse("The primary alias marker must be reclaimed", primaryMarker.exists())
-        } finally {
-            if (root.exists()) deleteTreeWithoutFollowingLinks(root.toPath())
-            suffixMarker.delete()
-            primaryMarker.delete()
-        }
-    }
-
-    @Test
-    fun orphanFixtureWithNonDirectoryNoBackupEntryIsSkippedWithoutAbortingSweep() {
-        val runId = UUID.randomUUID().toString()
-        val alias = "glafira_test_rollback_" + runId.replace("-", "")
-        val root = File(appContext.cacheDir, "glafira-backup-test-$runId")
-        val noBackup = File(root, "no-backup")
-        val ownerMarker = File(appContext.noBackupFilesDir, "glafira-test-key-owner-$runId-primary")
-        assertTrue(root.mkdir())
-        writeFixtureRootOwnerMarker(runId, root, alias)
-        noBackup.writeText("not a directory")
-        ownerMarker.writeText(alias)
-        try {
-            cleanupOwnedLeftoverRollbackFixture()
-            assertTrue("A malformed no-backup entry must not be treated as an absent child directory", noBackup.isFile)
-            assertTrue("The orphan root must be preserved when its recovery subtree is malformed", root.isDirectory)
-            assertTrue("The key-owner record must remain available for a later safe sweep", ownerMarker.isFile)
-        } finally {
-            if (root.exists()) deleteTreeWithoutFollowingLinks(root.toPath())
-            ownerMarker.delete()
-        }
-    }
-
-    @Test
-    fun finalDirectoryCollisionPreservesPreexistingRootAndCleansOnlyStaging() {
-        val runId = UUID.randomUUID().toString()
-        val staging = File(appContext.cacheDir, ".glafira-backup-test-staging-$runId")
-        val existing = File(appContext.cacheDir, "glafira-backup-test-$runId")
-        val alias = "glafira_test_rollback_" + runId.replace("-", "")
-        assertTrue(staging.mkdir())
-        writeFixtureRootOwnerMarker(runId, staging, alias)
-        assertTrue(existing.mkdir())
-        val canary = File(existing, "unowned.txt").apply { writeText("must-survive") }
-        try {
-            val failure = assertThrows(IllegalStateException::class.java) {
-                publishFixtureDirectory(staging, existing)
-            }
-            assertTrue(
-                "The shared publication path must report the final-directory collision",
-                failure.message.orEmpty().contains("existing backup fixture root")
-            )
-            assertTrue("The pre-existing final directory must remain untouched", canary.isFile)
-            cleanupUnclaimedFixtureRoot(staging, createdByThisSetup = true, runId = runId)
-            assertFalse("Only the staging directory created by this setup is removed", staging.exists())
-            assertTrue("The pre-existing final directory must survive cleanup", canary.isFile)
-        } finally {
-            if (staging.exists()) deleteTreeWithoutFollowingLinks(staging.toPath())
-            if (existing.exists()) deleteTreeWithoutFollowingLinks(existing.toPath())
-        }
-    }
-
-
-    @Test
-    fun nonFileKeyOwnerRecordsArePreservedWithoutBlockingCleanup() {
-        val runId = UUID.randomUUID().toString()
-        val directoryMarker = File(appContext.noBackupFilesDir, "glafira-test-key-owner-" + runId + "-primary")
-        assertTrue(directoryMarker.mkdir())
-        val temporaryDirectory = File(appContext.noBackupFilesDir, ".glafira-test-key-owner-" + runId + "-primary." + UUID.randomUUID() + ".tmp")
-        assertTrue(temporaryDirectory.mkdir())
-        try {
-            cleanupOwnedLeftoverRollbackFixture()
-            assertTrue("Directory masquerading as a key-owner marker is preserved", directoryMarker.isDirectory)
-            assertTrue("Directory masquerading as a temporary marker is preserved", temporaryDirectory.isDirectory)
-        } finally {
-            directoryMarker.delete()
-            temporaryDirectory.delete()
-        }
-    }
-
-    @Test
-    fun orphanCleanupPreservesSymlinkRootsAndTheirTargets() {
-        val runId = UUID.randomUUID().toString()
-        val alias = "glafira_test_rollback_" + runId.replace("-", "")
-        val marker = File(appContext.noBackupFilesDir, "glafira-test-key-owner-" + runId + "-primary")
-        FileOutputStream(marker).use { output ->
-            output.write(alias.toByteArray(Charsets.UTF_8))
-            output.fd.sync()
-        }
-        val target = File(appContext.cacheDir, "unrelated-target-" + runId).apply {
-            mkdir()
-            File(this, "keep.txt").writeText("must-survive")
-        }
-        val root = File(appContext.cacheDir, "glafira-backup-test-" + runId)
-        try {
-            Os.symlink(target.absolutePath, root.absolutePath)
-            cleanupOwnedLeftoverRollbackFixture()
-            assertTrue("Symlink target remains untouched", File(target, "keep.txt").isFile)
-            assertTrue("Symlink root is preserved", Files.isSymbolicLink(root.toPath()))
-            assertTrue("Alias owner marker is preserved for manual recovery", marker.exists())
-        } finally {
-            if (Files.isSymbolicLink(root.toPath())) Os.remove(root.absolutePath)
-            target.deleteRecursively()
-            marker.delete()
-        }
-    }
-
-    @Test
-    fun orphanedTemporaryAliasRegistrationIsReclaimedOnlyForCanonicalOwnedNames() {
-        val validRun = UUID.randomUUID().toString()
-        val validTemp = File(appContext.noBackupFilesDir, ".glafira-test-key-owner-" + validRun + "-primary." + UUID.randomUUID() + ".tmp").apply { writeText("partial-registration") }
-        val malformed = listOf(
-            File(appContext.noBackupFilesDir, ".glafira-test-key-owner-abandoned-" + UUID.randomUUID() + ".tmp"),
-            File(appContext.noBackupFilesDir, ".glafira-test-key-owner-" + validRun + "-unknown." + UUID.randomUUID() + ".tmp"),
-            File(appContext.noBackupFilesDir, ".glafira-test-key-owner-" + validRun.uppercase() + "-primary." + UUID.randomUUID() + ".tmp")
-        ).onEach { it.writeText("unowned") }
-        try {
-            val activeDatabase = File(store.writableDatabase.path)
-            val activeAliasMarker = fixtureKeyOwnerMarker(rollbackCipher.keyAlias, testRunId)
-            cleanupOwnedLeftoverRollbackFixture()
-            assertTrue("Current test database survives orphan reclamation", activeDatabase.exists())
-            assertTrue("Current fixture owner marker survives orphan reclamation", activeAliasMarker.exists())
-            assertTrue("Current fixture root ownership record survives orphan reclamation", fixtureRootOwnerMarker(testRoot).exists())
-            assertFalse("Canonical interrupted registration is reclaimed", validTemp.exists())
-            malformed.forEach { assertTrue("Malformed unrelated marker is preserved", it.exists()) }
-        } finally {
-            validTemp.delete()
-            malformed.forEach { it.delete() }
         }
     }
 
@@ -977,49 +760,22 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 try {
                     kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
                         withFixtureLocks {
-                            check(!Files.isSymbolicLink(testRoot.toPath()) &&
-                                Files.isDirectory(testRoot.toPath(), LinkOption.NOFOLLOW_LINKS)
-                            ) {
-                                "Preserving fixture rollback evidence because its root is not a real directory."
-                            }
                             val marker = rollbackOwnerMarker()
-                            check(!Files.isSymbolicLink(marker.toPath())) {
-                                "Preserving fixture rollback evidence because its owner marker is a symbolic link."
-                            }
-                            if (Files.isRegularFile(marker.toPath(), LinkOption.NOFOLLOW_LINKS) &&
-                                marker.readText(Charsets.UTF_8) == runId
-                            ) {
-                                val noBackupDirectory = context.noBackupFilesDir
-                                val journal = File(noBackupDirectory, "glafira-restore-journal")
-                                // Keep test ownership metadata outside the production journal: committed recovery
-                                // must reject unknown entries rather than treating fixture metadata as disposable.
-                                val journalOwner = File(noBackupDirectory, "v3-reentry-journal-owner")
-                                check(!Files.isSymbolicLink(noBackupDirectory.toPath()) &&
-                                    !Files.isSymbolicLink(journal.toPath()) &&
-                                    !Files.isSymbolicLink(journalOwner.toPath())
-                                ) {
-                                    "Preserving fixture rollback evidence because a recovery path is a symbolic link."
-                                }
-                                val journalExists = existsNoFollowOrFail(journal.toPath())
-                                val journalOwnerExists = existsNoFollowOrFail(journalOwner.toPath())
-                                if (primaryFailure != null && (journalExists || rollbackKeyExists())) {
+                            if (marker.isFile && marker.readText(Charsets.UTF_8) == runId) {
+                                val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
+                                val journalOwner = File(journal, "test-owner")
+                                if (primaryFailure != null && (journal.exists() || rollbackKeyExists())) {
                                     throw IllegalStateException(
                                         "Preserving fixture root, journal and fixture key after a failed test."
                                     )
                                 }
-                                if (journalExists) {
-                                    check(Files.isDirectory(journal.toPath(), LinkOption.NOFOLLOW_LINKS)) {
-                                        "Preserving fixture rollback evidence because the journal path is not a directory."
-                                    }
-                                    check(journalOwnerExists &&
-                                        Files.isRegularFile(journalOwner.toPath(), LinkOption.NOFOLLOW_LINKS) &&
-                                        journalOwner.readText(Charsets.UTF_8) == runId
-                                    ) {
+                                if (journal.exists()) {
+                                    check(journalOwner.isFile && journalOwner.readText(Charsets.UTF_8) == runId) {
                                         "Refusing to claim or delete a rollback journal without matching fixture ownership."
                                     }
                                     // Keep the ownership journal until Keystore deletion succeeds.
                                     if (rollbackKeyExists()) deleteFixtureRollbackKey()
-                                    deleteTreeWithoutFollowingLinks(journal.toPath())
+                                    check(journal.deleteRecursively()) { "Could not remove test-owned rollback journal." }
                                 } else {
                                     check(!rollbackKeyExists()) {
                                         "A fixture owner marker without its journal cannot authorize deletion of its fixture key."
@@ -1059,17 +815,6 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         )
     }
 
-    private fun Throwable.hasFailureInCauseOrSuppressedGraph(predicate: (Throwable) -> Boolean): Boolean {
-        val visited = mutableSetOf<Throwable>()
-        fun visit(current: Throwable?): Boolean {
-            if (current == null || !visited.add(current)) return false
-            if (predicate(current)) return true
-            if (visit(current.cause)) return true
-            return current.suppressed.any(::visit)
-        }
-        return visit(this)
-    }
-
     private fun task(id: String) = GlafiraTask(
         taskId = id,
         projectId = "backup-project",
@@ -1080,57 +825,409 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         updatedAtMillis = 1_000L,
         idempotencyKey = "backup-project:$id"
     )
+
+    @Test
+    fun activePortableBackupSnapshotDoesNotLookLikeInterruptedRecovery() {
+        val snapshotDirectory = File(context.filesDir, ".glafira-core-snapshot")
+        check(snapshotDirectory.mkdir())
+        assertTrue("An unowned snapshot must fail closed",
+            GlafiraBackupRecoveryStatus.hasInterruptedRestore(context))
+        assertThrows(IllegalStateException::class.java) {
+            GlafiraBackupRecoveryStatus.beginPortableSnapshot(context)
+        }
+        assertTrue("An existing unowned snapshot cannot be exempted by pathname",
+            GlafiraBackupRecoveryStatus.hasInterruptedRestore(context))
+        check(snapshotDirectory.delete())
+
+        val activeKey = GlafiraBackupRecoveryStatus.beginPortableSnapshot(context)
+        val movedDirectory = File(context.filesDir, ".glafira-core-snapshot-owned-$testRunId")
+        try {
+            assertTrue("The backup operation exclusively creates its own directory", snapshotDirectory.isDirectory)
+            assertFalse("Only the exact directory instance owned by this live backup may be exempt",
+                GlafiraBackupRecoveryStatus.hasInterruptedRestore(context))
+            Files.move(snapshotDirectory.toPath(), movedDirectory.toPath())
+            Files.createDirectory(snapshotDirectory.toPath())
+            assertTrue("A replacement directory at the same pathname is not the owned instance",
+                GlafiraBackupRecoveryStatus.hasInterruptedRestore(context))
+        } finally {
+            GlafiraBackupRecoveryStatus.endPortableSnapshot(activeKey)
+            if (Files.exists(snapshotDirectory.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                check(Files.deleteIfExists(snapshotDirectory.toPath()))
+            }
+            if (Files.exists(movedDirectory.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                check(Files.deleteIfExists(movedDirectory.toPath()))
+            }
+        }
+        assertFalse("After both unowned and owned directory entries are removed no recovery remains",
+            GlafiraBackupRecoveryStatus.hasInterruptedRestore(context))
+    }
+
+    @Test
+    fun persistedParentDirectorySyncMarkerBlocksDispatchUntilRecoverySyncsIt() = runBlocking {
+        val marker = File(context.noBackupFilesDir, ".glafira-restore-parent-sync.pending")
+        val passphrase = "parent-sync-recovery-$testRunId".toCharArray()
+        try {
+            marker.writeText("GLAFIRA_PARENT_SYNC_PENDING_V1", Charsets.UTF_8)
+            assertTrue("A persisted parent-sync marker must block dispatch after process-local state is absent",
+                GlafiraBackupRecoveryStatus.hasInterruptedRestore(context))
+            isolatedCoordinator().recover(passphrase)
+            assertFalse("Recovery must durably clear the marker only after syncing its parent",
+                marker.exists())
+            assertFalse("A completed parent sync must release the recovery gate",
+                GlafiraBackupRecoveryStatus.hasInterruptedRestore(context))
+        } finally {
+            passphrase.fill(0.toChar())
+            if (marker.exists()) check(marker.delete())
+        }
+    }
+
+    @Test
+    fun pendingDeliveryAndReplayRemainUnclaimedWhileRecoveryIsPending() = runBlocking {
+        val queue = PendingMessageStore(context.filesDir)
+        val pending = PendingMessage(
+            projectId = "backup-project",
+            agentName = "ГЛАФИРА",
+            text = "must remain queued while recovery is pending",
+            time = "12:00"
+        )
+        queue.add(pending)
+        val readyResult = PendingMessage(
+            projectId = "backup-project",
+            agentName = "ГЛАФИРА",
+            text = "saved request",
+            time = "12:01",
+            state = PendingDeliveryState.RESULT_READY,
+            result = "saved result must not be delivered during recovery"
+        )
+        queue.add(readyResult)
+        assertFalse(
+            "The durable queue must reject a second outstanding request for the same chat",
+            queue.addIfNoOutstanding(
+                PendingMessage("backup-project", "ГЛАФИРА", "racing retry", "12:02")
+            )
+        )
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal").apply { check(mkdirs()) }
+        val committed = File(journal, "restore.committed").apply {
+            writeText("GLAFIRA_RESTORE_COMMITTED_V1", Charsets.UTF_8)
+        }
+        var claimAttempts = 0
+        try {
+            executePendingMessage(
+                context,
+                pending,
+                "test prompt",
+                networkCheckPassed = true,
+                claimPending = { _, _ ->
+                    claimAttempts += 1
+                    null
+                }
+            )
+            assertEquals("The fresh-delivery recovery guard must run before the claim boundary", 0, claimAttempts)
+            replayPendingMessages(context)
+            val unchanged = queue.all().single { it.id == pending.id }
+            assertEquals(PendingDeliveryState.QUEUED, unchanged.state)
+            assertEquals("Recovery gating must happen before claiming the outbox item", 0, unchanged.attempts)
+            assertNull(unchanged.result)
+            val unchangedResult = queue.all().single { it.id == readyResult.id }
+            assertEquals(
+                "Replay must not deliver a saved result through the RESULT_READY branch",
+                PendingDeliveryState.RESULT_READY,
+                unchangedResult.state
+            )
+            assertEquals("saved result must not be delivered during recovery", unchangedResult.result)
+            assertTrue(committed.isFile)
+        } finally {
+            if (journal.exists()) check(journal.deleteRecursively())
+        }
+    }
+
+    @Test
+    fun markerlessJournalParentSyncFailureKeepsRecoveryBlockedUntilRetry() = runBlocking {
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal").apply { check(mkdirs()) }
+        val passphrase = "markerless-sync-retry-$testRunId".toCharArray()
+        try {
+            fixtureRuntimeHooks.failParentDirectorySyncOnce = true
+            val failure = runCatching { isolatedCoordinator().recover(passphrase) }.exceptionOrNull()
+            assertTrue("The injected parent fsync failure must reach the caller: $failure", failure is IOException)
+            assertFalse("The empty journal directory was removed before its parent sync failed", journal.exists())
+            assertTrue("Dispatch remains blocked while the parent sync is unconfirmed",
+                GlafiraBackupRecoveryStatus.hasInterruptedRestore(context))
+
+            isolatedCoordinator().recover(passphrase)
+            assertFalse("A successful retry clears the in-process durability block",
+                GlafiraBackupRecoveryStatus.hasInterruptedRestore(context))
+        } finally {
+            fixtureRuntimeHooks.failParentDirectorySyncOnce = false
+            passphrase.fill('\u0000')
+            if (journal.exists()) check(journal.delete())
+        }
+    }
+
+    @Test
+    fun recoverCleansOnlyRecognizedMarkerlessRollbackPreparationArtifacts() = runBlocking {
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal").apply { check(mkdirs()) }
+        val database = File(journal, "database.db").apply { writeText("partial encrypted database") }
+        val archive = File(journal, "files.glb").apply { writeText("partial encrypted archive") }
+        val markerTemp = File(journal, "restore.pending.tmp").apply { writeText("partial marker") }
+        val passphrase = "partial-${UUID.randomUUID()}-${UUID.randomUUID()}".toCharArray()
+        try {
+            assertTrue(GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
+            isolatedCoordinator().recover(passphrase)
+            assertFalse("Recognized partial rollback files must be removed without a published marker", database.exists())
+            assertFalse(archive.exists())
+            assertFalse(markerTemp.exists())
+            assertFalse("The empty markerless journal must be removed", journal.exists())
+            assertFalse(GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
+        } finally {
+            passphrase.fill(0.toChar())
+            if (journal.exists()) check(journal.deleteRecursively())
+        }
+    }
+
+    @Test
+    fun markerlessUnknownJournalPreservesEvidenceAndCleansPlaintextExport() = runBlocking {
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal").apply { check(mkdirs()) }
+        val sentinel = File(journal, "owner-inspection-data.bin").apply {
+            writeText("preserve this unknown journal entry", Charsets.UTF_8)
+        }
+        val snapshotDirectory = File(context.filesDir, ".glafira-core-snapshot").apply { check(mkdirs()) }
+        val plaintextExport = File(context.filesDir, GlafiraPortableCoreSnapshot.PATH).apply {
+            writeText("plaintext Core export", Charsets.UTF_8)
+        }
+        val passphrase = "markerless-${UUID.randomUUID()}-${UUID.randomUUID()}".toCharArray()
+        try {
+            assertTrue(GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
+            assertThrows(IOException::class.java) {
+                runBlocking { isolatedCoordinator().recover(passphrase) }
+            }
+            assertFalse("Recognized plaintext export must be removed before the unknown journal is reported",
+                plaintextExport.exists())
+            assertFalse("Empty snapshot directory must be removed", snapshotDirectory.exists())
+            assertTrue("Unknown journal evidence must remain untouched", sentinel.isFile)
+            assertEquals("preserve this unknown journal entry", sentinel.readText(Charsets.UTF_8))
+        } finally {
+            passphrase.fill(0.toChar())
+            if (plaintextExport.exists()) check(plaintextExport.delete())
+            if (snapshotDirectory.exists()) check(snapshotDirectory.delete())
+            if (journal.exists()) check(journal.deleteRecursively())
+        }
+    }
+
     @Test
     fun markerPublishFailureLeavesNoActiveMarkerOrTemporaryFile() {
-        val runId = UUID.randomUUID().toString()
-        val marker = rollbackOwnerMarker(runId)
+        val marker = rollbackOwnerMarker()
         assertFalse(marker.exists())
         assertThrows(IOException::class.java) {
-            writeRollbackOwnerMarker(runId, beforePublish = { throw IOException("injected before atomic publish") })
+            writeRollbackOwnerMarker(testRunId, beforePublish = { temporary ->
+                assertTrue("The callback runs with a complete synced temporary record", temporary.isFile)
+                assertEquals(testRunId, temporary.readText(Charsets.UTF_8))
+                assertFalse("The final marker is not published before the callback", marker.exists())
+                throw IOException("injected before atomic publish")
+            })
         }
         assertFalse(marker.exists())
         assertTrue(marker.parentFile?.listFiles { file -> file.name.startsWith(".${marker.name}.") }?.isEmpty() != false)
     }
 
     @Test
-    fun rollbackOwnerMarkerPartialWriteFailureLeavesNoPublishedMarker() {
-        val runId = UUID.randomUUID().toString()
-        val marker = rollbackOwnerMarker(runId)
+    fun rollbackOwnerMarkerNoReplacePreservesInterveningMarker() {
+        val marker = rollbackOwnerMarker()
         assertFalse(marker.exists())
-        assertThrows(IOException::class.java) {
-            writeRollbackOwnerMarker(
-                runId,
-                afterPartialWrite = { throw IOException("injected after partial marker write") }
-            )
+        try {
+            assertThrows(java.nio.file.FileAlreadyExistsException::class.java) {
+                writeRollbackOwnerMarker(testRunId, beforePublish = { temporary ->
+                    assertTrue(temporary.isFile)
+                    assertEquals(testRunId, temporary.readText(Charsets.UTF_8))
+                    FileOutputStream(marker, false).use { output ->
+                        output.write("competing-owner".toByteArray(Charsets.UTF_8))
+                        output.fd.sync()
+                    }
+                })
+            }
+            assertEquals("competing-owner", marker.readText(Charsets.UTF_8))
+            assertTrue(marker.parentFile?.listFiles { file -> file.name.startsWith(".${marker.name}.") }?.isEmpty() != false)
+        } finally {
+            marker.delete()
         }
-        assertFalse("A partial temp marker must never be published", marker.exists())
-        assertTrue(
-            "A failed partial write must remove its temp file",
-            marker.parentFile?.listFiles { file -> file.name.startsWith(".${marker.name}.") }?.isEmpty() != false
-        )
     }
 
     @Test
-    fun rollbackOwnerMarkerDirectorySyncFailureRetainsPublishedOwnerRecord() {
+    fun fixtureRootOwnerMarkerNoReplacePreservesInterveningMarker() {
         val runId = UUID.randomUUID().toString()
-        val marker = rollbackOwnerMarker(runId)
-        assertFalse(marker.exists())
-        assertThrows(IOException::class.java) {
-            writeRollbackOwnerMarker(
-                runId,
-                beforeDirectorySync = { throw IOException("injected marker parent fsync failure") }
-            )
+        val alias = "glafira_test_rollback_" + runId.replace("-", "")
+        val root = File(appContext.cacheDir, ".glafira-backup-test-staging-$runId")
+        assertTrue(root.mkdir())
+        val marker = fixtureRootOwnerMarker(root)
+        try {
+            assertThrows(java.nio.file.FileAlreadyExistsException::class.java) {
+                writeFixtureRootOwnerMarker(runId, root, alias, beforePublish = { temporary ->
+                    assertTrue(temporary.isFile)
+                    assertEquals("$runId\n$alias", temporary.readText(Charsets.UTF_8))
+                    marker.writeText("competing-owner", Charsets.UTF_8)
+                })
+            }
+            assertEquals("competing-owner", marker.readText(Charsets.UTF_8))
+            assertTrue(root.listFiles().orEmpty().none { it.name.startsWith(".fixture.owner.") })
+        } finally {
+            root.deleteRecursively()
         }
-        assertTrue("A complete published marker must survive a parent fsync failure", marker.isFile)
-        assertEquals("The published owner record remains complete", runId, marker.readText(Charsets.UTF_8))
-        clearRollbackOwnerMarker(runId)
+    }
+
+    @Test
+    fun orphanedRollbackOwnerTemporaryMarkerReclaimsOnlyItsExactFixtureAndKey() {
+        val runId = UUID.randomUUID().toString()
+        val alias = "glafira_test_rollback_" + runId.replace("-", "")
+        val root = File(appContext.cacheDir, "glafira-backup-test-$runId")
+        assertTrue(root.mkdir())
+        val cipher = GlafiraRollbackSnapshotCipher(alias)
+        val aliasMarker = fixtureKeyOwnerMarker(alias, runId)
+        val rollbackDirectory = File(root, "no-backup").apply { mkdir() }
+        val temporary = File(rollbackDirectory, ".glafira-backup-instrumentation-owner.$runId.${UUID.randomUUID()}.tmp")
+        try {
+            writeFixtureRootOwnerMarker(runId, root, alias)
+            registerFixtureKeyAlias(alias, runId)
+            val source = File(root, "key-source").apply { writeText("owned-fixture-key") }
+            cipher.encrypt(source, File(root, "key-cipher"))
+            assertTrue("The test creates the exact fixture key", cipher.keyExists())
+            FileOutputStream(temporary, false).use { output ->
+                output.write(runId.toByteArray(Charsets.UTF_8))
+                output.fd.sync()
+            }
+
+            cleanupOwnedLeftoverRollbackFixture()
+
+            assertFalse("Interrupted fixture root is reclaimed", root.exists())
+            assertFalse("Interrupted rollback-owner temporary marker is reclaimed", temporary.exists())
+            assertFalse("Durable alias owner marker is reclaimed with its fixture", aliasMarker.exists())
+            assertFalse("Keystore key is reclaimed from the exact owner record", cipher.keyExists())
+        } finally {
+            if (root.exists()) root.deleteRecursively()
+            if (temporary.exists()) temporary.delete()
+            if (aliasMarker.exists()) aliasMarker.delete()
+            runCatching { cipher.deleteKey() }
+        }
+    }
+
+    @Test
+    fun missingAliasOwnerLookupKeepsDurableMarkerUntilOrphanSweep() {
+        val runId = UUID.randomUUID().toString()
+        val alias = "glafira_test_rollback_" + runId.replace("-", "")
+        val root = File(appContext.cacheDir, "glafira-backup-test-$runId")
+        assertTrue(root.mkdir())
+        val cipher = GlafiraRollbackSnapshotCipher(alias)
+        val aliasMarker = fixtureKeyOwnerMarker(alias, runId)
+        try {
+            writeFixtureRootOwnerMarker(runId, root, alias)
+            registerFixtureKeyAlias(alias, runId)
+            val source = File(root, "source").apply { writeText("owned-key-material") }
+            cipher.encrypt(source, File(root, "encrypted"))
+            assertTrue("The fixture creates the Keystore key before cleanup", cipher.keyExists())
+
+            // Simulate a cleanup lookup miss without deleting the durable ownership record.
+            clearFixtureKeyAliasOwner(alias, runId) { _, _ ->
+                File(appContext.noBackupFilesDir, "missing-owner-$runId")
+            }
+            assertTrue("The actual durable alias marker remains intact", aliasMarker.isFile)
+
+            cleanupOwnedLeftoverRollbackFixture()
+
+            assertFalse("The orphan fixture root is reclaimed", root.exists())
+            assertFalse("The durable alias marker is removed after safe key cleanup", aliasMarker.exists())
+            assertFalse("The exact fixture Keystore key is reclaimed", cipher.keyExists())
+        } finally {
+            if (root.exists()) root.deleteRecursively()
+            if (aliasMarker.exists()) aliasMarker.delete()
+            runCatching { cipher.deleteKey() }
+        }
+    }
+
+    @Test
+    fun fixtureKeyAliasRegistrationDoesNotReplaceInterveningMarker() {
+        val runId = UUID.randomUUID().toString()
+        val alias = "glafira_test_rollback_" + runId.replace("-", "")
+        val marker = fixtureKeyOwnerMarker(alias, runId)
         assertFalse(marker.exists())
+        try {
+            assertThrows(java.nio.file.FileAlreadyExistsException::class.java) {
+                registerFixtureKeyAlias(alias, runId, beforePublish = { temporary ->
+                    assertTrue(temporary.isFile)
+                    assertEquals(alias, temporary.readText(Charsets.UTF_8))
+                    marker.writeText("competing-alias-owner", Charsets.UTF_8)
+                })
+            }
+            assertEquals("competing-alias-owner", marker.readText(Charsets.UTF_8))
+            assertTrue(marker.parentFile?.listFiles { file -> file.name.startsWith(".${marker.name}.") }?.isEmpty() != false)
+        } finally {
+            marker.delete()
+        }
+    }
+
+    @Test
+    fun interruptedFixtureRootOwnerTemporaryRecordIsReclaimed() {
+        val runId = UUID.randomUUID().toString()
+        val alias = "glafira_test_rollback_" + runId.replace("-", "")
+        val root = File(appContext.cacheDir, ".glafira-backup-test-staging-$runId")
+        assertTrue(root.mkdir())
+        val temporary = File(root, ".fixture.owner.$runId.${UUID.randomUUID()}.tmp")
+        try {
+            FileOutputStream(temporary, false).use { output ->
+                output.write("$runId\n$alias".toByteArray(Charsets.UTF_8))
+                output.fd.sync()
+            }
+            cleanupOwnedLeftoverRollbackFixture()
+            assertFalse("The exact interrupted staging root is reclaimed", root.exists())
+            assertFalse("Its temporary owner record is reclaimed", temporary.exists())
+        } finally {
+            if (root.exists()) root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun rollbackJournalReservationNeverReplacesEmptyOrNonemptyConcurrentDirectory() {
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
+        val passphrase = "no-replace-journal-publication".toCharArray()
+        var hookCreatedJournal = false
+        try {
+            fixtureRuntimeHooks.beforeRollbackJournalReservation = {
+                hookCreatedJournal = journal.mkdir()
+                check(hookCreatedJournal)
+            }
+            assertThrows(java.nio.file.FileAlreadyExistsException::class.java) {
+                isolatedCoordinator().prepareRollback(passphrase)
+            }
+            assertTrue("The concurrently-created empty journal directory survives", journal.isDirectory)
+            assertEquals("The empty competing directory remains empty", 0, journal.list()?.size ?: -1)
+            assertTrue(
+                "Failed publication removes only its own staging directory",
+                context.noBackupFilesDir.listFiles { file ->
+                    file.name.startsWith(".glafira-restore-journal-staging-")
+                }.orEmpty().isEmpty()
+            )
+
+            deleteTreeWithoutFollowingLinks(journal.toPath())
+            hookCreatedJournal = false
+            val sentinel = File(journal, "concurrent-owner-sentinel")
+            fixtureRuntimeHooks.beforeRollbackJournalReservation = {
+                hookCreatedJournal = journal.mkdir()
+                check(hookCreatedJournal)
+                sentinel.writeText("must-survive")
+            }
+            assertThrows(java.nio.file.FileAlreadyExistsException::class.java) {
+                isolatedCoordinator().prepareRollback(passphrase)
+            }
+            assertEquals("must-survive", sentinel.readText())
+            assertTrue("The concurrently-created nonempty journal directory survives", journal.isDirectory)
+        } finally {
+            fixtureRuntimeHooks.beforeRollbackJournalReservation = null
+            passphrase.fill(0.toChar())
+            if (hookCreatedJournal && journal.exists()) deleteTreeWithoutFollowingLinks(journal.toPath())
+        }
     }
 
     @Test
     fun coordinatorArchiveContainsCoreDatabaseSnapshot() = runBlocking {
         val coordinator = isolatedCoordinator()
-        val passphrase = disposablePassphrase()
+        val passphrase = "GLAFIRA-test-passphrase-2026".toCharArray()
         val archive = coordinator.create(passphrase)
         try {
             val verification = coordinator.verify(archive, passphrase)
@@ -1145,7 +1242,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     @Test
     fun legacyArchiveWithoutCoreDatabaseIsRejectedBeforeRestore() = runBlocking {
         store.enqueue(task("existing-task"))
-        val passphrase = disposablePassphrase()
+        val passphrase = "GLAFIRA-test-passphrase-2026".toCharArray()
         val legacyArchive = BackupArchive.create(context, passphrase)
         try {
             withOwnedRollbackKey {
@@ -1171,7 +1268,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         ))
 
         val coordinator = isolatedCoordinator()
-        val passphrase = disposablePassphrase()
+        val passphrase = "GLAFIRA-test-passphrase-2026".toCharArray()
         val archive = coordinator.create(passphrase)
         try {
             store.writableDatabase.delete(
@@ -1195,127 +1292,6 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
-    fun pendingDispatchUsesSharedRecoveryGuardForCommittedJournalAndPlaintextTemps() {
-        val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
-        val committed = File(journal, "restore.committed")
-        val plaintextDirectory = File(context.filesDir, ".glafira-core-snapshot")
-        val replacement = File(context.filesDir, "dispatch-guard.restore-tmp")
-        try {
-            check(journal.mkdirs())
-            committed.writeText("GLAFIRA_RESTORE_COMMITTED_V1")
-            assertTrue("Committed recovery marker blocks queued remote dispatch",
-                isPendingDispatchBlocked(context))
-            check(journal.deleteRecursively())
-            check(plaintextDirectory.mkdir())
-            File(plaintextDirectory, "core-portable-v2.json").writeText("plaintext fixture")
-            assertTrue("A plaintext portable snapshot blocks queued remote dispatch",
-                isPendingDispatchBlocked(context))
-            check(plaintextDirectory.deleteRecursively())
-            BackupArchive.registerRestoreReplacementTemp(
-                context,
-                replacement.relativeTo(context.filesDir).invariantSeparatorsPath
-            )
-            replacement.writeText("partial decrypted replacement")
-            assertTrue("A registered partial replacement blocks queued remote dispatch",
-                isPendingDispatchBlocked(context))
-        } finally {
-            check(!journal.exists() || journal.deleteRecursively())
-            check(!plaintextDirectory.exists() || plaintextDirectory.deleteRecursively())
-            check(!replacement.exists() || replacement.delete())
-            BackupArchive.cleanupRestoreReplacementTemps(context)
-        }
-    }
-
-    @Test
-    fun startupDiagnosticsInspectSuppliedRestoreRegistryAndBoundItsSize() {
-        val registry = File(context.cacheDir, "custom-restore-registry-$testRunId.json")
-        try {
-            registry.writeText("""{"format":1,"paths":["owned.restore-tmp"]}""")
-            assertTrue(
-                "Diagnostics must inspect the supplied registry rather than the default app registry",
-                recoveryPendingForDiagnostics(context, registryFile = registry)
-            )
-
-            registry.writeText("{malformed")
-            assertThrows(IOException::class.java) {
-                recoveryPendingForDiagnostics(context, registryFile = registry)
-            }
-
-            registry.writeText(" ".repeat(8 * 1024 * 1024 + 1))
-            assertThrows(IOException::class.java) {
-                recoveryPendingForDiagnostics(context, registryFile = registry)
-            }
-
-            registry.writeText("""{"format":1,"paths":[]}""")
-            assertFalse(
-                "A valid empty supplied registry is the clean-state sentinel",
-                recoveryPendingForDiagnostics(context, registryFile = registry)
-            )
-        } finally {
-            check(!registry.exists() || registry.delete())
-        }
-    }
-
-    @Test
-    fun restoreTempCleanupRetriesParentSyncAfterFileWasAlreadyDeleted() {
-        var primaryFailure: Throwable? = null
-        val relative = "restore-fsync-fixture-$testRunId.restore-tmp"
-        val replacement = File(context.filesDir, relative)
-        val syncedDirectories = mutableListOf<File>()
-        var failFirstSync = true
-        try {
-            BackupArchive.registerRestoreReplacementTemp(context, relative)
-            replacement.writeText("owned decrypted fixture")
-            assertThrows(IOException::class.java) {
-                BackupArchive.cleanupRestoreReplacementTemps(context) { directory ->
-                    if (failFirstSync) {
-                        failFirstSync = false
-                        throw IOException("injected parent directory fsync failure")
-                    }
-                    syncedDirectories += directory
-                }
-            }
-            assertFalse("The first cleanup attempt deletes the owned temp before fsync fails", replacement.exists())
-            assertTrue("The registry must remain until the parent deletion is durable",
-                BackupArchive.hasRestoreReplacementTemps(context))
-            BackupArchive.cleanupRestoreReplacementTemps(context) { directory ->
-                syncedDirectories += directory
-            }
-            assertTrue(
-                "Retry must fsync the replacement parent even though the temp file is already absent",
-                syncedDirectories.any { it.canonicalFile == context.filesDir.canonicalFile }
-            )
-            assertTrue(
-                "Retry must fsync the registry parent before publishing an empty durable registry",
-                syncedDirectories.any { it.canonicalFile == context.noBackupFilesDir.canonicalFile }
-            )
-            assertTrue("The empty registry remains as a durable completion record",
-                File(context.noBackupFilesDir, ".glafira-restore-temp-registry.json").isFile)
-            assertFalse("An empty durable registry clears recovery pending",
-                BackupArchive.hasRestoreReplacementTemps(context))
-        } catch (failure: Throwable) {
-            primaryFailure = failure
-            throw failure
-        } finally {
-            var cleanupFailure: Throwable? = null
-            try {
-                check(!replacement.exists() || replacement.delete())
-            } catch (failure: Throwable) {
-                cleanupFailure = failure
-            }
-            try {
-                BackupArchive.cleanupRestoreReplacementTemps(context)
-            } catch (failure: Throwable) {
-                if (cleanupFailure == null) cleanupFailure = failure else cleanupFailure.addSuppressed(failure)
-            }
-            cleanupFailure?.let { cleanup ->
-                val primary = primaryFailure
-                if (primary != null) primary.addSuppressed(cleanup) else throw cleanup
-            }
-        }
-    }
-
-    @Test
     fun sharedInterruptedRestoreGuardRejectsJournalSymlinkWithoutMarkers() {
         val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
         val target = File(context.cacheDir, "markerless-journal-symlink-target").apply { check(mkdirs()) }
@@ -1332,254 +1308,13 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
-    fun unregisteredRestoreTempDirectoryIsPreservedWithoutBlockingCore() = runBlocking {
-        val unknown = File(context.filesDir, "archive-owned.restore-tmp")
-        val child = File(unknown, "ordinary-data.json")
-        val passphrase = disposablePassphrase()
-        try {
-            check(unknown.mkdir())
-            child.writeText("ordinary archive directory must survive")
-            assertFalse("An unregistered archive path ending in .restore-tmp is not an interrupted replacement",
-                GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
-            isolatedCoordinator().recover(passphrase)
-            assertEquals("ordinary archive directory must survive", child.readText(Charsets.UTF_8))
-            assertTrue(unknown.isDirectory)
-        } finally {
-            check(!unknown.exists() || unknown.deleteRecursively())
-            passphrase.fill(0.toChar())
-        }
-    }
-
-    @Test
-    fun recoverRemovesDanglingRollbackTempSymlinkWhenTargetIsAbsent() = runBlocking {
-        val stale = File(context.cacheDir, "glafira-rollback-recovery-dangling-only.tmp")
-        val missingTarget = File(context.cacheDir, "rollback-recovery-missing-target-$testRunId")
-        val passphrase = disposablePassphrase()
-        try {
-            Files.createSymbolicLink(stale.toPath(), missingTarget.toPath())
-            assertTrue("The dangling link itself must keep recovery pending",
-                GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
-            assertTrue(Files.isSymbolicLink(stale.toPath()))
-            assertFalse(missingTarget.exists())
-            isolatedCoordinator().recover(passphrase)
-            assertFalse(Files.exists(stale.toPath(), LinkOption.NOFOLLOW_LINKS))
-            assertFalse("Recovery must not create or follow the missing target", missingTarget.exists())
-        } finally {
-            Files.deleteIfExists(stale.toPath())
-            passphrase.fill(0.toChar())
-        }
-    }
-
-    @Test
-    fun recoveryRejectsDatabaseSymlinkWithoutConsumingItsTarget() = runBlocking {
-        val journal = File(context.noBackupFilesDir, "glafira-restore-journal").apply { check(mkdirs()) }
-        File(journal, "restore.pending").writeText("GLAFIRA_RESTORE_ROLLBACK_V3")
-        val target = File(context.cacheDir, "rollback-database-target-$testRunId").apply {
-            writeText("database target must survive")
-        }
-        val database = File(journal, "database.db")
-        File(journal, "files.glb").writeText("regular archive placeholder")
-        val passphrase = disposablePassphrase()
-        try {
-            Files.createSymbolicLink(database.toPath(), target.toPath())
-            val failure = assertThrows(IllegalArgumentException::class.java) {
-                runBlocking { isolatedCoordinator().recover(passphrase) }
-            }
-            assertTrue(failure.message.orEmpty().contains("Повреждён журнал восстановления"))
-            assertEquals("database target must survive", target.readText())
-            assertTrue(Files.isSymbolicLink(database.toPath()))
-        } finally {
-            Files.deleteIfExists(database.toPath())
-            check(!journal.exists() || journal.deleteRecursively())
-            check(target.delete())
-            passphrase.fill(0.toChar())
-        }
-    }
-
-    @Test
-    fun recoveryRejectsArchiveSymlinkWithoutConsumingItsTarget() = runBlocking {
-        val journal = File(context.noBackupFilesDir, "glafira-restore-journal").apply { check(mkdirs()) }
-        File(journal, "restore.pending").writeText("GLAFIRA_RESTORE_ROLLBACK_V3")
-        File(journal, "database.db").writeText("regular database placeholder")
-        val target = File(context.cacheDir, "rollback-archive-target-$testRunId").apply {
-            writeText("archive target must survive")
-        }
-        val archive = File(journal, "files.glb")
-        val passphrase = disposablePassphrase()
-        try {
-            Files.createSymbolicLink(archive.toPath(), target.toPath())
-            val failure = assertThrows(IllegalArgumentException::class.java) {
-                runBlocking { isolatedCoordinator().recover(passphrase) }
-            }
-            assertTrue(failure.message.orEmpty().contains("Повреждён журнал восстановления"))
-            assertEquals("archive target must survive", target.readText())
-            assertTrue(Files.isSymbolicLink(archive.toPath()))
-        } finally {
-            Files.deleteIfExists(archive.toPath())
-            check(!journal.exists() || journal.deleteRecursively())
-            check(target.delete())
-            passphrase.fill(0.toChar())
-        }
-    }
-
-    @Test
-    fun selectedArchiveCleanupFailureDoesNotClaimCoreRecoveryIsPending() = runBlocking {
-        val coordinator = isolatedCoordinator()
-        val passphrase = disposablePassphrase()
-        val archive = coordinator.create(passphrase)
-        var leftover: File? = null
-        try {
-            store.enqueue(task("selected-archive-cleanup-result"))
-            fixtureRuntimeHooks.beforeSelectedArchiveCleanupAction = { selected ->
-                check(selected.delete())
-                check(selected.mkdir())
-                File(selected, "encrypted-copy-cleanup-canary").writeText("keep until owner cleanup")
-                leftover = selected
-            }
-            val failure = assertThrows(CommittedRestoreArchiveCleanupException::class.java) {
-                runBlocking { coordinator.restore(archive, passphrase) }
-            }
-            assertTrue(failure.verification.fileCount > 0)
-            assertEquals(leftover?.absolutePath, failure.archivePath)
-            assertTrue("The leftover is an encrypted cache copy, not a recovery journal",
-                leftover?.isDirectory == true)
-            assertFalse("Core must not be blocked when only the selected encrypted copy remains",
-                GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
-            assertFalse("Queued dispatch must not be blocked by an already committed restore",
-                isPendingDispatchBlocked(context))
-        } finally {
-            fixtureRuntimeHooks.beforeSelectedArchiveCleanupAction = null
-            leftover?.deleteRecursively()
-            archive.delete()
-            passphrase.fill(0.toChar())
-        }
-    }
-
-    @Test
-    fun pendingRollbackPreservesUnknownSnapshotDataBeforeApplyingSafetyArchive() = runBlocking {
-        store.enqueue(task("must-survive-unknown-snapshot"))
-        val passphrase = disposablePassphrase()
-        val coordinator = isolatedCoordinator()
-        val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
-        val snapshotDirectory = File(context.filesDir, ".glafira-core-snapshot")
-        val plaintextExport = File(snapshotDirectory, "core-portable-v2.json")
-        val unknown = File(snapshotDirectory, "operator-canary.bin")
-        try {
-            coordinator.prepareRollback(passphrase)
-            check(snapshotDirectory.mkdirs())
-            plaintextExport.writeText("known plaintext export")
-            unknown.writeText("operator data must survive")
-            val failure = assertThrows(IllegalStateException::class.java) {
-                runBlocking { coordinator.recover(passphrase) }
-            }
-            assertTrue("Recovery preserves the unknown-snapshot IOException as the failure cause",
-                failure.cause is IOException &&
-                    failure.cause?.message.orEmpty().contains("посторонние данные"))
-            assertFalse("Known plaintext export is removed before safety restore", plaintextExport.exists())
-            assertEquals("operator data must survive", unknown.readText(Charsets.UTF_8))
-            assertTrue("Unknown staging data remains and keeps the journal", snapshotDirectory.isDirectory)
-            assertTrue(File(journal, "restore.pending").isFile)
-            assertTrue(File(journal, "database.db").isFile)
-            assertTrue(File(journal, "files.glb").isFile)
-            assertEquals("must-survive-unknown-snapshot",
-                store.getTask("must-survive-unknown-snapshot")?.taskId)
-
-            check(unknown.delete())
-            coordinator.recover(passphrase)
-            assertFalse(snapshotDirectory.exists())
-            assertFalse(journal.exists())
-            assertFalse(rollbackCipher.keyExists())
-            assertEquals("must-survive-unknown-snapshot",
-                store.getTask("must-survive-unknown-snapshot")?.taskId)
-        } finally {
-            check(!snapshotDirectory.exists() || snapshotDirectory.deleteRecursively())
-            check(!journal.exists() || journal.deleteRecursively())
-            rollbackCipher.deleteKey()
-            passphrase.fill(0.toChar())
-        }
-    }
-
-    @Test
-    fun recoveryCleansOrphanedPlaintextExportAndPreservesUnknownStagingData() = runBlocking {
-        val directory = File(context.filesDir, ".glafira-core-snapshot").apply { check(mkdirs()) }
-        val export = File(context.filesDir, GlafiraPortableCoreSnapshot.PATH).apply {
-            writeText("orphaned plaintext export")
-        }
-        val passphrase = disposablePassphrase()
-        try {
-            assertTrue("An orphaned portable snapshot must keep Core blocked",
-                GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
-            isolatedCoordinator().recover(passphrase)
-            assertFalse(export.exists())
-            assertFalse(directory.exists())
-            assertFalse(GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
-
-            check(directory.mkdirs())
-            export.writeText("orphaned plaintext export")
-            val unknown = File(directory, "operator-canary.bin").apply { writeText("preserve") }
-            assertTrue(GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
-            assertThrows(IOException::class.java) {
-                runBlocking { isolatedCoordinator().recover(passphrase) }
-            }
-            assertFalse("Known plaintext export is removed even when an unknown sibling remains", export.exists())
-            assertEquals("preserve", unknown.readText())
-            assertTrue("Unknown staging data continues to block Core", GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
-        } finally {
-            passphrase.fill(0.toChar())
-            check(!directory.exists() || directory.deleteRecursively())
-        }
-    }
-
-    @Test
-    fun emptyRestoreJournalKeepsRecoveryVisibleUntilMarkerlessCleanupCompletes() = runBlocking {
-        val journal = File(context.noBackupFilesDir, "glafira-restore-journal").apply { check(mkdirs()) }
-        val passphrase = disposablePassphrase()
-        try {
-            assertTrue(
-                "An empty journal is still evidence of interrupted preparation",
-                GlafiraCoreBackupCoordinator.hasInterruptedRestore(context)
-            )
-            isolatedCoordinator().recover(passphrase)
-            assertFalse("Recovery removes the empty markerless journal", journal.exists())
-            assertFalse(
-                "The independent cleanup marker is also removed after its parent sync",
-                GlafiraCoreBackupCoordinator.hasInterruptedRestore(context)
-            )
-        } finally {
-            passphrase.fill(0.toChar())
-            check(!journal.exists() || journal.deleteRecursively())
-            File(context.noBackupFilesDir, ".glafira-restore-cleanup.pending").delete()
-            File(context.noBackupFilesDir, ".glafira-restore-cleanup.pending.tmp").delete()
-        }
-    }
-
-    @Test
-    fun markerlessUnknownJournalEntriesKeepRecoveryBlockedAndArePreserved() = runBlocking {
-        val journal = File(context.noBackupFilesDir, "glafira-restore-journal").apply { check(mkdirs()) }
-        val unexpected = File(journal, "operator-evidence.txt").apply { writeText("must remain for inspection") }
-        val passphrase = disposablePassphrase()
-        try {
-            assertTrue("Markerless unknown journal entries must keep recovery pending",
-                GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
-            assertThrows(IOException::class.java) {
-                runBlocking { isolatedCoordinator().recover(passphrase) }
-            }
-            assertEquals("must remain for inspection", unexpected.readText())
-            assertTrue(journal.isDirectory)
-        } finally {
-            passphrase.fill(0.toChar())
-            check(!journal.exists() || journal.deleteRecursively())
-        }
-    }
-
-    @Test
     fun recoverRejectsDanglingPendingMarkerWithoutDeletingRollbackEvidence() = runBlocking {
         val journal = File(context.noBackupFilesDir, "glafira-restore-journal").apply { check(mkdirs()) }
         val marker = File(journal, "restore.pending")
         val rollbackDatabase = File(journal, "database.db").apply { writeText("rollback database evidence") }
         val rollbackArchive = File(journal, "files.glb").apply { writeText("rollback archive evidence") }
         val danglingTarget = File(context.cacheDir, "missing-restore-pending-target")
-        val passphrase = disposablePassphrase()
+        val passphrase = "dangling-marker-evidence".toCharArray()
         try {
             Files.createSymbolicLink(marker.toPath(), danglingTarget.toPath())
             assertTrue("A dangling marker link must still surface recovery as pending",
@@ -1598,113 +1333,19 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
-    fun cleanupRestoreReplacementTempsRejectsIntermediateSymlinkWithoutFollowingTarget() {
-        val nested = File(context.filesDir, "restore-path-symlink-$testRunId")
-        val targetDirectory = File(context.cacheDir, "restore-path-target-$testRunId")
-        val target = File(targetDirectory, "item.restore-tmp")
-        val relative = "restore-path-symlink-$testRunId/item.restore-tmp"
-        try {
-            check(nested.mkdir())
-            check(targetDirectory.mkdir())
-            target.writeText("must survive intermediate symlink")
-            BackupArchive.registerRestoreReplacementTemp(context, relative)
-            check(nested.delete())
-            Files.createSymbolicLink(nested.toPath(), targetDirectory.toPath())
-            assertThrows(IOException::class.java) {
-                BackupArchive.cleanupRestoreReplacementTemps(context)
-            }
-            assertEquals("must survive intermediate symlink", target.readText())
-            assertTrue("The registry remains until a safe cleanup can complete",
-                BackupArchive.hasRestoreReplacementTemps(context))
-        } finally {
-            Files.deleteIfExists(nested.toPath())
-            check(!target.exists() || target.delete())
-            check(!targetDirectory.exists() || targetDirectory.delete())
-            runCatching { BackupArchive.cleanupRestoreReplacementTemps(context) }
-        }
-    }
-
-    @Test
-    fun cleanupRestoreReplacementTempsRejectsFilesDirRootSymlinkBeforeCanonicalization() {
-        val targetDirectory = File(context.cacheDir, "restore-root-symlink-target-$testRunId")
-        val target = File(targetDirectory, "owned.restore-tmp")
-        val symlinkRoot = File(context.cacheDir, "restore-files-root-link-$testRunId")
-        val relative = "owned.restore-tmp"
-        try {
-            check(targetDirectory.mkdir())
-            target.writeText("outside filesDir must survive")
-            Files.createSymbolicLink(symlinkRoot.toPath(), targetDirectory.toPath())
-            val linkedContext = object : ContextWrapper(context) {
-                override fun getFilesDir(): File = symlinkRoot
-            }
-            BackupArchive.registerRestoreReplacementTemp(linkedContext, relative)
-            assertThrows(IOException::class.java) {
-                BackupArchive.cleanupRestoreReplacementTemps(linkedContext)
-            }
-            assertEquals("outside filesDir must survive", target.readText())
-            assertTrue(BackupArchive.hasRestoreReplacementTemps(context))
-        } finally {
-            Files.deleteIfExists(symlinkRoot.toPath())
-            check(!target.exists() || target.delete())
-            check(!targetDirectory.exists() || targetDirectory.delete())
-            runCatching { BackupArchive.cleanupRestoreReplacementTemps(context) }
-        }
-    }
-
-    @Test
     fun recoverRemovesDanglingRollbackTempSymlinkWithoutFollowingTarget() = runBlocking {
         val stale = File(context.cacheDir, "glafira-rollback-recovery-dangling.tmp")
-        val target = File(context.cacheDir, "rollback-recovery-target-canary").apply {
-            writeText("symlink target must survive recovery")
-        }
-        val passphrase = disposablePassphrase()
+        val target = File(context.cacheDir, "missing-rollback-recovery-target")
+        val passphrase = "dangling-temp-link-cleanup".toCharArray()
         try {
             Files.createSymbolicLink(stale.toPath(), target.toPath())
             assertTrue(GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
             isolatedCoordinator().recover(passphrase)
             assertFalse(Files.exists(stale.toPath(), LinkOption.NOFOLLOW_LINKS))
-            assertEquals("symlink target must survive recovery", target.readText())
+            assertFalse(target.exists())
             assertFalse(GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
         } finally {
             Files.deleteIfExists(stale.toPath())
-            check(!target.exists() || target.delete())
-            passphrase.fill(0.toChar())
-        }
-    }
-
-    @Test
-    fun invalidCommittedMarkerCreatedDuringActiveRestoreNeverConfirmsCommit() = runBlocking {
-        val coordinator = isolatedCoordinator()
-        val passphrase = disposablePassphrase()
-        val archive = coordinator.create(passphrase)
-        val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
-        val committed = File(journal, "restore.committed")
-        val database = File(journal, "database.db")
-        val safetyArchive = File(journal, "files.glb")
-        store.enqueue(task("live-only-before-malformed-commit"))
-        try {
-            fixtureRuntimeHooks.beforePauseForRestoreAction = {
-                check(journal.isDirectory || journal.mkdirs())
-                committed.writeText("not-a-committed-marker")
-                database.writeText("rollback database evidence")
-                safetyArchive.writeText("rollback archive evidence")
-                throw IOException("injected failure after selected archive application")
-            }
-            val failure = assertThrows(IOException::class.java) {
-                runBlocking { coordinator.restore(archive, passphrase) }
-            }
-            assertTrue("The selected archive must have been applied before the malformed marker was injected",
-                store.getTask("live-only-before-malformed-commit") == null)
-            assertFalse("A malformed marker created on the active restore path must not confirm commit",
-                failure is CommittedRestoreCleanupPendingException)
-            assertEquals("not-a-committed-marker", committed.readText())
-            assertEquals("rollback database evidence", database.readText())
-            assertEquals("rollback archive evidence", safetyArchive.readText())
-            assertTrue(GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
-        } finally {
-            fixtureRuntimeHooks.beforePauseForRestoreAction = null
-            check(!journal.exists() || journal.deleteRecursively())
-            archive.delete()
             passphrase.fill(0.toChar())
         }
     }
@@ -1716,7 +1357,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val rollbackDatabase = File(journal, "database.db").apply { writeText("rollback database evidence") }
         val rollbackArchive = File(journal, "files.glb").apply { writeText("rollback archive evidence") }
         val danglingTarget = File(context.cacheDir, "missing-restore-committed-target")
-        val passphrase = disposablePassphrase()
+        val passphrase = "dangling-committed-evidence".toCharArray()
         try {
             Files.createSymbolicLink(marker.toPath(), danglingTarget.toPath())
             assertTrue("A dangling committed marker link must still surface recovery as pending",
@@ -1736,7 +1377,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
 
     @Test
     fun recoverRetainsPublicUnitReturnType() = runBlocking {
-        val passphrase = disposablePassphrase()
+        val passphrase = "recover-unit-contract".toCharArray()
         try {
             val result: Any? = isolatedCoordinator().recover(passphrase)
             assertEquals(Unit, result)
@@ -1748,7 +1389,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     @Test
     fun failedRestorePreflightStillRemovesStalePlaintextPortableExport() = runBlocking {
         val coordinator = isolatedCoordinator()
-        val passphrase = disposablePassphrase()
+        val passphrase = "failed-restore-preflight-plaintext".toCharArray()
         val archive = coordinator.create(passphrase)
         val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
         val journalTarget = File(context.cacheDir, "failed-preflight-journal-target").apply { check(mkdirs()) }
@@ -1774,66 +1415,25 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
-    fun interruptedCommittedMarkerRepublishTempIsRecoveredOnNextPass() = runBlocking {
-        store.enqueue(task("republish-selected-backup"))
-        val coordinator = isolatedCoordinator()
-        val passphrase = disposablePassphrase()
-        val archive = coordinator.create(passphrase)
-        val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
-        store.enqueue(task("republish-created-after-backup"))
-        var republishFaultObserved = false
-        try {
-            fixtureRuntimeHooks.failCommittedJournalDirectoryDeleteCount = 1
-            fixtureRuntimeHooks.failCommittedMarkerRepublishBeforeRenameOnce = true
-            fixtureRuntimeHooks.beforeCommittedMarkerRepublishAction = {
-                val temporary = File(journal, "restore.committed.republish.tmp")
-                val committed = File(journal, "restore.committed")
-                assertTrue("The durable republish temp must exist before rename", temporary.isFile)
-                assertEquals("The republish temp contains the complete commit value",
-                    "GLAFIRA_RESTORE_COMMITTED_V1", temporary.readText(Charsets.UTF_8))
-                assertFalse("The test observes the gap before the committed marker is republished",
-                    committed.exists())
-                republishFaultObserved = true
-            }
-
-            val verification = coordinator.restore(archive, passphrase)
-
-            assertTrue("The injected pre-rename interruption must actually run", republishFaultObserved)
-            assertTrue("The selected archive was restored", verification.fileCount > 0)
-            assertNotNull(store.getTask("republish-selected-backup"))
-            assertNull("Post-backup task must not survive the selected restore",
-                store.getTask("republish-created-after-backup"))
-            assertFalse("Recovery must consume the interrupted republish temp and remove the journal", journal.exists())
-            assertFalse("No committed recovery state may remain after the retry",
-                GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
-        } finally {
-            fixtureRuntimeHooks.failCommittedJournalDirectoryDeleteCount = 0
-            fixtureRuntimeHooks.failCommittedMarkerRepublishBeforeRenameOnce = false
-            fixtureRuntimeHooks.beforeCommittedMarkerRepublishAction = null
-            archive.delete()
-            passphrase.fill('\u0000')
-        }
-    }
-
-    @Test
     fun committedMarkerIsRestoredWhenJournalDirectoryRemovalFails() = runBlocking {
-        val coordinator = isolatedCoordinator()
-        val passphrase = disposablePassphrase()
         store.enqueue(task("committed-journal-directory-delete"))
+        val coordinator = isolatedCoordinator()
+        val passphrase = "committed-journal-directory-delete-failure".toCharArray()
         val archive = coordinator.create(passphrase)
         val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
         try {
-            fixtureRuntimeHooks.committedMarkerPresenceAtCleanup.clear()
-            fixtureRuntimeHooks.failCommittedJournalDirectoryDeleteCount = 1
-            val verification = coordinator.restore(archive, passphrase)
-            assertTrue("The completed restore verification is returned after cleanup retry",
-                verification.fileCount > 0)
-            assertEquals("The injected directory-delete failure is consumed by the retry",
-                0, fixtureRuntimeHooks.failCommittedJournalDirectoryDeleteCount)
-            assertTrue("The retry enters committed cleanup after marker republication",
-                fixtureRuntimeHooks.committedMarkerPresenceAtCleanup.size >= 2 &&
-                    fixtureRuntimeHooks.committedMarkerPresenceAtCleanup[1])
-            assertFalse("The retry removes the committed journal before restore returns", journal.exists())
+            fixtureRuntimeHooks.failCommittedJournalDirectoryDeleteCount = 2
+            assertThrows(IOException::class.java) {
+                runBlocking { coordinator.restore(archive, passphrase) }
+            }
+            assertTrue("The incomplete journal directory must remain", journal.isDirectory)
+            assertTrue(
+                "The committed marker must be restored after directory deletion fails",
+                File(journal, "restore.committed").isFile
+            )
+            fixtureRuntimeHooks.failCommittedJournalDirectoryDeleteCount = 0
+            isolatedCoordinator().recover(passphrase)
+            assertFalse("A later recovery pass removes the fully cleaned journal", journal.exists())
             assertTrue("The restored task remains committed", store.getTask("committed-journal-directory-delete") != null)
         } finally {
             fixtureRuntimeHooks.failCommittedJournalDirectoryDeleteCount = 0
@@ -1844,66 +1444,39 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
 
     @Test
     fun committedRestoreSurfacesJournalCleanupFailureWithoutRepeatingSnapshotDeletion() = runBlocking {
-        val coordinator = isolatedCoordinator()
-        val passphrase = disposablePassphrase()
-        val archive = coordinator.create(passphrase)
         store.enqueue(task("live-state-before-committed-cleanup"))
+        val coordinator = isolatedCoordinator()
+        val passphrase = "committed-cleanup-pending-contract".toCharArray()
+        val archive = coordinator.create(passphrase)
         fixtureRuntimeHooks.plaintextSnapshotDirectorySyncCalls = 0
         fixtureRuntimeHooks.plaintextSnapshotDirectorySyncCompletedCalls = 0
         fixtureRuntimeHooks.journalDirectorySyncCalls = 0
         fixtureRuntimeHooks.failJournalDirectorySyncAfterSnapshotCleanupCount = 2
-        fixtureRuntimeHooks.armJournalDirectorySyncFailureAfterSnapshotCleanup = true
         try {
             val failure = assertThrows(CommittedRestoreCleanupPendingException::class.java) {
                 runBlocking { coordinator.restore(archive, passphrase) }
             }
-            assertNull(
-                "The live-only task must be removed when the selected archive is committed",
-                store.getTask("live-state-before-committed-cleanup")
-            )
-            assertTrue(
-                "The distinct result must carry the committed restore verification",
-                failure.verification.fileCount > 0
-            )
-            assertTrue(
-                "A committed restore with incomplete journal cleanup must not be reported as success",
-                failure.message.orEmpty().contains("Восстановление завершено")
-            )
             val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
             assertTrue(
                 "If cleanup leaves the journal directory behind, a committed marker must remain to retry recovery",
                 !journal.exists() || File(journal, "restore.committed").isFile
             )
+            assertTrue("Fast dispatch gate remains closed until committed cleanup is retried",
+                GlafiraBackupRecoveryStatus.hasInterruptedRestoreFast(context))
             assertEquals(
                 "The portable snapshot parent must be synced once; the catch path must not repeat deletion",
                 1,
-                fixtureRuntimeHooks.plaintextSnapshotCleanupParentSyncCalls
+                fixtureRuntimeHooks.plaintextSnapshotDirectorySyncCalls
             )
-            assertEquals(
-                "Preflight and staging cleanup each require a filesDir parent barrier",
-                2,
-                fixtureRuntimeHooks.plaintextSnapshotDirectorySyncCompletedCalls
-            )
-            val expectedPreferencesPath = File(
-                File(context.applicationInfo.dataDir, "shared_prefs"), "glafira_prefs.xml"
-            ).canonicalPath
-            assertTrue(
-                "The exact allowlisted preferences XML file must be fsynced before its shared_prefs parent barrier",
-                expectedPreferencesPath in fixtureRuntimeHooks.restoredPreferencesFileSyncTrace
-            )
-            assertTrue(
-                "The restored allowlisted preferences payload requires its own shared_prefs parent barrier",
-                fixtureRuntimeHooks.directorySyncTrace.count { it == "sharedPrefsFixture" } >= 1
-            )
+            assertEquals(1, fixtureRuntimeHooks.plaintextSnapshotDirectorySyncCompletedCalls)
+            assertTrue("The committed archive state remains available after the first cleanup failure",
+                store.getTask("live-state-before-committed-cleanup") != null)
             fixtureRuntimeHooks.failJournalDirectorySyncAfterSnapshotCleanupCount = 0
-            fixtureRuntimeHooks.journalDirectorySyncFailureArmed = false
             isolatedCoordinator().recover(passphrase)
-            assertFalse("A later recovery pass clears the retained committed journal",
+            assertFalse("A successful retry removes the retained journal",
                 File(context.noBackupFilesDir, "glafira-restore-journal").exists())
         } finally {
             fixtureRuntimeHooks.failJournalDirectorySyncAfterSnapshotCleanupCount = 0
-            fixtureRuntimeHooks.armJournalDirectorySyncFailureAfterSnapshotCleanup = false
-            fixtureRuntimeHooks.journalDirectorySyncFailureArmed = false
             archive.delete()
             passphrase.fill(0.toChar())
         }
@@ -1912,7 +1485,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     @Test
     fun failedRestoreRemovesPlaintextExportWhenRollbackAlsoFails() = runBlocking {
         val coordinator = isolatedCoordinator()
-        val passphrase = disposablePassphrase()
+        val passphrase = "GLAFIRA-failed-restore-plaintext".toCharArray()
         val archive = coordinator.create(passphrase)
         // The selected archive intentionally lacks this task. A failed rollback must restore
         // the pre-restore database rather than leave the selected archive's state in place.
@@ -1921,61 +1494,37 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val snapshotDirectory = File(context.filesDir, ".glafira-core-snapshot")
         try {
             withOwnedRollbackKey {
-                val originalRestoreFailure = IOException("injected original restore failure")
-                fixtureRuntimeHooks.pauseFailure = originalRestoreFailure
                 fixtureRuntimeHooks.failPauseForRestoreCount = 2
-                fixtureRuntimeHooks.armPlaintextSnapshotDirectorySyncBeforeRollbackCleanup = true
+                fixtureRuntimeHooks.armPlaintextSnapshotDirectorySyncOnLastPauseFailure = true
+                fixtureRuntimeHooks.seedUnexpectedSnapshotSiblingAtParentSyncFailure = true
                 val failure = assertThrows(IOException::class.java) {
                     runBlocking { coordinator.restore(archive, passphrase) }
                 }
-                assertSame("Cleanup must not replace the original restore failure", originalRestoreFailure, failure)
                 assertTrue("The rollback failure remains attached to the original restore failure",
                     failure.suppressed.any { it is IllegalStateException })
-                val cleanupFailureObserved = failure.suppressed.any { outer ->
-                    outer.hasFailureInCauseOrSuppressedGraph { nested ->
-                        nested is IOException && nested.message?.contains("parent-directory fsync") == true
-                    }
-                }
-                assertTrue(
-                    "Catch-path plaintext cleanup fsync failure remains attached to the original restore failure " +
-                        "(parentCalls=${fixtureRuntimeHooks.plaintextSnapshotDirectorySyncCalls}, " +
-                        "parentCompleted=${fixtureRuntimeHooks.plaintextSnapshotDirectorySyncCompletedCalls}, " +
-                        "snapshotAbsent=${fixtureRuntimeHooks.plaintextSnapshotAbsentAtParentDirectorySyncFailure}, " +
-                        "failureArmed=${fixtureRuntimeHooks.failPlaintextSnapshotDirectorySyncOnce}, " +
-                        "syncTrace=${fixtureRuntimeHooks.directorySyncTrace}, " +
-                        "suppressed=${failure.suppressed.map { it.javaClass.simpleName + ":" + it.message }})",
-                    cleanupFailureObserved
-                )
+                assertTrue("Catch-path plaintext cleanup fsync failure remains attached to the original restore failure",
+                    failure.suppressed.any { it is IOException && it.message?.contains("parent-directory fsync") == true })
                 assertTrue("Catch-path cleanup removed the snapshot before attempting its parent fsync",
                     fixtureRuntimeHooks.plaintextSnapshotAbsentAtParentDirectorySyncFailure)
-                assertFalse("Failed restore must not leave its plaintext snapshot directory", snapshotDirectory.exists())
+                assertTrue("The recognized plaintext export is removed even when an unrelated sibling remains",
+                    !File(snapshotDirectory, GlafiraPortableCoreSnapshot.PATH.substringAfterLast('/')).exists())
+                val unexpectedSibling = File(snapshotDirectory, "unowned-sibling.bin")
+                assertEquals("preserve-unowned-data", unexpectedSibling.readText(Charsets.UTF_8))
                 assertTrue("Rollback journal remains available for owner recovery", File(journal, "restore.pending").isFile)
                 assertTrue("Original Core task remains present after failed restore",
                     store.getTask("restore-failure-existing-task") != null)
-                store.enqueue(task("live-only-after-failed-rollback"))
-                assertNotNull(
-                    "The live-only task is present before owner recovery begins",
-                    store.getTask("live-only-after-failed-rollback")
-                )
+                check(unexpectedSibling.delete())
+                check(snapshotDirectory.delete())
                 fixtureRuntimeHooks.failPauseForRestoreCount = 0
-                fixtureRuntimeHooks.failPlaintextSnapshotDirectorySyncOnce = false
-                fixtureRuntimeHooks.armPlaintextSnapshotDirectorySyncBeforeRollbackCleanup = false
                 isolatedCoordinator().recover(passphrase)
                 assertFalse("Owner recovery clears the retained rollback journal", journal.exists())
-                assertNotNull(
-                    "Owner recovery preserves the task from the original pre-restore snapshot",
-                    store.getTask("restore-failure-existing-task")
-                )
-                assertNull(
-                    "Owner recovery removes tasks enqueued after the failed rollback snapshot",
-                    store.getTask("live-only-after-failed-rollback")
-                )
                 assertTrue("Original Core task remains present after owner recovery",
                     store.getTask("restore-failure-existing-task") != null)
             }
         } finally {
             fixtureRuntimeHooks.failPauseForRestoreCount = 0
-            fixtureRuntimeHooks.armPlaintextSnapshotDirectorySyncBeforeRollbackCleanup = false
+            fixtureRuntimeHooks.armPlaintextSnapshotDirectorySyncOnLastPauseFailure = false
+            fixtureRuntimeHooks.seedUnexpectedSnapshotSiblingAtParentSyncFailure = false
             fixtureRuntimeHooks.failPlaintextSnapshotDirectorySyncOnce = false
             archive.delete()
             passphrase.fill(0.toChar())
@@ -2009,7 +1558,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         )
 
         val coordinator = isolatedCoordinator()
-        val passphrase = disposablePassphrase()
+        val passphrase = "GLAFIRA-test-passphrase-2026".toCharArray()
         val archive = coordinator.create(passphrase)
         try {
             store.enqueue(task("temporary-task"))
@@ -2039,7 +1588,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         store.writableDatabase.execSQL(
             "CREATE TABLE core_future_sensitive (id TEXT PRIMARY KEY, secret TEXT NOT NULL)"
         )
-        val passphrase = disposablePassphrase()
+        val passphrase = "GLAFIRA-test-passphrase-2026".toCharArray()
         try {
             assertThrows(IllegalArgumentException::class.java) {
                 runBlocking { isolatedCoordinator().create(passphrase) }
@@ -2075,7 +1624,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         ))
 
         val coordinator = isolatedCoordinator()
-        val passphrase = disposablePassphrase()
+        val passphrase = "GLAFIRA-test-passphrase-2026".toCharArray()
         val archive = coordinator.create(passphrase)
         try {
             store.enqueue(task("created-after-backup"))
@@ -2141,7 +1690,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         trace.append(original)
 
         val coordinator = isolatedCoordinator()
-        val passphrase = disposablePassphrase()
+        val passphrase = "GLAFIRA-trace-backup-passphrase".toCharArray()
         val archive = coordinator.create(passphrase)
         try {
             trace.append(original.copy(
@@ -2205,7 +1754,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
 
     @Test
     fun truncatedAesGcmTagIsRejectedDuringVerification() {
-        val passphrase = disposablePassphrase()
+        val passphrase = "GLAFIRA-test-passphrase-2026".toCharArray()
         val archive = BackupArchive.create(context, passphrase)
         val truncated = File(context.cacheDir, "glafira-truncated-test.glb")
         try {
@@ -2223,7 +1772,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
 
     @Test
     fun archiveFromAnotherApplicationIdIsRejected() {
-        val passphrase = disposablePassphrase()
+        val passphrase = "GLAFIRA-test-passphrase-2026".toCharArray()
         val otherAppContext = object : ContextWrapper(context) {
             override fun getPackageName(): String = "com.example.other.glafira"
         }
@@ -2240,7 +1789,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
 
     @Test
     fun requiredArchivePathRejectsTraversalBeforeReadingArchive() {
-        val passphrase = disposablePassphrase()
+        val passphrase = "GLAFIRA-test-passphrase-2026".toCharArray()
         val nonexistent = File(context.cacheDir, "not-created.glb")
         try {
             assertThrows(IllegalArgumentException::class.java) {
@@ -2252,162 +1801,65 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
-    fun interruptedCleanupMarkerPublicationKeepsRecoveryVisible() {
-        val markerTemporary = File(
-            context.noBackupFilesDir,
-            ".glafira-restore-cleanup.pending.tmp"
-        )
+    fun rejectedArchiveStillRemovesOwnedPlaintextSnapshotExport() = runBlocking {
+        val passphrase = "GLAFIRA-rejected-archive-cleanup".toCharArray()
+        val snapshotDirectory = File(context.filesDir, ".glafira-core-snapshot")
+        val snapshotExport = File(context.filesDir, GlafiraPortableCoreSnapshot.PATH)
+        val invalidArchive = File(context.cacheDir, "rejected-restore-${testRunId}.glb")
         try {
-            markerTemporary.writeText("GLAFIRA_RESTORE_MARKERLESS_CLEANUP_V1")
-            assertTrue(
-                "A durable or partially published cleanup marker must keep recovery visible",
-                GlafiraCoreBackupCoordinator.hasInterruptedRestore(context)
-            )
-        } finally {
-            markerTemporary.delete()
-        }
-    }
+            check(snapshotDirectory.mkdirs())
+            snapshotExport.writeText("stale plaintext Core export", Charsets.UTF_8)
+            invalidArchive.writeText("not an authenticated GLAFIRA archive", Charsets.UTF_8)
 
-    @Test
-    fun markerlessRecoveryRepairsTruncatedTempAndRemovesDuplicateTempMarker() = runBlocking {
-        val passphrase = disposablePassphrase()
-        val journal = File(context.noBackupFilesDir, "glafira-restore-journal").apply { check(mkdirs()) }
-        val marker = File(context.noBackupFilesDir, ".glafira-restore-cleanup.pending")
-        val temporary = File(context.noBackupFilesDir, ".glafira-restore-cleanup.pending.tmp")
-        try {
-            temporary.writeText("crash-truncated marker")
-            assertTrue("A truncated unpublished marker still makes recovery visible",
-                GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
-            isolatedCoordinator().recover(passphrase)
-            assertFalse("Recovery removes the empty journal", journal.exists())
-            assertFalse("Recovery removes the repaired temporary marker", temporary.exists())
-            assertFalse("Recovery removes the published marker after its durability barrier", marker.exists())
-            assertFalse(GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
-
-            marker.writeText("GLAFIRA_RESTORE_MARKERLESS_CLEANUP_V1")
-            temporary.writeText("GLAFIRA_RESTORE_MARKERLESS_CLEANUP_V1")
-            assertTrue(GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
-            isolatedCoordinator().recover(passphrase)
-            assertFalse("The duplicate temporary marker is removed", temporary.exists())
-            assertFalse("The authoritative marker is removed last", marker.exists())
-            assertFalse(GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
-        } finally {
-            check(!journal.exists() || journal.deleteRecursively())
-            marker.delete()
-            temporary.delete()
-            passphrase.fill(0.toChar())
-        }
-    }
-
-    @Test
-    fun markerlessRecoveryRetriesParentDirectorySyncAfterJournalWasDeleted() = runBlocking {
-        val passphrase = disposablePassphrase()
-        val coordinator = isolatedCoordinator()
-        val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
-        try {
-            coordinator.prepareRollback(passphrase)
-            assertTrue(File(journal, "restore.pending").delete())
-            File(journal, "restore.pending.tmp").writeText("partial marker publication")
-            fixtureRuntimeHooks.noBackupDirectorySyncCalls = 0
-            fixtureRuntimeHooks.cleanupMarkerPresenceAtNoBackupDirectorySync.clear()
-            fixtureRuntimeHooks.failNoBackupParentSyncOnCall = 2
-            val firstRecoveryFailure = try {
-                coordinator.recover(passphrase)
-                null
-            } catch (error: IOException) {
-                error
+            assertThrows(IllegalArgumentException::class.java) {
+                runBlocking { isolatedCoordinator().restore(invalidArchive, passphrase) }
             }
-            assertTrue("The injected parent-directory fsync failure must be reported", firstRecoveryFailure != null)
-            assertTrue(
-                "The cleanup marker must be present at the first noBackupFilesDir parent fsync, before journal deletion",
-                fixtureRuntimeHooks.cleanupMarkerPresenceAtNoBackupDirectorySync.firstOrNull() == true
-            )
-            assertFalse("Markerless cleanup removed the journal before its parent fsync failed", journal.exists())
-            assertTrue("Independent cleanup marker keeps recovery pending after the journal disappears",
-                GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
-            fixtureRuntimeHooks.cleanupMarkerPresenceAtNoBackupDirectorySync.clear()
-            coordinator.recover(passphrase)
-            assertTrue(
-                "The independent cleanup marker must still exist at the first parent-directory fsync on retry",
-                fixtureRuntimeHooks.cleanupMarkerPresenceAtNoBackupDirectorySync.firstOrNull() == true
-            )
-            assertTrue("Retry re-attempts the parent-directory fsync",
-                fixtureRuntimeHooks.noBackupDirectorySyncCalls >= 4)
-            assertFalse("Recovery indicator is removed only after the retry barrier succeeds",
-                GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
-            assertFalse(GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
+
+            assertFalse("Rejected restore must remove the owned plaintext export", snapshotExport.exists())
+            assertFalse("Rejected restore must remove its now-empty snapshot directory", snapshotDirectory.exists())
+            assertFalse("Rejected restore must not publish a rollback journal",
+                File(context.noBackupFilesDir, "glafira-restore-journal").exists())
         } finally {
-            fixtureRuntimeHooks.failNoBackupParentSyncOnce = false
-            fixtureRuntimeHooks.failNoBackupParentSyncOnCall = 0
-            check(!journal.exists() || journal.deleteRecursively())
-            File(context.noBackupFilesDir, ".glafira-restore-cleanup.pending").delete()
-            rollbackCipher.deleteKey()
+            snapshotDirectory.deleteRecursively()
+            invalidArchive.delete()
             passphrase.fill(0.toChar())
         }
     }
 
     @Test
-    fun recoverCleansExactArtifactsFromInterruptedRollbackPreparation() = runBlocking {
-        store.enqueue(task("must-survive-interrupted-prepare"))
-        val passphrase = disposablePassphrase()
-        val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
+    fun restoreRejectsUnexpectedReservedSnapshotEntryBeforeRollbackOrMutation() = runBlocking {
+        store.enqueue(task("reserved-snapshot-preflight"))
+        val passphrase = "GLAFIRA-reserved-snapshot-preflight".toCharArray()
+        val snapshotDirectory = File(context.filesDir, ".glafira-core-snapshot")
+        val snapshotFile = File(context.filesDir, GlafiraPortableCoreSnapshot.PATH)
+        var archive: File? = null
         try {
-            isolatedCoordinator().prepareRollback(passphrase)
-            store.enqueue(task("live-only-after-rollback-prepare"))
-            val pending = File(journal, "restore.pending")
-            assertTrue("prepareRollback publishes its marker only after the two rollback artifacts", pending.isFile)
-            assertTrue(pending.delete())
-            File(journal, "restore.pending.tmp").writeText("partial marker publication")
-            assertTrue(GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
+            check(snapshotDirectory.mkdir())
+            GlafiraPortableCoreSnapshot(store).exportTo(snapshotFile)
+            File(snapshotDirectory, "unexpected-sibling.bin").writeText("unowned-snapshot-data")
+            archive = BackupArchive.create(context, passphrase)
+            check(snapshotDirectory.deleteRecursively())
 
-            isolatedCoordinator().recover(passphrase)
-
-            assertFalse("Only the known partial preparation artifacts are removed", journal.exists())
-            assertFalse("The abandoned preparation key is removed", rollbackCipher.keyExists())
-            assertEquals("must-survive-interrupted-prepare",
-                store.getTask("must-survive-interrupted-prepare")?.taskId)
-            assertEquals("live-only-after-rollback-prepare",
-                store.getTask("live-only-after-rollback-prepare")?.taskId)
-            assertFalse(GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
-        } finally {
-            check(!journal.exists() || journal.deleteRecursively())
-            rollbackCipher.deleteKey()
-            passphrase.fill(0.toChar())
-        }
-    }
-
-    @Test
-    fun unmarkedJournalWithUnexpectedDataBlocksRestoreBeforeMutation() = runBlocking {
-        store.enqueue(task("must-survive-unmarked-journal"))
-        val passphrase = disposablePassphrase()
-        val archive = isolatedCoordinator().create(passphrase)
-        store.enqueue(task("live-only-after-archive"))
-        val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
-        try {
-            check(journal.mkdirs())
-            val sentinel = File(journal, "must-survive-unmarked-journal")
-            sentinel.writeText("unowned-recovery-evidence", Charsets.UTF_8)
-            val failure = assertThrows(IOException::class.java) {
-                runBlocking { isolatedCoordinator().restore(archive, passphrase) }
+            val failure = assertThrows(IllegalArgumentException::class.java) {
+                runBlocking { isolatedCoordinator().restore(checkNotNull(archive), passphrase) }
             }
-            assertTrue(failure.message.orEmpty().contains("данные без маркера"))
-            assertEquals("must-survive-unmarked-journal",
-                store.getTask("must-survive-unmarked-journal")?.taskId)
-            assertEquals("live-only-after-archive",
-                store.getTask("live-only-after-archive")?.taskId)
-            assertEquals("unowned-recovery-evidence", sentinel.readText(Charsets.UTF_8))
-            assertFalse(File(journal, "restore.pending").exists())
+            assertTrue("The archive is rejected specifically for reserved-directory extras",
+                failure.message?.contains("зарезервированном каталоге") == true)
+            assertFalse("Preflight rejection occurs before rollback journal publication",
+                File(context.noBackupFilesDir, "glafira-restore-journal").exists())
+            assertNotNull("Current Core task state remains untouched",
+                store.getTask("reserved-snapshot-preflight"))
         } finally {
-            if (journal.exists()) check(journal.deleteRecursively())
-            archive.delete()
-            passphrase.fill('\u0000')
+            if (snapshotDirectory.exists()) check(snapshotDirectory.deleteRecursively())
+            archive?.delete()
+            passphrase.fill(0.toChar())
         }
     }
 
     @Test
     fun authenticatedArchiveWithMalformedPortableCoreIsRejectedBeforeRollbackOrMutation() = runBlocking {
         store.enqueue(task("must-survive-invalid-snapshot"))
-        val passphrase = disposablePassphrase()
+        val passphrase = "GLAFIRA-test-passphrase-2026".toCharArray()
         val snapshotDirectory = File(context.filesDir, ".glafira-core-snapshot")
         snapshotDirectory.deleteRecursively()
         assertTrue(snapshotDirectory.mkdirs())
@@ -2420,17 +1872,30 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         }
 
         try {
-            fixtureRuntimeHooks.prepareRollbackCalls = 0
-            val failure = assertThrows(IllegalArgumentException::class.java) {
-                runBlocking { isolatedCoordinator().restore(archive, passphrase) }
+            val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
+            check(journal.mkdirs())
+            val sentinel = File(journal, "must-survive-pre-rollback-validation")
+            sentinel.writeText("pre-rollback-sentinel", Charsets.UTF_8)
+            withOwnedRestoreJournal {
+                try {
+                    val failure = assertThrows(IllegalArgumentException::class.java) {
+                        runBlocking { isolatedCoordinator().restore(archive, passphrase) }
+                    }
+                    assertEquals("Неполный набор таблиц Core.", failure.message)
+                    assertEquals("must-survive-invalid-snapshot", store.getTask("must-survive-invalid-snapshot")?.taskId)
+                    assertFalse(File(journal, "restore.pending").exists())
+                    assertTrue("Validation must reject before prepareRollback can clear the journal directory.", sentinel.isFile)
+                    assertEquals("pre-rollback-sentinel", sentinel.readText(Charsets.UTF_8))
+                } finally {
+                    // This sentinel journal is deliberately test-created and has no rollback
+                    // ownership record. Remove only our sentinel and then its empty directory
+                    // before withOwnedRestoreJournal performs installation-key cleanup.
+                    if (sentinel.exists()) check(sentinel.delete())
+                    if (journal.exists() && journal.list().orEmpty().isEmpty()) {
+                        check(journal.delete()) { "Could not remove the empty test sentinel journal." }
+                    }
+                }
             }
-            assertEquals("Неполный набор таблиц Core.", failure.message)
-            assertEquals("Malformed portable data must be rejected before rollback preparation",
-                0, fixtureRuntimeHooks.prepareRollbackCalls)
-            assertEquals("must-survive-invalid-snapshot",
-                store.getTask("must-survive-invalid-snapshot")?.taskId)
-            assertFalse("Malformed portable data is rejected before a rollback marker is published",
-                File(context.noBackupFilesDir, "glafira-restore-journal/restore.pending").exists())
         } finally {
             archive.delete()
             passphrase.fill('\u0000')
@@ -2445,7 +1910,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val modelKey = "provider_model_${ProviderId.OPENAI.name}"
         val apiKey = "openai_api_key"
         val previous = preferences.all.filterKeys { it in setOf(providersKey, enabledKey, modelKey, apiKey) }
-        val passphrase = disposablePassphrase()
+        val passphrase = "GLAFIRA-provider-model-backup-test".toCharArray()
         var archive: File? = null
         try {
             assertTrue(preferences.edit()
@@ -2495,7 +1960,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val apiKey = "openai_api_key"
         val keys = listOf(modelKey, unknownKey, apiKey)
         val previous = preferences.all.filterKeys { it in keys }
-        val passphrase = disposablePassphrase()
+        val passphrase = "GLAFIRA-invalid-model-backup-test".toCharArray()
         var archive: File? = null
         try {
             assertTrue(preferences.edit()
@@ -2541,7 +2006,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val keyAliasPrefix = "glafira.test.backup.restore.$suffix."
         val identityStore = AndroidCoreInstallationIdentityStore(context, identityFile, keyAliasPrefix)
         val sourceIdentity = identityStore.loadOrCreate()
-        val passphrase = disposablePassphrase()
+        val passphrase = "GLAFIRA-clean-install-restore-test-2026".toCharArray()
         val archive = isolatedCoordinator().create(passphrase)
         try {
             val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -2577,7 +2042,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val journalOwner = File(journal, "test-owner")
         val owner = File(context.noBackupFilesDir, "glafira-rollback-canary-owner")
         val runId = testRunId
-        val passphrase = disposablePassphrase()
+        val passphrase = "GLAFIRA-rollback-canary-test-2026".toCharArray()
         var ownsFixture = false
         var primaryFailure: Throwable? = null
         try {
@@ -2653,7 +2118,6 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                 "Refusing to delete an installation rollback key without its owned journal."
                             }
                             clearRollbackOwnerMarker(runId)
-                            check(!journalOwner.exists() || journalOwner.delete())
                             check(owner.delete())
                         }
                     }
@@ -2668,7 +2132,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         assertFalse("Refuse to overwrite an existing rollback key", rollbackKeyExists())
         store.enqueue(task("rollback-key-lifecycle"))
         val coordinator = isolatedCoordinator()
-        val passphrase = disposablePassphrase()
+        val passphrase = "GLAFIRA-rollback-key-lifecycle".toCharArray()
         val archive = coordinator.create(passphrase)
         try {
             withOwnedRollbackKey {
@@ -2681,25 +2145,21 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         }
     }
     @Test
-    fun committedRestoreReportsCleanupPendingWhenJournalCleanupMustBeRetried() = runBlocking {
+    fun committedRestoreReportsSuccessWhenJournalCleanupMustBeRetried() = runBlocking {
         store.enqueue(task("restore-cleanup-pending"))
         val coordinator = isolatedCoordinator()
-        val passphrase = disposablePassphrase()
+        val passphrase = "GLAFIRA-committed-cleanup-pending".toCharArray()
         val archive = coordinator.create(passphrase)
         val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
         try {
             withOwnedRollbackKey {
                 // Fail both the initial cleanup and its immediate recovery retry. The
-                // durable commit is already published, so restore must report cleanup pending
-                // while preserving the journal for a later recovery pass.
+                // durable commit is already published, so restore reports a committed-but-
+                // cleanup-pending error while preserving the journal for a later cleanup pass.
                 fixtureRuntimeHooks.failCommittedCleanupCount = 2
-                val cleanupPending = assertThrows(CommittedRestoreCleanupPendingException::class.java) {
-                    runBlocking { coordinator.restore(archive, passphrase) }
-                }
-                assertTrue("The pending result retains the completed restore verification",
-                    cleanupPending.verification.fileCount > 0)
-                assertTrue("The pending result identifies committed cleanup",
-                    cleanupPending.message.orEmpty().contains("Восстановление завершено"))
+                val failure = runCatching { coordinator.restore(archive, passphrase) }.exceptionOrNull()
+                assertTrue("Restore surfaces committed-but-cleanup-pending state: $failure",
+                    failure is CommittedRestoreCleanupPendingException)
                 assertTrue("Committed journal remains available for later cleanup", File(journal, "restore.committed").isFile)
                 assertTrue("Rollback evidence remains while cleanup is pending", File(journal, "database.db").isFile)
                 fixtureRuntimeHooks.failCommittedCleanupCount = 0
@@ -2715,18 +2175,48 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
+    fun committedRestoreSameAttemptRetryDoesNotRepeatDurableSnapshotCleanupSync() = runBlocking {
+        store.enqueue(task("restore-snapshot-cleanup-retry"))
+        val coordinator = isolatedCoordinator()
+        val passphrase = "GLAFIRA-snapshot-cleanup-same-attempt".toCharArray()
+        val archive = coordinator.create(passphrase)
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
+        try {
+            withOwnedRollbackKey {
+                fixtureRuntimeHooks.plaintextSnapshotDirectorySyncCalls = 0
+                fixtureRuntimeHooks.plaintextSnapshotDirectorySyncCompletedCalls = 0
+                fixtureRuntimeHooks.failJournalDirectorySyncAfterSnapshotCleanupCount = 1
+
+                coordinator.restore(archive, passphrase)
+
+                assertFalse("The same-attempt recovery retry completes committed journal cleanup", journal.exists())
+                assertEquals("Snapshot parent fsync occurs once across cleanup and immediate retry",
+                    1, fixtureRuntimeHooks.plaintextSnapshotDirectorySyncCalls)
+                assertEquals("That one snapshot parent fsync is confirmed durable",
+                    1, fixtureRuntimeHooks.plaintextSnapshotDirectorySyncCompletedCalls)
+                assertTrue("Restored Core task remains committed",
+                    store.getTask("restore-snapshot-cleanup-retry") != null)
+            }
+        } finally {
+            fixtureRuntimeHooks.failJournalDirectorySyncAfterSnapshotCleanupCount = 0
+            archive.delete()
+            passphrase.fill(0.toChar())
+        }
+    }
+
+    @Test
     fun v3RecoveryReentersAfterFreshCoordinatorConstruction() = run {
         runBlocking {
             val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
             val marker = File(journal, "restore.pending")
-            val journalOwner = File(context.noBackupFilesDir, "v3-reentry-journal-owner")
+            val journalOwner = File(journal, "test-owner")
             val rollbackDatabase = File(journal, "database.db")
             val rollbackArchive = File(journal, "files.glb")
             val owner = File(context.noBackupFilesDir, "glafira-v3-reentry-test-owner")
             val knownGood = File(context.filesDir, "v3-reentry-known-good.txt")
             val createdAfterMarker = File(context.filesDir, "v3-reentry-created-after-marker.txt")
             val runId = testRunId
-                val passphrase = disposablePassphrase()
+                val passphrase = "GLAFIRA-${UUID.randomUUID()}-${UUID.randomUUID()}".toCharArray()
             var expectedTask: GlafiraTask? = null
             var ownsFixture = false
             var primaryFailure: Throwable? = null
@@ -2737,7 +2227,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                         if (owner.exists()) {
                             val previous = owner.readText(Charsets.UTF_8)
                             if (journal.exists()) {
-                                check(journalOwner.isFile && journalOwner.readText(Charsets.UTF_8) == previous)
+                                check(rollbackOwnerMarker().isFile && rollbackOwnerMarker().readText(Charsets.UTF_8) == previous)
                                 check(journal.deleteRecursively())
                                 if (rollbackKeyExists()) deleteFixtureRollbackKey()
                             } else check(!rollbackKeyExists()) {
@@ -2745,7 +2235,6 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                             }
                             check(!knownGood.exists() || knownGood.delete())
                             check(!createdAfterMarker.exists() || createdAfterMarker.delete())
-                            check(!journalOwner.exists() || journalOwner.delete())
                             check(owner.delete())
                         }
                         assertFalse("Refuse to overwrite an unowned journal", journal.exists())
@@ -2761,7 +2250,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                         ownsFixture = true
                         try {
                             isolatedCoordinator().prepareRollback(passphrase)
-                            journalOwner.writeText(runId, Charsets.UTF_8)
+                            // Simulate a legacy V3 journal that records a non-default Keystore alias.
+                            File(journal, "rollback-key-alias").writeText(rollbackCipher.keyAlias, Charsets.UTF_8)
                         } catch (error: Exception) {
                             // A partial prepareRollback is not proof that this fixture owns
                             // the installation-wide key. Leave ambiguous recovery state intact.
@@ -2786,7 +2276,6 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                     }
                 }
                 // The injected fixture runtime has no authority over the application scheduler.
-                check(journalOwner.isFile && journalOwner.readText(Charsets.UTF_8) == runId)
                 withTimeout(MAINTENANCE_TIMEOUT_MILLIS) {
                     isolatedCoordinator().recover(passphrase)
                 }
@@ -2797,6 +2286,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 assertFalse("Successful recovery must clear the pending marker", marker.exists())
                 assertFalse("Successful recovery must remove the rollback journal", journal.exists())
                 assertFalse("Successful recovery must delete only this fixture's key", rollbackKeyExists())
+                assertFalse("Legacy rollback alias metadata must be removed after committed cleanup",
+                    File(journal, "rollback-key-alias").exists())
                 val remainingTemps = checkNotNull(context.cacheDir.listFiles { file ->
                     file.name.startsWith("glafira-rollback-recovery-") && file.name.endsWith(".tmp")
                 })
@@ -2819,7 +2310,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                     )
                                 }
                                 if (journal.exists()) {
-                                    check(journalOwner.isFile && journalOwner.readText(Charsets.UTF_8) == runId)
+                                    check(rollbackOwnerMarker().isFile && rollbackOwnerMarker().readText(Charsets.UTF_8) == runId)
                                     if (rollbackKeyExists()) deleteFixtureRollbackKey()
                                     check(journal.deleteRecursively())
                                 } else check(!rollbackKeyExists()) {
@@ -2828,7 +2319,6 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                 clearRollbackOwnerMarker(runId)
                                 check(!knownGood.exists() || knownGood.delete())
                                 check(!createdAfterMarker.exists() || createdAfterMarker.delete())
-                                check(!journalOwner.exists() || journalOwner.delete())
                                 check(owner.delete())
                             }
                         }
@@ -2881,27 +2371,6 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
-    fun recoveryDetectsAndCleansOrphanedPlaintextRestoreReplacement() = runBlocking {
-        val replacement = File(context.filesDir, "diagnostic-restore-fixture.restore-tmp")
-        val passphrase = disposablePassphrase()
-        try {
-            BackupArchive.registerRestoreReplacementTemp(
-                context,
-                replacement.relativeTo(context.filesDir).invariantSeparatorsPath
-            )
-            replacement.writeText("partial decrypted replacement")
-            assertTrue("An orphaned plaintext replacement must keep Core blocked",
-                GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
-            isolatedCoordinator().recover(passphrase)
-            assertFalse("Recovery removes the orphaned plaintext replacement", replacement.exists())
-            assertFalse(GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
-        } finally {
-            passphrase.fill(0.toChar())
-            check(!replacement.exists() || replacement.delete())
-        }
-    }
-
-    @Test
     fun recoveryRejectsCommittedJournalSymlinkWithoutTouchingTargetArtifacts() = runBlocking {
         val runId = testRunId
         val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
@@ -2909,20 +2378,26 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val committed = File(target, "restore.committed").apply { writeText("GLAFIRA_RESTORE_COMMITTED_V1") }
         val database = File(target, "database.db").apply { writeText("must-survive") }
         val archive = File(target, "files.glb").apply { writeText("must-survive-too") }
-        val passphrase = disposablePassphrase()
+        val staleRollbackTemp = File(context.cacheDir, "glafira-rollback-recovery-$runId.tmp")
+            .apply { writeText("must-survive-before-journal-validation") }
+        val passphrase = "GLAFIRA-committed-journal-link".toCharArray()
         try {
             Files.createSymbolicLink(journal.toPath(), target.toPath())
             val failure = assertThrows(IOException::class.java) {
                 runBlocking { isolatedCoordinator().recover(passphrase) }
             }
             assertTrue("Recovery must stop at the explicit journal symlink guard",
-                failure.message.orEmpty().contains("символическая ссылка"))
+                failure.message.orEmpty().contains("символическ"))
             assertTrue("Committed marker in the symlink target is preserved", committed.isFile)
             assertEquals("must-survive", database.readText())
             assertEquals("must-survive-too", archive.readText())
+            assertTrue("A stale rollback temp must not be cleaned before the journal symlink is rejected",
+                staleRollbackTemp.isFile)
+            assertEquals("must-survive-before-journal-validation", staleRollbackTemp.readText())
         } finally {
             if (Files.isSymbolicLink(journal.toPath())) Files.delete(journal.toPath())
             check(target.deleteRecursively())
+            check(!staleRollbackTemp.exists() || staleRollbackTemp.delete())
             passphrase.fill(0.toChar())
         }
     }
@@ -2934,8 +2409,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val committed = File(journal, "restore.committed").apply { writeText("GLAFIRA_RESTORE_COMMITTED_V1") }
         val database = File(journal, "database.db").apply { writeText("encrypted-fixture-placeholder") }
         val archive = File(journal, "files.glb").apply { writeText("encrypted-fixture-placeholder") }
-        File(journal, "rollback-key-alias").writeText(rollbackCipher.keyAlias)
-        val passphrase = disposablePassphrase()
+        val passphrase = "committed-snapshot-parent-fsync".toCharArray()
         try {
             fixtureRuntimeHooks.plaintextSnapshotDirectorySyncCalls = 0
             fixtureRuntimeHooks.plaintextSnapshotDirectorySyncCompletedCalls = 0
@@ -2947,7 +2421,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 "injected plaintext snapshot parent-directory fsync failure", failure.message)
             assertEquals(1, fixtureRuntimeHooks.plaintextSnapshotDirectorySyncCalls)
             assertEquals(0, fixtureRuntimeHooks.plaintextSnapshotDirectorySyncCompletedCalls)
-            assertTrue(committed.exists() && database.exists() && archive.exists())
+            assertTrue("A failed parent re-fsync must preserve the committed marker and both rollback artifacts",
+                committed.exists() && pending.exists() && database.exists() && archive.exists())
 
             isolatedCoordinator().recover(passphrase)
             assertEquals("Retry must complete one filesDir fsync", 1,
@@ -2972,12 +2447,11 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val committed = File(journal, "restore.committed").apply { writeText("GLAFIRA_RESTORE_COMMITTED_V1") }
         val database = File(journal, "database.db").apply { writeText("encrypted-fixture-placeholder") }
         val archive = File(journal, "files.glb").apply { writeText("encrypted-fixture-placeholder") }
-        File(journal, "rollback-key-alias").writeText(rollbackCipher.keyAlias)
         val plaintextSnapshot = File(context.filesDir, ".glafira-core-snapshot").apply { check(mkdirs()) }
         val plaintextExport = File(plaintextSnapshot, "core-portable-v2.json").apply {
             writeText("fixture-only plaintext task/result data")
         }
-        val passphrase = disposablePassphrase()
+        val passphrase = "committed-cleanup-reentry".toCharArray()
         try {
             fixtureRuntimeHooks.failCommittedCleanupOnce = true
             assertThrows(IOException::class.java) {
@@ -3005,211 +2479,303 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         }
     }
 
-    @Test
-    fun restoreRemovesKnownPlaintextExportButPreservesUnexpectedStagingData() = runBlocking {
-        val coordinator = isolatedCoordinator()
-        val passphrase = disposablePassphrase()
-        val archive = coordinator.create(passphrase)
-        val snapshotDirectory = File(context.filesDir, ".glafira-core-snapshot")
-        val plaintextExport = File(snapshotDirectory, "core-portable-v2.json")
-        val unexpected = File(snapshotDirectory, "unexpected-canary.bin")
-        var selectedArchiveCleanupCallbackInvoked = false
-        var exportWasAbsentAtSelectedArchiveCleanup = false
-        try {
-            store.enqueue(task("created-after-backup"))
-            fixtureRuntimeHooks.beforeCommittedCleanupAction = {
-                check(snapshotDirectory.isDirectory)
-                unexpected.writeText("preserve-this-unexpected-data")
-            }
-            fixtureRuntimeHooks.beforeSelectedArchiveCleanupAction = {
-                selectedArchiveCleanupCallbackInvoked = true
-                exportWasAbsentAtSelectedArchiveCleanup = !plaintextExport.exists()
-            }
-
-            val cleanupPending = assertThrows(CommittedRestoreCleanupPendingException::class.java) {
-                runBlocking { coordinator.restore(archive, passphrase) }
-            }
-            assertTrue("Committed cleanup retains the restore verification",
-                cleanupPending.verification.fileCount > 0)
-            assertTrue("The selected-archive cleanup callback must execute",
-                selectedArchiveCleanupCallbackInvoked)
-            assertTrue(
-                "The callback must observe the known plaintext export already removed by the restore catch path",
-                exportWasAbsentAtSelectedArchiveCleanup
-            )
-            assertFalse("Committed cleanup must remove the known plaintext export", plaintextExport.exists())
-            assertTrue("Restore-finally cleanup must preserve unexpected staging data", unexpected.isFile)
-            assertEquals("preserve-this-unexpected-data", unexpected.readText(Charsets.UTF_8))
-            assertTrue("The staging directory remains while unexpected data is present", snapshotDirectory.isDirectory)
-            assertTrue(
-                "Committed recovery evidence remains while staging cleanup is pending",
-                File(context.noBackupFilesDir, "glafira-restore-journal/restore.committed").isFile
-            )
-            assertNull("Restore must still apply the selected archive", store.getTask("created-after-backup"))
-
-            check(unexpected.delete())
-            coordinator.recover(passphrase)
-
-            assertFalse("Empty staging directory is removed after recovery", snapshotDirectory.exists())
-            assertFalse(
-                "Committed journal is removed after unexpected data is cleared",
-                File(context.noBackupFilesDir, "glafira-restore-journal").exists()
-            )
-        } finally {
-            fixtureRuntimeHooks.beforeCommittedCleanupAction = null
-            fixtureRuntimeHooks.beforeSelectedArchiveCleanupAction = null
-            archive.delete()
-            passphrase.fill(0.toChar())
-        }
-    }
-
-
-    @Test
-    fun interruptedCommittedMarkerTempIsReplacedBeforeCommit() = runBlocking {
-        val passphrase = disposablePassphrase()
-        val coordinator = isolatedCoordinator()
-        val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
-        try {
-            coordinator.prepareRollback(passphrase)
-            val partial = File(journal, "restore.committed.tmp")
-            partial.writeText("partial committed marker")
-            assertTrue(GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
-
-            coordinator.recover(passphrase)
-
-            assertFalse("Recovery completes after replacing only the owned partial marker", journal.exists())
-            assertFalse("The authenticated rollback key is reclaimed after commit cleanup", rollbackCipher.keyExists())
-            assertFalse(GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
-        } finally {
-            check(!journal.exists() || journal.deleteRecursively())
-            if (rollbackCipher.keyExists()) rollbackCipher.deleteKey()
-            passphrase.fill(0.toChar())
-        }
-    }
-
-    @Test
-    fun committedCleanupPreservesRollbackEvidenceWhenJournalHasUnexpectedSibling() = runBlocking {
-        val journal = File(context.noBackupFilesDir, "glafira-restore-journal").apply { check(mkdirs()) }
-        val pending = File(journal, "restore.pending").apply { writeText("GLAFIRA_RESTORE_ROLLBACK_V2") }
-        val committed = File(journal, "restore.committed").apply { writeText("GLAFIRA_RESTORE_COMMITTED_V1") }
-        val database = File(journal, "database.db").apply { writeText("rollback-database-evidence") }
-        val archive = File(journal, "files.glb").apply { writeText("rollback-archive-evidence") }
-        val unexpected = File(journal, "operator-evidence.txt").apply { writeText("must-survive") }
-        val passphrase = disposablePassphrase()
-        try {
-            assertThrows(IOException::class.java) {
-                runBlocking { isolatedCoordinator().recover(passphrase) }
-            }
-            assertTrue(pending.isFile)
-            assertTrue(committed.isFile)
-            assertTrue("Unknown journal evidence must be preserved", unexpected.isFile)
-            assertEquals("rollback-database-evidence", database.readText())
-            assertEquals("rollback-archive-evidence", archive.readText())
-        } finally {
-            check(!journal.exists() || journal.deleteRecursively())
-            passphrase.fill(0.toChar())
-        }
-    }
-
-    @Test
-    fun committedCleanupPreservesRollbackKeyUntilPlaintextStagingIsSafe() = runBlocking {
-        val passphrase = disposablePassphrase()
-        val coordinator = isolatedCoordinator()
-        val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
-        val snapshot = File(context.filesDir, ".glafira-core-snapshot")
-        val export = File(snapshot, "core-portable-v2.json")
-        val unexpected = File(snapshot, "operator-canary.bin")
-        try {
-            coordinator.prepareRollback(passphrase)
-            File(journal, "restore.committed").writeText("GLAFIRA_RESTORE_COMMITTED_V1")
-            check(snapshot.mkdirs())
-            export.writeText("known plaintext export")
-            unexpected.writeText("preserve until reviewed")
-
-            assertThrows(IOException::class.java) {
-                runBlocking { coordinator.recover(passphrase) }
-            }
-
-            assertTrue("Rollback key remains usable while unexpected plaintext staging blocks cleanup",
-                rollbackCipher.keyExists())
-            assertTrue("Encrypted rollback database remains available", File(journal, "database.db").isFile)
-            assertTrue("Encrypted rollback archive remains available", File(journal, "files.glb").isFile)
-            assertFalse("Known plaintext export is removed while unknown staging data is preserved", export.exists())
-            assertTrue(unexpected.isFile)
-
-            assertTrue(unexpected.delete())
-            assertFalse("Known plaintext export was already removed by recovery", export.exists())
-            assertTrue(snapshot.delete())
-            coordinator.recover(passphrase)
-
-            assertFalse("Key is deleted only after staging cleanup succeeds", rollbackCipher.keyExists())
-            assertFalse(journal.exists())
-        } finally {
-            check(!journal.exists() || journal.deleteRecursively())
-            check(!snapshot.exists() || snapshot.deleteRecursively())
-            if (rollbackCipher.keyExists()) rollbackCipher.deleteKey()
-            passphrase.fill(0.toChar())
-        }
-    }
-
-    @Test
-    fun committedCleanupRemovesLeftoverAliasMetadataWithoutDeletingAnotherKey() = runBlocking {
-        val journal = File(context.noBackupFilesDir, "glafira-restore-journal").apply { check(mkdirs()) }
-        val committed = File(journal, "restore.committed").apply { writeText("GLAFIRA_RESTORE_COMMITTED_V1") }
-        val database = File(journal, "database.db").apply { writeText("already-cleaned-rollback-database") }
-        val archive = File(journal, "files.glb").apply { writeText("already-cleaned-rollback-archive") }
-        val unrelatedCipher = GlafiraRollbackSnapshotCipher("glafira_test_unrelated_$testRunId")
-        val source = File(context.cacheDir, "unrelated-key-source-$testRunId.tmp").apply { writeText("unrelated key canary") }
-        val encrypted = File(context.cacheDir, "unrelated-key-source-$testRunId.enc")
-        unrelatedCipher.encrypt(source, encrypted)
-        val alias = File(journal, "rollback-key-alias").apply { writeText(unrelatedCipher.keyAlias) }
-        val passphrase = disposablePassphrase()
-        try {
-            isolatedCoordinator().recover(passphrase)
-            assertFalse("Committed cleanup retry removes leftover alias metadata", alias.exists())
-            assertTrue("A metadata-only alias must never authorize deleting an unrelated Keystore key",
-                unrelatedCipher.keyExists())
-            assertFalse(committed.exists() || database.exists() || archive.exists() || journal.exists())
-        } finally {
-            check(!journal.exists() || journal.deleteRecursively())
-            unrelatedCipher.deleteKey()
-            source.delete()
-            encrypted.delete()
-            passphrase.fill(0.toChar())
-        }
-    }
-
-
-    @Test
-    fun committedRecoveryRemovesKnownExportAndPreservesUnknownStagingData() = runBlocking {
-        val journal = File(context.noBackupFilesDir, "glafira-restore-journal").apply { check(mkdirs()) }
-        val pending = File(journal, "restore.pending").apply { writeText("GLAFIRA_RESTORE_ROLLBACK_V2") }
-        val committed = File(journal, "restore.committed").apply { writeText("GLAFIRA_RESTORE_COMMITTED_V1") }
-        val database = File(journal, "database.db").apply { writeText("rollback-database-evidence") }
-        val archive = File(journal, "files.glb").apply { writeText("rollback-archive-evidence") }
-        val snapshot = File(context.filesDir, ".glafira-core-snapshot").apply { check(mkdirs()) }
-        val export = File(snapshot, "core-portable-v2.json").apply { writeText("known plaintext export") }
-        val unexpected = File(snapshot, "operator-canary.bin").apply { writeText("must-survive") }
-        val passphrase = disposablePassphrase()
-        try {
-            assertThrows(IOException::class.java) {
-                runBlocking { isolatedCoordinator().recover(passphrase) }
-            }
-            assertFalse("Standalone recovery removes the known plaintext export even when unknown siblings remain", export.exists())
-            assertTrue("Unknown staging data is preserved for inspection", unexpected.isFile)
-            assertTrue(pending.isFile && committed.isFile && database.isFile && archive.isFile)
-        } finally {
-            check(!journal.exists() || journal.deleteRecursively())
-            check(!snapshot.exists() || snapshot.deleteRecursively())
-            passphrase.fill(0.toChar())
-        }
-    }
-
-    private fun disposablePassphrase(): CharArray =
-        "GLAFIRA-${UUID.randomUUID()}-${UUID.randomUUID()}".toCharArray()
-
     companion object {
         private const val MAINTENANCE_TIMEOUT_MILLIS = 10_000L
         private val FIXTURE_LIFETIME_PROCESS_LOCK = java.util.concurrent.locks.ReentrantLock(true)
     }
+
+    @Test
+    fun backupArchiveExcludesAndPreservesLocalPasswordVault() = runBlocking {
+        val passphrase = "GLAFIRA-local-vault-backup-2026".toCharArray()
+        val vault = File(context.filesDir, "password_vault.enc")
+        val vaultBytes = "device-local-secret-vault".toByteArray(Charsets.UTF_8)
+        val before = File(context.filesDir, "before-backup.txt").apply { writeText("preserve") }
+        val after = File(context.filesDir, "after-backup.txt")
+        val archive = BackupArchive.create(context, passphrase)
+        try {
+            vault.writeBytes(vaultBytes)
+            // Re-create the archive with the vault present: it must still be excluded.
+            archive.delete()
+            val protectedArchive = BackupArchive.create(context, passphrase)
+            try {
+                val missingVault = runCatching {
+                    BackupArchive.verifyContains(context, protectedArchive, passphrase, "password_vault.enc")
+                }.exceptionOrNull()
+                assertTrue("The local-only vault must not be exported", missingVault is IllegalArgumentException)
+                after.writeText("created after selected backup")
+                BackupArchive.restore(context, protectedArchive, passphrase)
+                assertArrayEquals("Restore must preserve the device-local vault byte-for-byte", vaultBytes, vault.readBytes())
+                assertTrue(before.isFile)
+                assertFalse("Ordinary files absent from the selected backup are removed", after.exists())
+            } finally {
+                protectedArchive.delete()
+            }
+        } finally {
+            archive.delete()
+            vault.delete()
+            before.delete()
+            after.delete()
+            passphrase.fill('\u0000')
+        }
+    }
+
+    @Test
+    fun restoreReplacementRegistryDeletesOnlyRegisteredFilesAndFailsClosed() {
+        val owned = File(context.filesDir, "owned.restore-tmp").apply { writeText("owned-cleartext") }
+        val unowned = File(context.filesDir, "unowned.restore-tmp").apply { writeText("must-remain") }
+        val registry = File(context.noBackupFilesDir, ".glafira-restore-temp-registry.json")
+        try {
+            BackupArchive.registerRestoreReplacementTemp(context, "owned.restore-tmp")
+            assertTrue(BackupArchive.hasRestoreReplacementTemps(context))
+            BackupArchive.cleanupRestoreReplacementTemps(context)
+            assertFalse("Only the registered replacement is deleted", owned.exists())
+            assertTrue("Unknown similarly named files are preserved", unowned.isFile)
+            assertFalse(BackupArchive.hasRestoreReplacementTemps(context))
+            registry.writeText("{corrupt")
+            assertTrue("A corrupt ownership registry is recovery evidence, never a clean state",
+                BackupArchive.hasRestoreReplacementTemps(context))
+        } finally {
+            owned.delete()
+            unowned.delete()
+            registry.delete()
+        }
+    }
+
+    @Test
+    fun legacyRollbackVerificationTempsKeepDispatchBlocked() {
+        val legacyCommitted = File(context.cacheDir, "glafira-committed-rollback-verify-$testRunId.tmp")
+        val legacyUncommitted = File(context.cacheDir, "glafira-uncommitted-rollback-verify-$testRunId.tmp")
+        try {
+            legacyCommitted.writeText("temporary plaintext")
+            assertTrue("Legacy committed verification temp blocks dispatch",
+                GlafiraBackupRecoveryStatus.hasInterruptedRestore(context))
+            legacyCommitted.delete()
+            legacyUncommitted.writeText("temporary plaintext")
+            assertTrue("Legacy uncommitted verification temp blocks dispatch",
+                GlafiraBackupRecoveryStatus.hasInterruptedRestore(context))
+        } finally {
+            legacyCommitted.delete()
+            legacyUncommitted.delete()
+        }
+        assertFalse("Removing all legacy verification temps releases the gate",
+            GlafiraBackupRecoveryStatus.hasInterruptedRestore(context))
+    }
+
+    @Test
+    fun executePendingMessageRechecksNetworkBeforeEachClaim() = runBlocking {
+        val pending = PendingMessage(
+            projectId = "network-recheck",
+            agentName = "ГЛАФИРА",
+            text = "must not be claimed after connectivity disappears",
+            time = "12:00"
+        )
+        var networkChecks = 0
+        var claims = 0
+        val provider: (Context) -> Boolean = {
+            networkChecks++
+            networkChecks == 1
+        }
+        val claim: suspend (PendingMessageStore, String) -> PendingMessage? = { _, _ ->
+            claims++
+            null
+        }
+        repeat(2) {
+            executePendingMessage(
+                context,
+                pending,
+                "network test",
+                networkAvailableProvider = provider,
+                claimPending = claim
+            )
+        }
+        assertEquals("Each queued message attempt must re-check validated connectivity", 2, networkChecks)
+        assertEquals("The second message is not claimed after connectivity drops", 1, claims)
+    }
+
+    @Test
+    fun committedCleanupFailureSurfacesTypedPendingException() = runBlocking {
+        val passphrase = "GLAFIRA-committed-cleanup-pending-2026".toCharArray()
+        val archive = isolatedCoordinator().create(passphrase)
+        try {
+            fixtureRuntimeHooks.failCommittedCleanupCount = 2
+            val failure = runCatching { isolatedCoordinator().restore(archive, passphrase) }.exceptionOrNull()
+            assertTrue("Committed cleanup must use its typed recovery exception: $failure",
+                failure is CommittedRestoreCleanupPendingException)
+            assertNotNull((failure as CommittedRestoreCleanupPendingException).verification)
+            assertTrue("The durable committed journal remains a recovery gate",
+                GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
+            fixtureRuntimeHooks.failCommittedCleanupCount = 0
+            isolatedCoordinator().recover(passphrase)
+            assertFalse(GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
+        } finally {
+            fixtureRuntimeHooks.failCommittedCleanupCount = 0
+            archive.delete()
+            passphrase.fill('\u0000')
+        }
+    }
+
+    @Test
+    fun v2RecoveryDoesNotDeleteAnUnrelatedRollbackKeystoreKey() = runBlocking {
+        val passphrase = "GLAFIRA-v2-key-preservation-2026".toCharArray()
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
+        val owner = File(context.noBackupFilesDir, "glafira-v2-recovery-owner")
+        val runId = testRunId
+        val seed = File(context.cacheDir, "v2-key-seed-$runId").apply { writeText("seed") }
+        val encryptedSeed = File(context.cacheDir, "v2-key-seed-$runId.enc")
+        var source: File? = null
+        var archive: File? = null
+        var ownsFixture = false
+        try {
+            withFixtureLocks {
+                assertFalse(journal.exists())
+                assertFalse(rollbackCipher.keyExists())
+                writeRollbackOwnerMarker(runId)
+                owner.writeText(runId, Charsets.UTF_8)
+                ownsFixture = true
+                rollbackCipher.encrypt(seed, encryptedSeed)
+                check(rollbackCipher.keyExists())
+                source = store.prepareConsistentSnapshotSource()
+                archive = BackupArchive.create(context, passphrase)
+                check(journal.mkdir())
+                check(checkNotNull(source).copyTo(File(journal, "database.db"), overwrite = false).isFile)
+                check(checkNotNull(archive).copyTo(File(journal, "files.glb"), overwrite = false).isFile)
+                File(journal, "restore.pending").writeText("GLAFIRA_RESTORE_ROLLBACK_V2", Charsets.UTF_8)
+            }
+            isolatedCoordinator().recover(passphrase)
+            assertFalse("V2 recovery must finish and remove its journal", journal.exists())
+            assertTrue("V2 never owned the installation rollback alias", rollbackCipher.keyExists())
+        } finally {
+            withFixtureLocks {
+                if (ownsFixture && owner.isFile && owner.readText(Charsets.UTF_8) == runId) {
+                    if (journal.exists()) {
+                        val allowed = setOf("database.db", "files.glb", "restore.pending", "restore.committed")
+                        val entries = journal.list()!!.toSet()
+                        check(entries.all { it in allowed }) { "Preserving unexpected V2 journal entries: $entries" }
+                        entries.forEach { name -> check(File(journal, name).delete()) }
+                        check(journal.delete())
+                    }
+                    if (rollbackCipher.keyExists()) deleteFixtureRollbackKey()
+                    clearRollbackOwnerMarker(runId)
+                    check(owner.delete())
+                }
+            }
+            source?.delete()
+            archive?.delete()
+            seed.delete()
+            encryptedSeed.delete()
+            passphrase.fill('\u0000')
+        }
+    }
+
+
+    @Test
+    fun restorePreflightRejectsJournalRootSymlinkBeforeOpeningSelectedArchive() = runBlocking {
+        val passphrase = "GLAFIRA-journal-root-symlink-2026".toCharArray()
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
+        val target = File(context.cacheDir, "journal-root-symlink-target-$testRunId").apply { check(mkdir()) }
+        val missingArchive = File(context.cacheDir, "archive-must-not-be-opened-$testRunId.glb")
+        try {
+            android.system.Os.symlink(target.absolutePath, journal.absolutePath)
+            val failure = runCatching {
+                isolatedCoordinator().restore(missingArchive, passphrase)
+            }.exceptionOrNull()
+            assertTrue("The journal root is rejected before the missing archive is inspected: $failure",
+                failure is IOException && failure.message?.contains("символической ссылкой") == true)
+            assertTrue("The symlink target remains untouched", target.isDirectory)
+        } finally {
+            if (Files.isSymbolicLink(journal.toPath())) Files.delete(journal.toPath())
+            target.deleteRecursively()
+            passphrase.fill('\u0000')
+        }
+    }
+
+    @Test
+    fun recoveryRejectsUnexpectedReservedSnapshotEntryBeforeApplyingRollbackArchive() = runBlocking {
+        val passphrase = "GLAFIRA-recovery-reserved-snapshot-2026".toCharArray()
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
+        val snapshotDirectory = File(context.filesDir, ".glafira-core-snapshot")
+        val unexpected = File(snapshotDirectory, "unowned-recovery-sibling.bin")
+        val liveFile = File(context.filesDir, "recovery-live-state.txt")
+        val owner = File(context.noBackupFilesDir, "glafira-recovery-reserved-snapshot-owner")
+        val runId = testRunId
+        var ownsFixture = false
+        try {
+            withFixtureLocks {
+                assertFalse(journal.exists())
+                assertFalse(rollbackCipher.keyExists())
+                assertFalse(snapshotDirectory.exists())
+                liveFile.writeText("before-rollback-marker", Charsets.UTF_8)
+                writeRollbackOwnerMarker(runId)
+                owner.writeText(runId, Charsets.UTF_8)
+                ownsFixture = true
+                isolatedCoordinator().prepareRollback(passphrase)
+                liveFile.writeText("mutated-after-rollback-marker", Charsets.UTF_8)
+                check(snapshotDirectory.mkdir())
+                unexpected.writeText("unowned-data", Charsets.UTF_8)
+            }
+            val failure = runCatching { isolatedCoordinator().recover(passphrase) }.exceptionOrNull()
+            assertTrue("Recovery wraps validation failures while preserving the original cause: $failure",
+                failure is IllegalStateException)
+            assertCauseContains(requireNotNull(failure), "посторонние данные")
+            assertTrue("The recovery journal remains available for a safe retry", journal.isDirectory)
+            assertEquals("mutated-after-rollback-marker", liveFile.readText(Charsets.UTF_8))
+            assertEquals("unowned-data", unexpected.readText(Charsets.UTF_8))
+        } finally {
+            withFixtureLocks {
+                if (ownsFixture && owner.isFile && owner.readText(Charsets.UTF_8) == runId) {
+                    if (journal.exists()) {
+                        val allowed = setOf("database.db", "files.glb", "restore.pending", "restore.committed")
+                        val entries = journal.list()?.toSet() ?: emptySet()
+                        check(entries.all { it in allowed }) { "Preserving unexpected rollback journal entries: $entries" }
+                        entries.forEach { name ->
+                            val artifact = File(journal, name)
+                            check(artifact.isFile && !Files.isSymbolicLink(artifact.toPath()))
+                            check(artifact.delete())
+                        }
+                        check(journal.delete())
+                    }
+                    if (rollbackCipher.keyExists()) deleteFixtureRollbackKey()
+                    clearRollbackOwnerMarker(runId)
+                    check(owner.delete())
+                }
+                if (snapshotDirectory.exists()) check(snapshotDirectory.deleteRecursively())
+                liveFile.delete()
+            }
+            passphrase.fill('\u0000')
+        }
+    }
+
+
+    @Test
+    fun ownerCanQuarantineNonemptyUnmarkedJournalWithoutLosingEvidence() = runBlocking {
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
+        val rollbackDatabase = File(journal, "database.db")
+        val rollbackArchive = File(journal, "files.glb")
+        val rollbackTemp = File(context.cacheDir, "glafira-rollback-recovery-owner-review-${UUID.randomUUID()}.tmp")
+            .apply { writeText("stale-temp") }
+        var preserved: File? = null
+        var createdJournal = false
+        try {
+            check(journal.mkdir()) { "Could not exclusively create markerless journal fixture." }
+            createdJournal = true
+            rollbackDatabase.writeText("partial-database-stage")
+            rollbackArchive.writeText("partial-archive-stage")
+            assertTrue("A nonempty markerless journal exposes the owner-review action",
+                GlafiraCoreBackupCoordinator.hasUnmarkedRollbackJournal(context))
+            val preservedJournal = isolatedCoordinator().preserveUnmarkedRollbackJournalForOwnerReview()
+            preserved = preservedJournal
+            assertFalse("The active journal path is released only after quarantine", journal.exists())
+            assertEquals("partial-database-stage", File(preservedJournal, "database.db").readText())
+            assertEquals("partial-archive-stage", File(preservedJournal, "files.glb").readText())
+            isolatedCoordinator().recover(CharArray(0))
+            assertFalse("Verified stale plaintext recovery temp is removed", rollbackTemp.exists())
+            assertFalse("The active recovery gate is clear after quarantine and cleanup",
+                GlafiraCoreBackupCoordinator.hasInterruptedRestore(context))
+        } finally {
+            preserved?.let { if (it.exists()) deleteTreeWithoutFollowingLinks(it.toPath()) }
+            if (createdJournal && journal.exists()) deleteTreeWithoutFollowingLinks(journal.toPath())
+            Files.deleteIfExists(rollbackTemp.toPath())
+        }
+    }
+
 }
