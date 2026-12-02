@@ -505,7 +505,7 @@ jobs:
           graphql_stderr="$(mktemp)"
           rest_stderr="$(mktemp)"
           rest_validation_stderr="$(mktemp)"
-          projection_file="$(mktemp")"
+          projection_file="$(mktemp)"
           trap 'rm -f "$graphql_stderr" "$rest_stderr" "$rest_validation_stderr" "$projection_file"' EXIT
           gh_api_with_rate_limit_retry() {
             local error_file="$1"
