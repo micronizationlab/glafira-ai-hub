@@ -848,6 +848,28 @@ jobs:
           grep -Fq "normalized PR snapshot row count does not match" "$tmp/short-normalized.err"
           echo "fetcher rejects shortened normalized PR arrays: PASS"
 
+          # A continuation page with no PR rows cannot complete a previously nonempty inventory.
+          cat > "$tmp/fake-bin/gh" <<'GH_EMPTY_PR_CONTINUATION'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          echo "$*" >> "$CALL_LOG"
+          if [[ "$*" == *"endCursor=cursor-one"* ]]; then
+            printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":"cursor-two"},"nodes":[]}}}}'
+          else
+            printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"cursor-one"},"nodes":[{"number":41,"state":"OPEN","title":"first","headRefName":"a","headRefOid":"h41","baseRefOid":"b41","isDraft":false,"url":"https://example.test/41"}]}}}}'
+          fi
+          GH_EMPTY_PR_CONTINUATION
+          chmod +x "$tmp/fake-bin/gh"
+          : > "$tmp/empty-pr-continuation.calls"
+          if empty_pr_continuation="$(CALL_LOG="$tmp/empty-pr-continuation.calls" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub 2>"$tmp/empty-pr-continuation.err")"; then
+            echo "empty PR continuation page was accepted" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          [[ -z "$empty_pr_continuation" ]]
+          grep -Fq "GraphQL PR page rejected before aggregation" "$tmp/empty-pr-continuation.err"
+          [[ "$(wc -l < "$tmp/empty-pr-continuation.calls")" -eq 2 ]]
+
           # Check contexts are fetched from their own connection and independently paginated.
           cat > "$tmp/fake-bin/gh" <<'GH'
           #!/usr/bin/env bash
@@ -932,6 +954,32 @@ jobs:
           fi
           [[ -z "$partial_prs" ]]
 
+          # A continuation page with no status-check rows cannot complete a partial check inventory.
+          cat > "$tmp/fake-bin/gh" <<'GH_EMPTY_CHECK_CONTINUATION'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          echo "$*" >> "$CALL_LOG"
+          if [[ "$*" == *"object(oid:"* ]]; then
+            if [[ "$*" == *"cursor=checks-cursor-one"* ]]; then
+              printf '%s\n' '{"data":{"repository":{"object":{"oid":"empty-check-head","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false,"endCursor":"checks-end"},"nodes":[]}}}}}}'
+            else
+              printf '%s\n' '{"data":{"repository":{"object":{"oid":"empty-check-head","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":true,"endCursor":"checks-cursor-one"},"nodes":[{"__typename":"CheckRun","databaseId":1,"name":"first","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":""}]}}}}}}'
+            fi
+          else
+            printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":"prs-end"},"nodes":[{"number":42,"state":"OPEN","title":"empty check continuation","headRefName":"a","headRefOid":"empty-check-head","baseRefOid":"b42","isDraft":false,"url":"https://example.test/42"}]}}}}'
+          fi
+          GH_EMPTY_CHECK_CONTINUATION
+          chmod +x "$tmp/fake-bin/gh"
+          : > "$tmp/empty-check-continuation.calls"
+          if empty_check_continuation="$(CALL_LOG="$tmp/empty-check-continuation.calls" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub 2>"$tmp/empty-check-continuation.err")"; then
+            echo "empty status-check continuation page was accepted" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          [[ -z "$empty_check_continuation" ]]
+          grep -Fq "nested status-check page rejected for PR #42" "$tmp/empty-check-continuation.err"
+          [[ "$(wc -l < "$tmp/empty-check-continuation.calls")" -eq 3 ]]
+
           # A transport-successful response with a truncated nested check connection
           # must also fail closed rather than publish a partial check inventory.
           cat > "$tmp/fake-bin/gh" <<'GH'
@@ -993,7 +1041,7 @@ jobs:
           cat > "$tmp/fake-bin/gh" <<'GH'
           #!/usr/bin/env bash
           set -euo pipefail
-          cursor="$(head -c 5000 /dev/zero | tr '\0' x)"
+          cursor="$(printf 'é%.0s' {1..3000})"
           printf '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"%s"},"nodes":[{"number":102,"state":"OPEN","title":"oversized PR cursor","headRefName":"cursor","headRefOid":"cursor-head","baseRefOid":"cursor-base","isDraft":false,"url":"https://example.test/102"}]}}}}\n' "$cursor"
           GH
           chmod +x "$tmp/fake-bin/gh"
@@ -1001,13 +1049,13 @@ jobs:
           if CURSOR_ARG_LOG="$tmp/cursor-arg.log" PATH="$tmp/cursor-bin:$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/oversized-pr-cursor.out" 2>"$tmp/oversized-pr-cursor.err"; then
             echo "oversized PR cursor was accepted" >&2; exit 1
           fi
-          grep -Fq "PR continuation cursor exceeds the 4 KiB safety limit" "$tmp/oversized-pr-cursor.err"
+          grep -Fq "GraphQL PR page rejected before aggregation" "$tmp/oversized-pr-cursor.err"
           [[ ! -s "$tmp/cursor-arg.log" && ! -s "$tmp/oversized-pr-cursor.out" ]]
 
           cat > "$tmp/fake-bin/gh" <<'GH'
           #!/usr/bin/env bash
           set -euo pipefail
-          cursor="$(head -c 5000 /dev/zero | tr '\0' x)"
+          cursor="$(printf 'é%.0s' {1..3000})"
           if [[ "$*" == *"object(oid:"* ]]; then
             printf '{"data":{"repository":{"object":{"oid":"status-cursor-head","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":true,"endCursor":"%s"},"nodes":[{"__typename":"CheckRun","databaseId":1,"name":"check","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":""}]}}}}}}\n' "$cursor"
           else
@@ -1019,7 +1067,7 @@ jobs:
           if CURSOR_ARG_LOG="$tmp/cursor-arg.log" PATH="$tmp/cursor-bin:$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/oversized-check-cursor.out" 2>"$tmp/oversized-check-cursor.err"; then
             echo "oversized status-check cursor was accepted" >&2; exit 1
           fi
-          grep -Fq "status-check continuation cursor exceeds the 4 KiB safety limit" "$tmp/oversized-check-cursor.err"
+          grep -Fq "nested status-check page rejected for PR #103" "$tmp/oversized-check-cursor.err"
           [[ ! -s "$tmp/cursor-arg.log" && ! -s "$tmp/oversized-check-cursor.out" ]]
           echo "oversized PR and status-check cursors fail before jq argument passing: PASS"
 
