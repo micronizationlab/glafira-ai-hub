@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - glafira/project-dispatcher-v1
+      - fix/dispatcher-main-merge-triggers-20261202
   workflow_run:
     workflows:
       - GLAFIRA CI — change-aware platform validation
