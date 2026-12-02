@@ -118,12 +118,20 @@ jobs:
                   type == "object"
                   and (.number | type) == "number"
                   and .number > 0
-                  and .number == floor
+                  and .number == (.number | floor)
+                  and (
+                    .statusCheckRollup == null
+                    or (
+                      (.statusCheckRollup | type) == "object"
+                      and (.statusCheckRollup.contexts | type) == "object"
+                      and (.statusCheckRollup.contexts.nodes | type) == "array"
+                      and all(.statusCheckRollup.contexts.nodes[]; type == "object")
+                    )
+                  )
                 )
               )
             ' >/dev/null 2>&"$graphql_validation_fd" <<< "$pages"; then
-              exec {graphql_validation_fd}>&-
-              jq -s '[
+              if jq -s '[
                 .[].data.repository.pullRequests.nodes[] |
                 {
                   number, title, headRefName, headRefOid, baseRefOid, isDraft, url,
@@ -137,8 +145,19 @@ jobs:
                     }
                   ]
                 }
-              ]' <<< "$pages"
-              exit 0
+              ]' 2>&"$graphql_validation_fd" <<< "$pages"; then
+                exec {graphql_validation_fd}>&-
+                exit 0
+              else
+                validation_status=$?
+                exec {graphql_validation_fd}>&-
+                if ! validation_detail="$(tail -n 3 "$graphql_validation_error" 2>/dev/null | tr '\n' ' ' | sed -E 's/(gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_-]{20,}|[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+[^[:space:]]+)/[REDACTED]/g' | sed -E 's/[[:space:]]+$//')"; then
+                  validation_detail="Unable to read GraphQL projection diagnostic."
+                fi
+                printf 'UNKNOWN: GraphQL response projection failed (jq exit %s); REST offset fallback is disabled. %s\\n' \
+                  "$validation_status" "${validation_detail:-No jq projection diagnostic was captured.}" >&2
+                exit 1
+              fi
             else
               validation_status=$?
               exec {graphql_validation_fd}>&-
@@ -402,7 +421,35 @@ jobs:
             [[ "$?" -eq 1 ]]
           fi
           [[ ! -s "$tmp/object-nodes.stdout" ]]
-          grep -Fq "GraphQL response validation failed (jq exit 1)" "$tmp/object-nodes.err"
+          # A valid nodes array containing one invalid PR row must fail before stdout.
+          cat > "$tmp/fake-bin/gh" <<'GH_INVALID_ROW'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          printf '%s\\n' '{"data":{"repository":{"pullRequests":{"nodes":[{"number":1},{"number":0}]}}}}'
+          GH_INVALID_ROW
+          chmod +x "$tmp/fake-bin/gh"
+          if PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/invalid-row.stdout" 2>"$tmp/invalid-row.err"; then
+            echo "GraphQL inventory with an invalid row was incorrectly accepted" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          [[ ! -s "$tmp/invalid-row.stdout" ]]
+          grep -Fq "GraphQL response validation failed (jq exit 1)" "$tmp/invalid-row.err"
+
+          # Malformed nested check data is rejected through the same sanitized diagnostic path.
+          cat > "$tmp/fake-bin/gh" <<'GH_INVALID_ROLLUP'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          printf '%s\\n' '{"data":{"repository":{"pullRequests":{"nodes":[{"number":1,"statusCheckRollup":"invalid"}]}}}}'
+          GH_INVALID_ROLLUP
+          chmod +x "$tmp/fake-bin/gh"
+          if PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/invalid-rollup.stdout" 2>"$tmp/invalid-rollup.err"; then
+            echo "malformed statusCheckRollup was incorrectly accepted" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          [[ ! -s "$tmp/invalid-rollup.stdout" ]]
+          grep -Fq "GraphQL response validation failed (jq exit 1)" "$tmp/invalid-rollup.err"
 
           # Unreadable diagnostic paths must not suppress the fail-closed UNKNOWN report.
           mkdir -p "$tmp/unreadable-runner-temp/glafira-open-prs-graphql-error.log"
