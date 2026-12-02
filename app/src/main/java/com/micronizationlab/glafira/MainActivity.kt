@@ -248,6 +248,8 @@ fun App() {
 private fun WorkspaceApp() {
     var currentAgent by remember { mutableStateOf<A?>(null) }
     var showSettings by remember { mutableStateOf(false) }
+    var settingsVisitGeneration by remember { mutableIntStateOf(0) }
+    var settingsBackRefreshInProgress by remember { mutableStateOf(false) }
     var showCouncil by remember { mutableStateOf(false) }
     var showTaskQueue by remember { mutableStateOf(false) }
     var statusRefresh by remember { mutableStateOf(0) }
@@ -260,6 +262,12 @@ private fun WorkspaceApp() {
     var projectSelectionInitialized by remember { mutableStateOf(false) }
     var projectSelectionGeneration by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
+
+    fun openSettings() {
+        settingsVisitGeneration++
+        settingsBackRefreshInProgress = false
+        showSettings = true
+    }
 
     suspend fun loadProjectCatalog() = ProjectCatalogMutationGate.withExclusive {
         projectLoadError = null
@@ -378,21 +386,31 @@ private fun WorkspaceApp() {
             when {
             showSettings -> SettingsScreen(
                 onBack = {
-                    scope.launch {
-                        try {
-                            ProjectCatalogMutationGate.withExclusive {
-                                val loaded = withContext(Dispatchers.IO) { loadProjects(context) }
-                                if (loaded.isEmpty()) throw java.io.IOException("Каталог проектов пуст.")
-                                projects = loaded
-                                currentProject = loaded.firstOrNull { it.id == currentProject.id } ?: loaded.first()
-                                statusRefresh++
-                                // Leave Settings only after the restored catalog is validated and reconciled.
-                                showSettings = false
+                    val visit = settingsVisitGeneration
+                    if (!settingsBackRefreshInProgress) {
+                        settingsBackRefreshInProgress = true
+                        scope.launch {
+                            try {
+                                ProjectCatalogMutationGate.withExclusive {
+                                    val loaded = withContext(Dispatchers.IO) { loadProjects(context) }
+                                    if (loaded.isEmpty()) throw java.io.IOException("Каталог проектов пуст.")
+                                    // A completion from an earlier Settings visit cannot close a later visit.
+                                    if (settingsVisitGeneration == visit && showSettings) {
+                                        projects = loaded
+                                        currentProject = loaded.firstOrNull { it.id == currentProject.id } ?: loaded.first()
+                                        statusRefresh++
+                                        showSettings = false
+                                    }
+                                }
+                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                throw cancelled
+                            } catch (error: Exception) {
+                                if (settingsVisitGeneration == visit) {
+                                    ToastHelper.short(context, error.message ?: "Не удалось обновить проекты. Настройки оставлены открытыми.")
+                                }
+                            } finally {
+                                if (settingsVisitGeneration == visit) settingsBackRefreshInProgress = false
                             }
-                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                            throw cancelled
-                        } catch (error: Exception) {
-                            ToastHelper.short(context, error.message ?: "Не удалось обновить проекты. Настройки оставлены открытыми.")
                         }
                     }
                 },
@@ -470,7 +488,7 @@ private fun WorkspaceApp() {
                     }
                 },
                 onAgentClick = { currentAgent = it },
-                onSettingsClick = { showSettings = true },
+                onSettingsClick = { openSettings() },
                 onCouncilClick = { showCouncil = true },
                 onTaskQueueClick = { showTaskQueue = true }
             )
@@ -489,7 +507,7 @@ private fun WorkspaceApp() {
                         try {
                             ProjectCatalogMutationGate.withExclusive {
                                 val (selected, loaded) = withContext(Dispatchers.IO) {
-                                    createOrSelectProject(context, name) to loadProjects(context)
+                                    createOrSelectProjectWithCatalog(context, name).let { it.selected to it.projects }
                                 }
                                 projectCatalogRevision++
                                 projects = loaded
@@ -526,7 +544,7 @@ private fun WorkspaceApp() {
                     }
                 },
                 onBack = { currentAgent = null },
-                onOpenSettings = { showSettings = true }
+                onOpenSettings = { openSettings() }
             )
             }
         }
@@ -924,12 +942,14 @@ fun ChatScreen(
     var pendingMessages by remember(historyKey) { mutableStateOf(emptyList<PendingMessage>()) }
     var pinned by remember(historyKey) { mutableStateOf(emptySet<Int>()) }
     var historyInitialized by remember(historyKey) { mutableStateOf(false) }
+    var historySnapshotGeneration by remember(historyKey) { mutableIntStateOf(0) }
     var lastObservedMessage by remember(historyKey) { mutableStateOf<Msg?>(null) }
     var retryConfirmation by remember { mutableStateOf<PendingMessage?>(null) }
     LaunchedEffect(historyKey) {
         while (true) {
             try {
                 val shouldLoadPinned = !historyInitialized
+                val requestedSnapshotGeneration = historySnapshotGeneration
                 val snapshotFuture = ChatStorageQueue.submitRead {
                         GlafiraCoreMaintenanceGate.withExecution {
                             GlafiraFileMaintenance.withExclusive {
@@ -948,13 +968,15 @@ fun ChatScreen(
                     val (history, pending, loadedPinned) = withContext(Dispatchers.IO) {
                         awaitChatStorage(snapshotFuture)
                     }
-                    messages = history
-                pendingMessages = pending
-                if (shouldLoadPinned) {
-                    pinned = loadedPinned.orEmpty()
-                    lastObservedMessage = history.lastOrNull()
-                    historyInitialized = true
-                }
+                    if (requestedSnapshotGeneration == historySnapshotGeneration) {
+                        messages = history
+                        pendingMessages = pending
+                        if (shouldLoadPinned) {
+                            pinned = loadedPinned.orEmpty()
+                            lastObservedMessage = history.lastOrNull()
+                            historyInitialized = true
+                        }
+                    }
                 } finally {
                     // Remove obsolete queued snapshots when this polling effect is cancelled.
                     snapshotFuture.cancel(false)
@@ -989,6 +1011,8 @@ fun ChatScreen(
     var showClearConfirm by remember(historyKey) { mutableStateOf(false) }
     var clearInProgress by remember(historyKey) { mutableStateOf(false) }
     var pinMutationGeneration by remember(historyKey) { mutableIntStateOf(0) }
+    var pinLastPublishedGeneration by remember(historyKey) { mutableIntStateOf(0) }
+    var pinClearGeneration by remember(historyKey) { mutableIntStateOf(0) }
     var expandedMessages by remember { mutableStateOf(setOf<Int>()) }
     var isListening by remember { mutableStateOf(false) }
     var speakingIndex by remember { mutableStateOf<Int?>(null) }
@@ -1022,17 +1046,29 @@ fun ChatScreen(
     }
 
     fun updatePendingQueue(action: () -> Unit, onSuccess: () -> Unit = {}) {
+        val requestedProjectId = project.id
+        val requestedAgentName = agent.n
+        val requestedSelectionToken = chatSelectionToken
+        val future = try {
+            // Enqueue synchronously on click; navigation can cancel only the UI waiter.
+            ChatStorageQueue.submit {
+                action()
+                loadPendingQueue(context).filter {
+                    it.projectId == requestedProjectId && it.agentName == requestedAgentName &&
+                        it.state != PendingDeliveryState.COMPLETED && it.state != PendingDeliveryState.CANCELLED
+                }
+            }
+        } catch (error: Exception) {
+            ToastHelper.short(context, error.message ?: "Не удалось поставить изменение очереди в обработку.")
+            return
+        }
         scope.launch {
             try {
-                val refreshed = withContext(draftIoDispatcher) {
-                    action()
-                    loadPendingQueue(context).filter {
-                        it.projectId == project.id && it.agentName == agent.n &&
-                            it.state != PendingDeliveryState.COMPLETED && it.state != PendingDeliveryState.CANCELLED
-                    }
+                val refreshed = withContext(Dispatchers.IO) { awaitChatStorage(future) }
+                if (latestChatSelectionToken === requestedSelectionToken) {
+                    pendingMessages = refreshed
+                    onSuccess()
                 }
-                pendingMessages = refreshed
-                onSuccess()
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -1043,13 +1079,15 @@ fun ChatScreen(
 
     fun persistPinned(transform: (Set<Int>) -> Set<Int>) {
         val requestGeneration = ++pinMutationGeneration
+        val clearGenerationAtSubmission = pinClearGeneration
+        val selectionTokenAtSubmission = chatSelectionToken
         val future = try {
             // Queue order protects disk state; the generation protects UI publication order.
             ChatStorageQueue.submit {
                 GlafiraCoreMaintenanceGate.withExecution {
                     GlafiraFileMaintenance.withExclusive {
                         val confirmed = loadPinned(context, historyKey)
-                        if (loadProjects(context).none { it.id == project.id }) {
+                        if (!isProjectActive(context, project.id)) {
                             confirmed
                         } else {
                             val currentHistory = loadHistory(context, historyKey)
@@ -1066,7 +1104,13 @@ fun ChatScreen(
         scope.launch {
             try {
                 val updated = withContext(Dispatchers.IO) { awaitChatStorage(future) }
-                if (pinMutationGeneration == requestGeneration) pinned = updated
+                if (pinClearGeneration == clearGenerationAtSubmission &&
+                    latestChatSelectionToken === selectionTokenAtSubmission &&
+                    requestGeneration >= pinLastPublishedGeneration
+                ) {
+                    pinLastPublishedGeneration = requestGeneration
+                    pinned = updated
+                }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -1176,28 +1220,42 @@ fun ChatScreen(
         if (agent.n == "ГЛАФИРА" && isGitHubConnectCommand(text)) {
             val requestedDraftRevision = draftRevision.get()
             val requestedHistoryKey = historyKey
-            if (inputText == text && draftRevision.get() == requestedDraftRevision) inputText = ""
-            // Open Settings immediately; the durable clear is independent of this chat's
-            // composition scope, so leaving the chat cannot cancel the shortcut.
-            onOpenSettings()
-            try {
+            val requestedSelectionToken = chatSelectionToken
+            val clearFuture = try {
                 ChatStorageQueue.submit {
                     ChatDraftRevisionRegistry.forChat(requestedHistoryKey)
-                    try {
-                        if (draftRevision.get() == requestedDraftRevision &&
-                            loadDraft(context, project.id, agent.n) == text &&
-                            draftRevision.get() == requestedDraftRevision
-                        ) {
-                            clearDraft(context, project.id, agent.n)
-                        }
-                    } catch (error: Exception) {
-                        showStorageErrorOnMain(error.message ?: "Не удалось очистить черновик.")
-                    }
+                    if (draftRevision.get() == requestedDraftRevision &&
+                        loadDraft(context, project.id, agent.n) == text &&
+                        draftRevision.get() == requestedDraftRevision
+                    ) {
+                        clearDraft(context, project.id, agent.n)
+                        true
+                    } else false
                 }
             } catch (error: Exception) {
                 ToastHelper.short(context, error.message ?: "Не удалось поставить очистку черновика в очередь.")
+                return
             }
-            ToastHelper.short(context, "Открыл настройки подключения GitHub.")
+            // Settings opens only after the durable clear is confirmed. On failure the
+            // composer remains intact so the owner can retry without losing the command.
+            scope.launch {
+                try {
+                    val cleared = withContext(Dispatchers.IO) { awaitChatStorage(clearFuture) }
+                    if (latestChatSelectionToken === requestedSelectionToken) {
+                        if (!cleared) {
+                            ToastHelper.short(context, "Черновик изменился до очистки. Текст сохранён; повторите команду.")
+                        } else {
+                            if (inputText == text && draftRevision.get() == requestedDraftRevision) inputText = ""
+                            onOpenSettings()
+                            ToastHelper.short(context, "Открыл настройки подключения GitHub.")
+                        }
+                    }
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    ToastHelper.short(context, error.message ?: "Не удалось очистить черновик. Текст оставлен для повторной попытки.")
+                }
+            }
             return
         }
         if (isLoading || recoveryCheckInProgress) return
@@ -1271,7 +1329,7 @@ fun ChatScreen(
                             if (GlafiraBackupRecoveryStatus.hasInterruptedRestoreFast(context)) {
                                 recoveryPendingAtAdmission = true
                                 false
-                            } else if (loadProjects(context).none { it.id == requestedProjectId }) {
+                            } else if (!isProjectActive(context, requestedProjectId)) {
                                 projectMissingAtAdmission = true
                                 false
                             } else {
@@ -1744,9 +1802,14 @@ fun ChatScreen(
                                     val cleared = awaitChatStorage(clearFuture)
                                     if (cleared) {
                                         // Invalidate any older pin-write continuation before publishing the clear.
-                                        pinMutationGeneration++
+                                        historySnapshotGeneration++
+                                        pinClearGeneration++
+                                        pinLastPublishedGeneration = pinMutationGeneration
                                         messages = emptyList()
+                                        pendingMessages = emptyList()
                                         pinned = emptySet()
+                                        lastObservedMessage = null
+                                        historyInitialized = true
                                         showClearConfirm = false
                                     } else {
                                         ToastHelper.short(context, "Не удалось полностью очистить историю и закрепления.")
