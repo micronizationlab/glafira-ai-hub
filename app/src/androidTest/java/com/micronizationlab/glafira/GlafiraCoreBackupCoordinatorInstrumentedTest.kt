@@ -553,6 +553,29 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         return rollbackJournalDirectoryPresent(journal)
     }
 
+    @Test
+    fun absentRollbackJournalParentIsDefinitivelyAbsent() {
+        val root = File(context.cacheDir, "rollback-journal-parent-missing-$testRunId")
+        val journal = File(root, "no-backup/glafira-restore-journal")
+        try {
+            check(!root.exists())
+            check(!rollbackJournalDirectoryPresent(journal)) {
+                "A definitively absent rollback journal parent must not block orphan reclamation."
+            }
+            val parent = journal.parentFile
+            check(parent.mkdirs())
+            check(!rollbackJournalDirectoryPresent(journal)) {
+                "An existing parent without a journal or quarantine must be treated as absent."
+            }
+            check(File(parent, ".cleanup-$testRunId-journal").mkdir())
+            check(rollbackJournalDirectoryPresent(journal)) {
+                "A deterministic quarantined journal must remain visible to the orphan guard."
+            }
+        } finally {
+            if (root.exists()) deleteTreeWithoutFollowingLinks(root.toPath())
+        }
+    }
+
     @Suppress("UNCHECKED_CAST")
     private fun openSecureDirectory(path: Path): SecureDirectoryStream<Path> {
         val stream = Files.newDirectoryStream(path)
@@ -943,9 +966,13 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                 val planChannel = journalDirectory.newByteChannel(
                                     cleanupPlanName, setOf<OpenOption>(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
                                 )
+                                val planSize = planChannel.size()
                                 val planLines = Channels.newInputStream(planChannel)
                                     .bufferedReader(Charsets.UTF_8).use { it.readLines() }
                                 val planContents = planLines.joinToString(separator = "\n", postfix = "\n")
+                                check(planContents.toByteArray(Charsets.UTF_8).size.toLong() == planSize) {
+                                    "Rollback cleanup manifest does not use canonical newline termination."
+                                }
                                 check(planLines.size >= 3 &&
                                     planLines[0] == "GLAFIRA-ROLLBACK-CLEANUP-PLAN-V2" &&
                                     planLines[1] == runId &&
