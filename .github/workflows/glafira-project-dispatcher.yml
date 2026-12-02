@@ -3024,6 +3024,9 @@ jobs:
           {"data":{"repository":{"pullRequests":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":"cursor-terminal"},"nodes":[{"number":1,"state":"OPEN","title":"one","headRefName":"a","headRefOid":"head-one","baseRefName":"main","baseRefOid":"base-one","isDraft":false,"url":"https://example.test/1","statusCheckRollup":{"contexts":{"nodes":[]}}}]}}}}
           JSON
             exit 0
+          elif [[ "$1" == "api" && "$2" == "--paginate" ]]; then
+            echo "injected second inventory failure" >&2
+            exit 22
           fi
           exit 99
           GH_SECOND_FAIL
@@ -3036,7 +3039,7 @@ jobs:
           fi
           grep -Fq "PR inventory fetch failed on reconciliation attempt 1" "$tmp/report-second-failure.md"
           grep -Fq "Current identity is UNKNOWN" "$tmp/report-second-failure.md"
-          grep -Fq "injected second inventory failure" "$tmp/report-second-failure.err"
+          grep -Fq "REST PR inventory request failed (exit 22): injected second inventory failure" "$tmp/report-second-failure.md"
           if grep -Fq "| PR |" "$tmp/report-second-failure.md"; then
             echo "PR status table appeared after reconciliation failure" >&2; exit 1
           fi
