@@ -420,8 +420,8 @@ jobs:
                 (.number | type) == "number" and .number > 0
                 and .state == "OPEN"
                 and (.headRefName | type) == "string" and .headRefName != ""
-                and (.headRefOid | type) == "string" and .headRefOid != ""
-                and (.baseRefOid | type) == "string" and .baseRefOid != ""
+                and (.headRefOid | type) == "string" and (.headRefOid | test("^[^[:space:]]+$"))
+                and (.baseRefOid | type) == "string" and (.baseRefOid | test("^[^[:space:]]+$"))
                 and (.isDraft | type) == "boolean"
               )
               and (([.[0].data.repository.pullRequests.nodes[].number] | length) == ([.[0].data.repository.pullRequests.nodes[].number] | unique | length))
