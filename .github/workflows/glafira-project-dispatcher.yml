@@ -501,6 +501,36 @@ jobs:
           [[ ! -s "$tmp/invalid-rollup.stdout" ]]
           [[ "$(cat "$tmp/invalid-rollup.calls")" == "api graphql --paginate -f query="* ]]
           grep -Fq "GraphQL response validation failed (jq exit 1)" "$tmp/invalid-rollup.err"
+
+          # Validation stderr must redact fine-grained credentials, not only projection
+          # and transport diagnostics.
+          cat > "$tmp/fake-bin/gh" <<'GH_VALIDATION_SECRET'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          printf '%s\n' '{"data":{"repository":{"pullRequests":{"nodes":[{"number":1}]}}}}'
+          GH_VALIDATION_SECRET
+          chmod +x "$tmp/fake-bin/gh"
+          mkdir -p "$tmp/validation-secret-jq-bin"
+          cat > "$tmp/validation-secret-jq-bin/jq" <<'JQ_VALIDATION_SECRET'
+          #!/usr/bin/env bash
+          if [[ "$*" == *"length > 0"* ]]; then
+            printf '%s\n' 'synthetic validation failure github_pat_abcdEFGHijklMNOPqrstUVWX-1234567890' >&2
+            exit 1
+          fi
+          exec /usr/bin/jq "$@"
+          JQ_VALIDATION_SECRET
+          chmod +x "$tmp/validation-secret-jq-bin/jq"
+          if PATH="$tmp/validation-secret-jq-bin:$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/validation-secret.stdout" 2>"$tmp/validation-secret.err"; then
+            echo "validation diagnostic containing a synthetic fine-grained credential was accepted" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          [[ ! -s "$tmp/validation-secret.stdout" ]]
+          grep -Fq '[REDACTED]' "$tmp/validation-secret.err"
+          if grep -Fq 'github_pat_' "$tmp/validation-secret.err"; then
+            echo "validation diagnostic leaked a fine-grained credential" >&2; exit 1
+          fi
+
           # Invalid JSON must retain jq's parser exit status (4), not collapse to schema exit 1.
           cat > "$tmp/fake-bin/gh" <<'GH_INVALID_JSON'
           #!/usr/bin/env bash
