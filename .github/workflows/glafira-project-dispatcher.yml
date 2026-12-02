@@ -182,6 +182,38 @@ jobs:
           graphql_stderr="$(mktemp)"
           rest_stderr="$(mktemp)"
           trap 'rm -f "$graphql_stderr" "$rest_stderr"' EXIT
+          gh_api_with_rate_limit_retry() {
+            local error_file="$1"
+            shift
+            local graphql=false
+            if [[ "${1:-}" == "--graphql" ]]; then
+              graphql=true
+              shift
+            fi
+            local attempt=1 delay=15 status=0 response
+            while (( attempt <= 4 )); do
+              : > "$error_file"
+              if response="$(gh api "$@" 2>"$error_file")"; then
+                if [[ "$graphql" == "true" ]] && jq -e 'any(.errors[]?; ((.message // "") | test("rate limit"; "i")) or ((.type // "") | test("RATE_LIMITED"; "i")))' <<< "$response" >/dev/null 2>&1; then
+                  printf '%s\\n' "GraphQL API rate limit response" > "$error_file"
+                  status=1
+                else
+                  printf '%s' "$response"
+                  return 0
+                fi
+              else
+                status=$?
+              fi
+              if grep -Eiq 'rate limit exceeded|secondary rate limit' "$error_file" && (( attempt < 4 )); then
+                sleep "$delay"
+                delay=$((delay * 2))
+                attempt=$((attempt + 1))
+                continue
+              fi
+              return "$status"
+            done
+            return "$status"
+          }
           valid_graphql_pages() {
             jq -s -e '
               length > 0
@@ -210,7 +242,7 @@ jobs:
               )
             ' >/dev/null
           }
-          if pages="$(gh api graphql -f query="$query" 2>"$graphql_stderr")" && valid_graphql_pages <<< "$pages"; then
+          if pages="$(gh_api_with_rate_limit_retry "$graphql_stderr" --graphql graphql -f query="$query")" && valid_graphql_pages <<< "$pages"; then
             jq -s '[
               .[].data.repository.pullRequests.nodes[] |
               {
@@ -223,7 +255,7 @@ jobs:
           # Fail closed on malformed REST pages; never turn bad records into an empty report.
           # state=open keeps pagination bounded by active PRs rather than repository history.
           rest_status=0
-          rest_pages="$(gh api --paginate --slurp "repos/$repo/pulls?state=open&sort=created&direction=asc&per_page=100" 2>"$rest_stderr")" || rest_status=$?
+          rest_pages="$(gh_api_with_rate_limit_retry "$rest_stderr" --paginate --slurp "repos/$repo/pulls?state=open&sort=created&direction=asc&per_page=100")" || rest_status=$?
           if [[ "$rest_status" -ne 0 ]]; then
             # Put the actionable REST failure first so the caller's bounded diagnostic
             # budget cannot be consumed by the earlier GraphQL fallback warning.
@@ -1951,7 +1983,8 @@ jobs:
           # Exercise the production fetcher against mixed, malformed and unstable page fixtures.
           grep -Fq 'states: [OPEN]' "$fetch_prs"
           grep -Fq 'state=open&sort=created&direction=asc' "$fetch_prs"
-          grep -Fq 'gh api --paginate --slurp' "$fetch_prs"
+          grep -Fq 'gh_api_with_rate_limit_retry "$rest_stderr" --paginate --slurp' "$fetch_prs"
+          grep -Fq 'gh_api_with_rate_limit_retry "$graphql_stderr" --graphql graphql' "$fetch_prs"
           if grep -Fq 'states: [OPEN, CLOSED, MERGED]' "$fetch_prs"; then
             echo "forbidden all-state GraphQL query found" >&2; exit 1
           fi
