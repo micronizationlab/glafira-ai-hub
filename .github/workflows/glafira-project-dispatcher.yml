@@ -262,6 +262,12 @@ jobs:
             echo "rendered PR rows were shortened during staging; refusing partial rendering" >&2
             exit 2
           fi
+          if [[ -n "${GLAFIRA_RENDERED_EXPECTED_BYTES_FILE:-}" ]]; then
+            if ! printf '%s\n' "$expected_rendered_bytes" > "$GLAFIRA_RENDERED_EXPECTED_BYTES_FILE"; then
+              echo "expected rendered byte count could not be staged" >&2
+              exit 2
+            fi
+          fi
           cat "$rendered_readback_file"
           SCRIPT
 
