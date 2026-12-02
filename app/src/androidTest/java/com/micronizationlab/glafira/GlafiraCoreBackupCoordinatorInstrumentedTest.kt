@@ -1272,6 +1272,42 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
+    fun lateJournalEntryPreservesRollbackKeyAndRetryMarker() = runBlocking {
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
+        val source = File(context.cacheDir, "rollback-late-entry-source-$testRunId").apply { writeText("source") }
+        val encrypted = File(context.cacheDir, "rollback-late-entry-encrypted-$testRunId")
+        var lateEntry: File? = null
+        try {
+            val failure = assertThrows(IllegalStateException::class.java) {
+                runBlocking {
+                    withOwnedRollbackKey(
+                        beforeJournalDelete = {
+                            lateEntry = File(journal, "late-writer-entry").apply { writeText("must-preserve-key") }
+                        }
+                    ) {
+                        check(journal.mkdir())
+                        writeTestJournalOwnerMarker(journal, testRunId)
+                        File(journal, "restore.pending").writeText("owned-journal")
+                        rollbackCipher.encrypt(source, encrypted)
+                    }
+                }
+            }
+            assertTrue(
+                "Late journal content is rejected before key deletion",
+                failure.message.orEmpty().contains("gained unexpected entries")
+            )
+            assertTrue("Rollback key survives late journal content", rollbackKeyExists())
+            assertTrue("External rollback owner proof survives", rollbackOwnerMarker().isFile)
+            assertEquals("must-preserve-key", checkNotNull(lateEntry).readText())
+            assertTrue("In-journal retry marker survives", File(journal, "test-owner").isFile)
+        } finally {
+            lateEntry?.delete()
+            source.delete()
+            encrypted.delete()
+        }
+    }
+
+    @Test
     fun replacedJournalDirectoryIsPreservedBeforeKeyDeletion() = runBlocking {
         val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
         val movedOriginal = File(context.noBackupFilesDir, "glafira-restore-journal-original-$testRunId")
