@@ -909,3 +909,13 @@ A subsequent independent review against head `edc6edf4692eda8de2e30db40c5faad24c
 | `WBS-2026-11-27-GLAFIRA-S000-W06-RESERVED-IN-PROGRESS-003` | `W06-768-1.7.2.1.1.1.1` | `GLAFIRA-S000-W06` | `1.7.2.1.1.1` | `1.7.2.1.1.1.1` | `#768` | workflow, Dispatcher contract, shared project context, W06 ledger sub-scope |
 
 The supplement assigns the stable reservation key to the already-recorded immutable events; it does not rewrite their original text or sequence.
+
+
+### Dispatcher defect-removal correction 0001 — PR #843 — 2026-12-02
+
+- **Finding:** the Actions run inventory fetcher used `jq '.workflow_runs | length'` and `.workflow_runs[]?` without validating the response envelope. A successful but malformed API response such as an error object or non-array `workflow_runs` could be converted into an apparently valid empty run inventory instead of an explicit unknown/error state.
+- **Fix:** commit `a266a25bd55228f344199bb3706dbee0f5875142` stages each response page in a temporary file, validates the envelope, array bound, required run identity/status/timestamp/URL fields and PR association shape before projection, checks staged row counts, and exits non-zero without partial stdout on invalid input.
+- **Regression coverage:** commit `0a32a89da0d3f028e43db886fd9640f0b790b549` adds production-fetcher fixtures for a valid response, null PR associations, an API error envelope and a wrong `workflow_runs` type. Commit `ca6de158d0760105157ad859ca89b6b6c3788536` corrects newline encoding in the malformed-response fixtures.
+- **Local verification:** jq 1.7 accepted the valid schema fixture, rejected the malformed API envelope, and produced the expected normalized association output. This was a focused local schema check, not execution of the full embedded workflow test suite.
+- **CI:** no GitHub Actions pull-request runs are currently visible for exact head `ca6de158d0760105157ad859ca89b6b6c3788536`; full workflow validation remains pending.
+- **Review/merge:** all 114 existing review threads remain resolved. PR base is still `4701c2926607ff0494b097a3030e32a8beee7bff`; current PR diff is 5 files, +1640/−73; mergeable=false. Do not merge or retarget until exact-head CI and branch ancestry are reconciled. The immutable size-waiver record remains pinned to the earlier approved head `b6c24831eac0f53d8d44fac19853f444e0721b0e`; this correction does not silently extend that approval.
