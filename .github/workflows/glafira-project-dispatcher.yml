@@ -3027,15 +3027,12 @@ jobs:
           cat > "$tmp/fake-bin/gh" <<'GH_STALE'
           #!/usr/bin/env bash
           set -euo pipefail
-          if [[ "$1" == "api" && "$2" == "graphql" && "$3" == "--paginate" ]]; then
+          if [[ "$1" == "api" && "$2" == "graphql" && "$3" == "-f" ]]; then
             count="$(cat "$SCAN_COUNTER")"
             count=$((count + 1))
             printf '%s\n' "$count" > "$SCAN_COUNTER"
             if [[ "$count" -lt 3 ]]; then head="head-one"; base="base-one"; else head="new-head-000000"; base="new-base-000000"; fi
-            printf '%s\n' "{\"data\":{\"repository\":{\"pullRequests\":{\"totalCount\":1,\"pageInfo\":{\"hasNextPage\":false,\"endCursor\":\"cursor-terminal\"},\"nodes\":[{\"number\":1,\"title\":\"snapshot-race\",\"headRefName\":\"main\",\"headRefOid\":\"$head\",\"baseRefOid\":\"$base\",\"isDraft\":false,\"url\":\"https://example.test/1\",\"statusCheckRollup\":{\"contexts\":{\"nodes\":[]}}}]}}}}"
-            exit 0
-          elif [[ "$1" == "api" && "$2" == "graphql" && "$3" == "-f" ]]; then
-            printf '%s\n' '{"data":{"repository":{"pullRequests":{"totalCount":1,"nodes":[{"number":1}]}}}}'
+            printf '%s\n' "{\"data\":{\"repository\":{\"pullRequests\":{\"totalCount\":1,\"pageInfo\":{\"hasNextPage\":false,\"endCursor\":null},\"nodes\":[{\"number\":1,\"state\":\"OPEN\",\"title\":\"snapshot-race\",\"headRefName\":\"main\",\"headRefOid\":\"$head\",\"baseRefName\":\"main\",\"baseRefOid\":\"$base\",\"isDraft\":false,\"url\":\"https://example.test/1\",\"statusCheckRollup\":{\"contexts\":{\"nodes\":[]}}}]}}}}"
             exit 0
           elif [[ "$1" == "api" && "$2" == repos/*/actions/runs* ]]; then
             printf '%s\n' '{"workflow_runs":[{"head_sha":"head-one","name":"Android CI","display_title":"old-head-success","status":"completed","conclusion":"success","created_at":"2026-11-28T12:00:00Z","html_url":"https://example.test/run/old","pull_requests":[{"number":1,"base":{"sha":"base-one"}}]}]}'
