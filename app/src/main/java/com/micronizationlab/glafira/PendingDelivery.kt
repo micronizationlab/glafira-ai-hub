@@ -101,7 +101,9 @@ internal suspend fun executePendingMessage(
             }
         },
     networkCheckPassed: Boolean = false,
-    recoveryCheckPassed: Boolean = false
+    recoveryCheckPassed: Boolean = false,
+    markCancellationOutcome: suspend (PendingMessageStore, PendingMessage) -> Unit =
+        { activeStore, claimed -> markPendingCancellationUncertain(activeStore, claimed) }
 ) {
     var queueDirectory: File? = null
     var store: PendingMessageStore? = null
@@ -159,7 +161,7 @@ internal suspend fun executePendingMessage(
             val ownedClaim = claimedByThisAttempt
             val storageFailure = runCatching {
                 if (activeStore != null && ownedClaim != null) {
-                    markPendingCancellationUncertain(activeStore, ownedClaim)
+                    markCancellationOutcome(activeStore, ownedClaim)
                 }
             }.exceptionOrNull()
             if (storageFailure != null) {
