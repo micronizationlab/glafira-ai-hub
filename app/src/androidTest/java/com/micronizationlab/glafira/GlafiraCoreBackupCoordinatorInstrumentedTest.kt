@@ -1143,7 +1143,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     @Test
     fun replacedFixtureRootCannotReusePathOnlyOwnerPreflight() = runBlocking {
         val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
-        val movedRoot = File(context.cacheDir, "glafira-fixture-original-$testRunId")
+        val movedRoot = File(appContext.cacheDir, "glafira-fixture-original-$testRunId")
         val source = File(context.cacheDir, "rollback-fixture-root-race-source-$testRunId").apply { writeText("source") }
         val encrypted = File(context.cacheDir, "rollback-fixture-root-race-encrypted-$testRunId")
         var originalRootMoved = false
