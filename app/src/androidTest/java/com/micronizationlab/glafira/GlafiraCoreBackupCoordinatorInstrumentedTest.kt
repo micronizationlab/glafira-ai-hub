@@ -1098,10 +1098,91 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val marker = rollbackOwnerMarker()
         assertFalse(marker.exists())
         assertThrows(IOException::class.java) {
-            writeRollbackOwnerMarker(testRunId) { throw IOException("injected before atomic publish") }
+            writeRollbackOwnerMarker(testRunId, beforePublish = { temporary ->
+                assertTrue("The callback runs with a complete synced temporary record", temporary.isFile)
+                assertEquals(testRunId, temporary.readText(Charsets.UTF_8))
+                assertFalse("The final marker is not published before the callback", marker.exists())
+                throw IOException("injected before atomic publish")
+            })
         }
         assertFalse(marker.exists())
         assertTrue(marker.parentFile?.listFiles { file -> file.name.startsWith(".${marker.name}.") }?.isEmpty() != false)
+    }
+
+    @Test
+    fun rollbackOwnerMarkerNoReplacePreservesInterveningMarker() {
+        val marker = rollbackOwnerMarker()
+        assertFalse(marker.exists())
+        assertThrows(java.nio.file.FileAlreadyExistsException::class.java) {
+            writeRollbackOwnerMarker(testRunId, beforePublish = { temporary ->
+                assertTrue(temporary.isFile)
+                assertEquals(testRunId, temporary.readText(Charsets.UTF_8))
+                FileOutputStream(marker, false).use { output ->
+                    output.write("competing-owner".toByteArray(Charsets.UTF_8))
+                    output.fd.sync()
+                }
+            })
+        }
+        assertEquals("competing-owner", marker.readText(Charsets.UTF_8))
+        assertTrue(marker.parentFile?.listFiles { file -> file.name.startsWith(".${marker.name}.") }?.isEmpty() != false)
+        marker.delete()
+    }
+
+    @Test
+    fun fixtureRootOwnerMarkerNoReplacePreservesInterveningMarker() {
+        val runId = UUID.randomUUID().toString()
+        val alias = "glafira_test_rollback_" + runId.replace("-", "")
+        val root = File(appContext.cacheDir, ".glafira-backup-test-staging-$runId")
+        assertTrue(root.mkdir())
+        val marker = fixtureRootOwnerMarker(root)
+        try {
+            assertThrows(java.nio.file.FileAlreadyExistsException::class.java) {
+                writeFixtureRootOwnerMarker(runId, root, alias, beforePublish = { temporary ->
+                    assertTrue(temporary.isFile)
+                    assertEquals("$runId\n$alias", temporary.readText(Charsets.UTF_8))
+                    marker.writeText("competing-owner", Charsets.UTF_8)
+                })
+            }
+            assertEquals("competing-owner", marker.readText(Charsets.UTF_8))
+            assertTrue(root.listFiles().orEmpty().none { it.name.startsWith(".fixture.owner.") })
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun orphanedRollbackOwnerTemporaryMarkerReclaimsOnlyItsExactFixtureAndKey() {
+        val runId = UUID.randomUUID().toString()
+        val alias = "glafira_test_rollback_" + runId.replace("-", "")
+        val root = File(appContext.cacheDir, "glafira-backup-test-$runId")
+        assertTrue(root.mkdir())
+        val cipher = GlafiraRollbackSnapshotCipher(alias)
+        val aliasMarker = fixtureKeyOwnerMarker(alias, runId)
+        val rollbackDirectory = File(root, "no-backup").apply { mkdir() }
+        val temporary = File(rollbackDirectory, ".glafira-backup-instrumentation-owner.$runId.${UUID.randomUUID()}.tmp")
+        try {
+            writeFixtureRootOwnerMarker(runId, root, alias)
+            registerFixtureKeyAlias(alias, runId)
+            val source = File(root, "key-source").apply { writeText("owned-fixture-key") }
+            cipher.encrypt(source, File(root, "key-cipher"))
+            assertTrue("The test creates the exact fixture key", cipher.keyExists())
+            FileOutputStream(temporary, false).use { output ->
+                output.write(runId.toByteArray(Charsets.UTF_8))
+                output.fd.sync()
+            }
+
+            cleanupOwnedLeftoverRollbackFixture()
+
+            assertFalse("Interrupted fixture root is reclaimed", root.exists())
+            assertFalse("Interrupted rollback-owner temporary marker is reclaimed", temporary.exists())
+            assertFalse("Durable alias owner marker is reclaimed with its fixture", aliasMarker.exists())
+            assertFalse("Keystore key is reclaimed from the exact owner record", cipher.keyExists())
+        } finally {
+            if (root.exists()) root.deleteRecursively()
+            if (temporary.exists()) temporary.delete()
+            if (aliasMarker.exists()) aliasMarker.delete()
+            runCatching { cipher.deleteKey() }
+        }
     }
 
     @Test
