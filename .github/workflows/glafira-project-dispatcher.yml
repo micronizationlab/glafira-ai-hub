@@ -1049,7 +1049,7 @@ jobs:
           cat > "$tmp/fake-bin/gh" <<'GH_EMPTY_PR_CONTINUATION'
           #!/usr/bin/env bash
           set -euo pipefail
-          echo "$*" >> "$CALL_LOG"
+          echo request >> "$CALL_LOG"
           if [[ "$*" == *"endCursor=cursor-one"* ]]; then
             printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":"cursor-two"},"nodes":[]}}}}'
           else
@@ -1155,7 +1155,7 @@ jobs:
           cat > "$tmp/fake-bin/gh" <<'GH_EMPTY_CHECK_CONTINUATION'
           #!/usr/bin/env bash
           set -euo pipefail
-          echo "$*" >> "$CALL_LOG"
+          echo request >> "$CALL_LOG"
           if [[ "$*" == *"object(oid:"* ]]; then
             if [[ "$*" == *"cursor=checks-cursor-one"* ]]; then
               printf '%s\n' '{"data":{"repository":{"object":{"oid":"empty-check-head","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false,"endCursor":"checks-end"},"nodes":[]}}}}}}'
@@ -1238,7 +1238,7 @@ jobs:
           cat > "$tmp/fake-bin/gh" <<'GH_PR_BUDGET'
           #!/usr/bin/env bash
           set -euo pipefail
-          echo "$*" >> "$CALL_LOG"
+          echo request >> "$CALL_LOG"
           cat "$PR_BUDGET_PAGE"
           GH_PR_BUDGET
           chmod +x "$tmp/fake-bin/gh"
@@ -1265,7 +1265,7 @@ jobs:
           cat > "$tmp/fake-bin/gh" <<'GH_CHECK_BUDGET'
           #!/usr/bin/env bash
           set -euo pipefail
-          echo "$*" >> "$CALL_LOG"
+          echo request >> "$CALL_LOG"
           if [[ "$*" == *"object(oid:"* ]]; then
             cat "$CHECK_BUDGET_PAGE"
           else
