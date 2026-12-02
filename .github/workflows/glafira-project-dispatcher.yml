@@ -81,8 +81,24 @@ jobs:
             exit 2
           fi
           expected_rows="$(jq 'length' <<< "$prs")"
+          expected_pr_row_bytes="$(wc -c < "$prs_rows_file" | tr -d '[:space:]')" || {
+            echo "pull request inventory source byte count could not be read" >&2
+            exit 2
+          }
+          if [[ ! "$expected_pr_row_bytes" =~ ^[0-9]+$ ]]; then
+            echo "pull request inventory source byte count is invalid" >&2
+            exit 2
+          fi
           if ! cat "$prs_rows_file" > "$prs_rows_copy_file"; then
             echo "pull request inventory staged rows could not be read completely" >&2
+            exit 2
+          fi
+          actual_pr_row_bytes="$(wc -c < "$prs_rows_copy_file" | tr -d '[:space:]')" || {
+            echo "pull request inventory staged byte count could not be read" >&2
+            exit 2
+          }
+          if [[ ! "$actual_pr_row_bytes" =~ ^[0-9]+$ || "$actual_pr_row_bytes" -ne "$expected_pr_row_bytes" ]]; then
+            echo "pull request inventory staged rows were shortened; refusing partial rendering" >&2
             exit 2
           fi
           # cat is the checked reader for the actual rendering input. pipefail makes
@@ -253,8 +269,28 @@ jobs:
             write_error "Complete status report could not be staged; no normal table was published."
             exit 1
           }
+          summary_bytes_before="$(wc -c < "$summary" | tr -d '[:space:]')" || {
+            write_error "Existing step summary byte count could not be read."
+            exit 1
+          }
+          report_bytes="$(wc -c < "$report_file" | tr -d '[:space:]')" || {
+            write_error "Complete status report byte count could not be read."
+            exit 1
+          }
+          if [[ ! "$summary_bytes_before" =~ ^[0-9]+$ || ! "$report_bytes" =~ ^[0-9]+$ ]]; then
+            write_error "Step summary byte counts are invalid."
+            exit 1
+          fi
           if ! cat "$report_file" >> "$summary"; then
             write_error "Complete status report could not be appended."
+            exit 1
+          fi
+          summary_bytes_after="$(wc -c < "$summary" | tr -d '[:space:]')" || {
+            write_error "Appended step summary byte count could not be read."
+            exit 1
+          }
+          if [[ ! "$summary_bytes_after" =~ ^[0-9]+$ ]] || (( summary_bytes_after - summary_bytes_before != report_bytes )); then
+            write_error "Step summary append was shortened; reconciliation remains UNKNOWN."
             exit 1
           fi
           PUBLISH
