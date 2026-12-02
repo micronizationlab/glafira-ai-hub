@@ -24,6 +24,17 @@ If the required WBS node does not exist, stop and ask the coordinator to registe
 
 - PR-size exceptions require written owner/integrator approval **before implementation begins**. A file-count-only exception permits 6–10 files only for a coherent change of <=200 changed lines, with rationale and exact file list. A 201–300-line change requires a separate prior written line-count approval. If a 201–300-line change also touches 6–10 files, both exceptions and both rationales/file list are required. More than 300 changed lines or more than 10 files must be split.
 
+## Mandatory 11-direction cycle coverage
+
+Every coordinator cycle covers all ten registered product workstreams plus Workstream 11 Helpers; a single PR must not consume the cycle while independent directions have safe work available. For each direction:
+
+1. Inspect its highest-priority existing issue, PR, branch, review and exact-head validation evidence.
+2. If a concrete defect is actionable, correct it in the existing owned branch, add the smallest regression test and verify the corrected SHA.
+3. If no actionable test/fix exists, advance that direction's already-authorized DESIGN deliverable; do not invent a feature or create a replacement PR.
+4. If blocked, record the exact dependency/owner/environment blocker, supporting evidence and next unblock action. A blocker is not permission to silently omit the direction.
+
+A status-only scan does not count as substantive work. Report each direction's concrete change, verification, design advancement or evidenced blocker. Preserve owner priority order, exclusive file ownership, dependency gates and explicit merge approval.
+
 ## Mandatory repair-on-discovery rule
 
 Every participant with write authority must follow `docs/GLAFIRA_CODEX.md`: correct every safely actionable defect in the same cycle, batch related defects into one repair register/implementation, and leave only a repair report with committed changes and evidence. Finding-only comments, repeated cosmetic fixes and test-only activity are not acceptable cycle outcomes.
