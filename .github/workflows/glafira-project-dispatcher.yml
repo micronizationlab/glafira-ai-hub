@@ -1779,13 +1779,11 @@ jobs:
           if CALL_LOG="$tmp/empty-graphql.calls" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/empty-graphql.stdout" 2>"$tmp/empty-graphql.err"; then
             echo "empty successful GraphQL response was incorrectly accepted" >&2; exit 1
           else
-            [[ "$?" -eq 2 ]]
+            [[ "$?" -eq 1 ]]
           fi
           [[ ! -s "$tmp/empty-graphql.stdout" ]]
-          [[ "$(cat "$tmp/empty-graphql.calls")" == 
-          if grep -Fq "unexpected-rest" "$tmp/empty-graphql.calls"; then
-            echo "empty-response fixture unexpectedly called REST" >&2; exit 1
-          fi
+          [[ "$(cat "$tmp/empty-graphql.calls")" == "graphql" ]]
+          grep -Fq "GraphQL response validation failed (jq exit 1)" "$tmp/empty-graphql.err"
 
           # Valid empty inventories are accepted; malformed nodes shapes are rejected.
           cat > "$tmp/fake-bin/gh" <<'GH_EMPTY_NODES'
