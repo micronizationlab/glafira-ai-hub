@@ -6,6 +6,8 @@ At the start of every session, follow `docs/engineering/ELEVENTH_WORKSTREAM_PR_I
 
 **Mandatory repair rule:** all Copilot agents and other helpers with write authority must follow [`docs/GLAFIRA_CODEX.md`](docs/GLAFIRA_CODEX.md). When a defect is found, batch related defects, fix them immediately in the same cycle, add regression coverage, and leave one repair report. Respect an explicit owner instruction to pause checks: continue source/test corrections without running tests or CI until checks are re-authorized, and label validation PENDING rather than implying success. Do not submit finding-only reviews or repeat cosmetic fixes. Read-only reviewers hand one deduplicated repair register to the named implementer.
 
+**Mandatory 11-direction coverage:** each coordinator cycle must make substantive progress in all ten registered product workstreams and Workstream 11 Helpers. For each direction, fix an actionable defect in its existing branch and add regression coverage; if no actionable test/fix exists, advance its already-authorized DESIGN deliverable; if blocked, record the exact dependency/blocker, evidence and next unblock action. A status-only scan is not progress. Do not let one PR monopolize the cycle while independent directions have safe work, and do not create replacement/new PRs in test-fix mode.
+
 ## Mandatory first-session startup — read before accepting any assignment
 
 Every newly joining AI helper, coding agent or collaborator must begin with the following sequence on its first visit to this repository, before implementing its assigned subproject:
