@@ -91,6 +91,18 @@ fun updateProjects(context: Context, transform: (List<Project>) -> List<Project>
     projectStore(context.filesDir).update(::defaultProjects) { transform(it).ifEmpty { defaultProjects() } }
 
 
+internal data class ProjectCatalogSelection(val selected: Project, val projects: List<Project>)
+
+/**
+ * Commits project creation/selection and reads its resulting catalog under one maintenance lease.
+ * This prevents a second lock acquisition timeout from hiding an already-committed project.
+ */
+internal fun createOrSelectProjectWithCatalog(context: Context, name: String): ProjectCatalogSelection =
+    GlafiraFileMaintenance.withExclusive {
+        val selected = createOrSelectProject(context, name)
+        ProjectCatalogSelection(selected, loadProjects(context))
+    }
+
 /**
  * Creates a workspace only when its normalized display name is not already in use.
  * Returning the existing stable-ID workspace prevents a user-created duplicate of
