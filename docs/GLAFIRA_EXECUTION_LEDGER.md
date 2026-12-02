@@ -909,3 +909,13 @@ A subsequent independent review against head `edc6edf4692eda8de2e30db40c5faad24c
 | `WBS-2026-11-27-GLAFIRA-S000-W06-RESERVED-IN-PROGRESS-003` | `W06-768-1.7.2.1.1.1.1` | `GLAFIRA-S000-W06` | `1.7.2.1.1.1` | `1.7.2.1.1.1.1` | `#768` | workflow, Dispatcher contract, shared project context, W06 ledger sub-scope |
 
 The supplement assigns the stable reservation key to the already-recorded immutable events; it does not rewrite their original text or sequence.
+
+### W06 Dispatcher diagnostics follow-up — PR #824 — 2026-12-02
+
+- GraphQL projection now emits an empty check rollup when a PR has no queried head Commit or when the returned commit OID does not equal the PR head OID. The two-page fetch fixture now models a null headRef.target and asserts that no unqueried PR-level rollup is projected.
+- Actions-history validation is performed once and its result is reused for all rendered PR rows. A jq parse/execution failure now aborts rendering instead of silently replacing the workflow-ID/path index with an empty map. Added a jq exit-42 regression fixture.
+- Workflow path normalization removes only the @refs/... suffix, preserving @ characters in actual workflow filenames. Renderer fixtures cover a mixed direct-path/workflow-ID duplicate and distinct check@linux.yml / check@windows.yml paths.
+- Boundary-response jq failures now preserve the original jq exit status and diagnostic instead of being mislabeled as a schema mismatch. Added an injected exit-42 fixture.
+- Snapshot reconciliation rejects a bare - previous-snapshot marker, invokes the comparator with ./<basename> so a valid destination named - remains a file path, and uses physical cd -P resolution for symlink-plus-.. parents. Added comparator guards for both stdin-marker argument positions, a readable file named -, a dash destination, and a symlink-parent destination.
+- Focused local jq checks passed for workflow-path suffix normalization, null-head rollup suppression, and valid/invalid Actions-history JSON type probes. The complete embedded Dispatcher workflow fixture suite and exact-head GitHub Actions checks have not yet been run; no full-suite pass is claimed.
+- Implementation/test commits: 27dfedf1b298dd8d56ff6aeb7c0e16474ef5941d, b752a2b0967d0fb6d76e1051fbc7b0dbe59d093c, 0daac3e8026f20db666710a21d84ad67f6f2ba3a, b82d3756f8d355ebb9fc059541b49dc74e18554e, 08b0daf3ff9132c635be2ad716c17af49602ef0b, c1283809c28094f1cda315422180a49667992c45, b00091be6ce1eb602fb3e00dbcb343a614475f52.
