@@ -890,7 +890,7 @@ jobs:
             if [[ "$*" == *"object(oid:"* ]]; then
               jq -n '{data:{repository:{object:{oid:"over-checks",statusCheckRollup:{contexts:{pageInfo:{hasNextPage:false,endCursor:null},nodes:[range(0;101) as $i | {__typename:"CheckRun",databaseId:($i+1),name:("check-"+($i|tostring)),status:"COMPLETED",conclusion:"SUCCESS",detailsUrl:""}]}}}}}}'
             else
-              printf '%s\\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":101,"state":"OPEN","title":"oversized checks","headRefName":"checks","headRefOid":"over-checks","baseRefOid":"over-base","isDraft":false,"url":"https://example.test/101"}]}}}}'
+              printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":101,"state":"OPEN","title":"oversized checks","headRefName":"checks","headRefOid":"over-checks","baseRefOid":"over-base","isDraft":false,"url":"https://example.test/101"}]}}}}'
             fi
             exit 0
           fi
@@ -917,7 +917,7 @@ jobs:
           cat > "$tmp/fake-bin/gh" <<'GH'
           #!/usr/bin/env bash
           set -euo pipefail
-          cursor="$(head -c 5000 /dev/zero | tr '\\0' x)"
+          cursor="$(head -c 5000 /dev/zero | tr '\0' x)"
           printf '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"%s"},"nodes":[{"number":102,"state":"OPEN","title":"oversized PR cursor","headRefName":"cursor","headRefOid":"cursor-head","baseRefOid":"cursor-base","isDraft":false,"url":"https://example.test/102"}]}}}}\\n' "$cursor"
           GH
           chmod +x "$tmp/fake-bin/gh"
@@ -931,11 +931,11 @@ jobs:
           cat > "$tmp/fake-bin/gh" <<'GH'
           #!/usr/bin/env bash
           set -euo pipefail
-          cursor="$(head -c 5000 /dev/zero | tr '\\0' x)"
+          cursor="$(head -c 5000 /dev/zero | tr '\0' x)"
           if [[ "$*" == *"object(oid:"* ]]; then
             printf '{"data":{"repository":{"object":{"oid":"status-cursor-head","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":true,"endCursor":"%s"},"nodes":[{"__typename":"CheckRun","databaseId":1,"name":"check","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":""}]}}}}}}\\n' "$cursor"
           else
-            printf '%s\\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":103,"state":"OPEN","title":"oversized check cursor","headRefName":"check-cursor","headRefOid":"status-cursor-head","baseRefOid":"check-base","isDraft":false,"url":"https://example.test/103"}]}}}}'
+            printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":103,"state":"OPEN","title":"oversized check cursor","headRefName":"check-cursor","headRefOid":"status-cursor-head","baseRefOid":"check-base","isDraft":false,"url":"https://example.test/103"}]}}}}'
           fi
           GH
           chmod +x "$tmp/fake-bin/gh"
