@@ -423,7 +423,7 @@ PUBLISH
             # Read a bounded prefix, redact even truncated credential values, then cap output.
             head -c 8192 "$source" 2>/dev/null |
               tr '\n' ' ' |
-              sed -E 's/(gh[pousr]_[A-Za-z0-9_-]*|github_pat_[A-Za-z0-9_-]*|[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+[^[:space:]]*)/[REDACTED]/g' |
+              sed -E 's/(gh[pousr]_[A-Za-z0-9_-]*|github_pat_[A-Za-z0-9_-]*|[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+[A-Za-z0-9._~+\/-]+=*)/[REDACTED]/g' |
               cut -c1-"$limit" || true
           }
           # One bounded GraphQL request only. If more than 100 open PRs exist,
