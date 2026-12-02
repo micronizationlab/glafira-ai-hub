@@ -123,20 +123,31 @@ jobs:
                     .statusCheckRollup == null
                     or (
                       (.statusCheckRollup | type) == "object"
-                      and (.statusCheckRollup.contexts | type) == "object"
-                      and (.statusCheckRollup.contexts.nodes | type) == "array"
-                      and all(.statusCheckRollup.contexts.nodes[]; type == "object")
+                      and (
+                        .statusCheckRollup.contexts == null
+                        or (
+                          (.statusCheckRollup.contexts | type) == "object"
+                          and (
+                            .statusCheckRollup.contexts.nodes == null
+                            or (
+                              (.statusCheckRollup.contexts.nodes | type) == "array"
+                              and all(.statusCheckRollup.contexts.nodes[]; type == "object")
+                            )
+                          )
+                        )
+                      )
                     )
                   )
                 )
               )
             ' >/dev/null 2>&"$graphql_validation_fd" <<< "$pages"; then
-              if projected_prs="$(jq -s '[
+              projection_file="$tmp/projected-prs-$attempt.json"
+              if jq -s '[
                 .[].data.repository.pullRequests.nodes[] |
                 {
                   number, title, headRefName, headRefOid, baseRefOid, isDraft, url,
                   statusCheckRollup: [
-                    .statusCheckRollup.contexts.nodes[]? |
+                    (.statusCheckRollup.contexts.nodes // [])[] |
                     {
                       name: (.name // .context // "check"),
                       status: (.status // .state // "unknown"),
@@ -145,9 +156,9 @@ jobs:
                     }
                   ]
                 }
-              ]' 2>&"$graphql_validation_fd" <<< "$pages")"; then
+              ]' > "$projection_file" 2>&"$graphql_validation_fd" <<< "$pages"; then
                 exec {graphql_validation_fd}>&-
-                printf '%s\n' "$projected_prs"
+                cat "$projection_file"
                 exit 0
               else
                 validation_status=$?
@@ -443,12 +454,42 @@ jobs:
           [[ "$(cat "$tmp/invalid-row.calls")" == "api graphql --paginate -f query="* ]]
           grep -Fq "GraphQL response validation failed (jq exit 1)" "$tmp/invalid-row.err"
 
+          # A positive fractional number must fail the integer predicate independently
+          # of the positivity predicate.
+          cat > "$tmp/fake-bin/gh" <<'GH_FRACTIONAL_ROW'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          printf '%s\n' "$*" >> "${CALL_LOG:?CALL_LOG must be set for malformed-response fixtures}"
+          printf '%s\n' '{"data":{"repository":{"pullRequests":{"nodes":[{"number":1.5}]}}}}'
+          GH_FRACTIONAL_ROW
+          chmod +x "$tmp/fake-bin/gh"
+          : > "$tmp/fractional-row.calls"
+          if CALL_LOG="$tmp/fractional-row.calls" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/fractional-row.stdout" 2>"$tmp/fractional-row.err"; then
+            echo "positive fractional GraphQL PR number was incorrectly accepted" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          [[ ! -s "$tmp/fractional-row.stdout" ]]
+          [[ "$(cat "$tmp/fractional-row.calls")" == "api graphql --paginate -f query="* ]]
+          grep -Fq "GraphQL response validation failed (jq exit 1)" "$tmp/fractional-row.err"
+
+          # Null check-context collections normalize to empty arrays; malformed non-null
+          # collections still fail the schema validator.
+          cat > "$tmp/fake-bin/gh" <<'GH_NULL_CHECK_CONTEXTS'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          printf '%s\n' '{"data":{"repository":{"pullRequests":{"nodes":[{"number":42,"statusCheckRollup":{"contexts":null}},{"number":43,"statusCheckRollup":{"contexts":{"nodes":null}}}]}}}}'
+          GH_NULL_CHECK_CONTEXTS
+          chmod +x "$tmp/fake-bin/gh"
+          null_contexts="$(PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub)"
+          jq -e 'length == 2 and .[0].statusCheckRollup == [] and .[1].statusCheckRollup == []' <<< "$null_contexts" >/dev/null
+
           # Malformed nested check data is rejected through the same sanitized diagnostic path.
           cat > "$tmp/fake-bin/gh" <<'GH_INVALID_ROLLUP'
           #!/usr/bin/env bash
           set -euo pipefail
           printf '%s\n' "$*" >> "${CALL_LOG:?CALL_LOG must be set for malformed-response fixtures}"
-          printf '%s\n' '{"data":{"repository":{"pullRequests":{"nodes":[{"number":1,"statusCheckRollup":"invalid"}]}}}}'
+          printf '%s\n' '{"data":{"repository":{"pullRequests":{"nodes":[{"number":1,"statusCheckRollup":{"contexts":{"nodes":{}}}}]}}}}'
           GH_INVALID_ROLLUP
           chmod +x "$tmp/fake-bin/gh"
           : > "$tmp/invalid-rollup.calls"
