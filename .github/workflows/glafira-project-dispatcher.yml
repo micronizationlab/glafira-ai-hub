@@ -1253,6 +1253,33 @@ jobs:
           # An exported gh shell function would override PATH-based fake executables in child Bash processes.
           unset -f gh 2>/dev/null || true
           trap 'status=$?; failed_command="$(printf "%s" "$BASH_COMMAND" | sed -E "s/(gh[pousr]_[A-Za-z0-9_-]{10,}|github_pat_[A-Za-z0-9_-]{10,}|[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+[^[:space:]]+)/[REDACTED]/g")"; printf "dispatcher renderer fixture failed (exit %s): %s\n" "$status" "$failed_command" >&2' ERR
+          print_probe_diagnostic() {
+            local diagnostic_file="$1"
+            if [[ -r "$diagnostic_file" ]]; then
+              sed -n '1,20p' "$diagnostic_file" >&2 || true
+            fi
+          }
+          assert_probe_diagnostic() {
+            local diagnostic_file="$1"
+            local expected="$2"
+            if ! grep -Fq -- "$expected" "$diagnostic_file"; then
+              echo "missing expected probe diagnostic: $expected" >&2
+              print_probe_diagnostic "$diagnostic_file"
+              exit 1
+            fi
+          }
+          run_probe() {
+            local label="$1"
+            local command="$2"
+            local probe_script
+            probe_script='
+          label="$1"
+          trap '\''status=$?; failed_command="$BASH_COMMAND"; printf "Probe %s\nProbe command failed (exit %s): %s\nProbe returned exit %s\n" "$label" "$status" "$failed_command" "$status" >&2; exit "$status"'\'' ERR
+          shopt -s inherit_errexit
+          eval "$2"
+          '
+            bash -Eeuo pipefail -c "$probe_script" _ "$label" "$command"
+          }
           renderer="$RUNNER_TEMP/render-dispatcher-status.sh"
           fetch_prs="$RUNNER_TEMP/fetch-open-prs.sh"
           fetch_runs="$RUNNER_TEMP/fetch-workflow-runs.sh"
