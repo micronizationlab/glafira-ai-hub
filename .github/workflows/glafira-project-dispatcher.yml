@@ -1224,8 +1224,12 @@ jobs:
           fi
           printf '%s\n' '{"total_count":1,"workflow_runs":[{"head_sha":"rate-limit-head","name":"CI","path":".github/workflows/ci.yml","workflow_id":19,"display_title":"reset-header fixture","status":"completed","conclusion":"success","created_at":"2026-12-02T00:00:00Z","html_url":"https://example.test/run/reset-header","pull_requests":[{"number":7009,"base":{"sha":"rate-limit-base"}}]}]}'
           GH_RESET
-          chmod +x "$tmp/fake-bin/date" "$tmp/fake-bin/gh"
-          DISPATCHER_RESET_COUNTER="$tmp/reset-count" DISPATCHER_RETRY_AFTER_SLEEP_LOG="$tmp/reset-sleeps" PATH="$tmp/fake-bin:$PATH" \
+          cat > "$tmp/fake-bin/sleep" <<'SLEEP_RESET'
+          #!/usr/bin/env bash
+          printf '%s\\n' "$1" >> "$DISPATCHER_RESET_SLEEP_LOG"
+          SLEEP_RESET
+          chmod +x "$tmp/fake-bin/date" "$tmp/fake-bin/gh" "$tmp/fake-bin/sleep"
+          DISPATCHER_RESET_COUNTER="$tmp/reset-count" DISPATCHER_RESET_SLEEP_LOG="$tmp/reset-sleeps" PATH="$tmp/fake-bin:$PATH" \
             bash "$fetch_runs" micronizationlab/glafira-ai-hub "$tmp/rate-limit-prs.json" > "$tmp/reset-runs.json"
           [[ "$(cat "$tmp/reset-count")" -eq 2 ]]
           [[ "$(cat "$tmp/reset-sleeps")" == "10" ]]
@@ -1240,7 +1244,7 @@ jobs:
           exit 1
           GH_RESET_TOO_FAR
           chmod +x "$tmp/fake-bin/gh"
-          if DISPATCHER_RESET_COUNTER="$tmp/reset-too-far-count" DISPATCHER_RETRY_AFTER_SLEEP_LOG="$tmp/reset-too-far-sleeps" PATH="$tmp/fake-bin:$PATH" \
+          if DISPATCHER_RESET_COUNTER="$tmp/reset-too-far-count" DISPATCHER_RESET_SLEEP_LOG="$tmp/reset-too-far-sleeps" PATH="$tmp/fake-bin:$PATH" \
             bash "$fetch_runs" micronizationlab/glafira-ai-hub "$tmp/rate-limit-prs.json" > "$tmp/reset-too-far-runs.json" 2> "$tmp/reset-too-far-error.log"; then
             echo "long X-RateLimit-Reset window was incorrectly accepted" >&2; exit 1
           fi
@@ -1262,7 +1266,7 @@ jobs:
           exit 1
           GH_RESET_BUDGET
           chmod +x "$tmp/fake-bin/gh"
-          if DISPATCHER_RESET_BUDGET_COUNTER="$tmp/reset-budget-count" DISPATCHER_RETRY_AFTER_SLEEP_LOG="$tmp/reset-budget-sleeps" PATH="$tmp/fake-bin:$PATH" \
+          if DISPATCHER_RESET_BUDGET_COUNTER="$tmp/reset-budget-count" DISPATCHER_RESET_SLEEP_LOG="$tmp/reset-budget-sleeps" PATH="$tmp/fake-bin:$PATH" \
             bash "$fetch_runs" micronizationlab/glafira-ai-hub "$tmp/rate-limit-prs.json" > "$tmp/reset-budget-runs.json" 2> "$tmp/reset-budget-error.log"; then
             echo "cumulative API quota wait exceeded the configured budget" >&2; exit 1
           fi
