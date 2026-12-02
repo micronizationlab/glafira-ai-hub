@@ -174,7 +174,9 @@ jobs:
                   and (.data.repository.pullRequests.pageInfo.hasNextPage | type) == "boolean"
                   and (.data.repository.pullRequests.totalCount | type) == "number"
                   and .data.repository.pullRequests.totalCount >= 0
-                  and (.data.repository.pullRequests.totalCount | floor) == .data.repository.pullRequests.totalCount)
+                  and (.data.repository.pullRequests.totalCount | floor) == .data.repository.pullRequests.totalCount
+                  and all(.data.repository.pullRequests.nodes[];
+                    (.number | type) == "number" and .number >= 1 and (.number | floor) == .number))
                 and all(.[0:-1][];
                   .data.repository.pullRequests.pageInfo.hasNextPage == true
                   and (.data.repository.pullRequests.pageInfo.endCursor | type) == "string"
@@ -197,7 +199,6 @@ jobs:
                   | ([$pages[].data.repository.pullRequests.nodes[].number]) as $numbers
                   | all($pages[]; .data.repository.pullRequests.totalCount == $total)
                   and ($node_count == $total)
-                  and all($numbers[]; type == "number" and . >= 1 and . == floor)
                   and (($numbers | unique | length) == $node_count)
                 ' >/dev/null 2>"$count_error" <<< "$pages"; then
                   if jq -s '[
@@ -723,6 +724,26 @@ jobs:
             grep -Fq "GraphQL open-PR response failed schema/completeness validation" "$tmp/bad-total.err"
             [[ "$(cat "$tmp/bad-total.log")" == "scan" ]]
           done
+
+          # A malformed PR node is a schema failure and must not trigger a count retry.
+          cat > "$tmp/fake-bin/gh" <<'GH_BAD_PAGE_NUMBER'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          if [[ "$1" == "api" && "$2" == "graphql" && "$3" == "--paginate" ]]; then
+            echo scan >> "$CALL_LOG"
+            printf '%s\\n' '{"data":{"repository":{"pullRequests":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":"cursor-terminal"},"nodes":[{"number":"1","title":"one","headRefName":"a","headRefOid":"head-a","baseRefOid":"base-a","isDraft":false,"url":"https://example.test/1"}]}}}}'
+            exit 0
+          fi
+          exit 99
+          GH_BAD_PAGE_NUMBER
+          chmod +x "$tmp/fake-bin/gh"
+          : > "$tmp/bad-page-number.log"
+          if bad_page_number="$(CALL_LOG="$tmp/bad-page-number.log" GLAFIRA_GH_BIN="$tmp/fake-bin/gh" env -u 'BASH_FUNC_gh%%' PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub 2>"$tmp/bad-page-number.err")"; then
+            echo "string PR number in a page was incorrectly accepted" >&2; exit 1
+          fi
+          [[ -z "$bad_page_number" ]]
+          grep -Fq "GraphQL open-PR response failed schema/completeness validation" "$tmp/bad-page-number.err"
+          [[ "$(cat "$tmp/bad-page-number.log")" == "scan" ]]
 
           # A malformed boundary number must never confirm a complete inventory.
           cat > "$tmp/fake-bin/gh" <<'GH_BAD_BOUNDARY'
