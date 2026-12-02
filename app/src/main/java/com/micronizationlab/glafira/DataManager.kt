@@ -62,8 +62,9 @@ private object ProjectIdIndex {
     fun publish(directory: File, projects: List<Project>) = synchronized(monitor) {
         val projectsFile = File(directory, "projects.json")
         val deletedFile = File(directory, "deleted_projects.json")
+        val deleted = deletedProjectStore(directory).read { emptySet() }
         directoryPath = directory.absolutePath
-        activeIds = projects.mapTo(linkedSetOf()) { it.id }
+        activeIds = projects.asSequence().filterNot { it.id in deleted }.mapTo(linkedSetOf()) { it.id }
         projectsModified = projectsFile.lastModified()
         projectsLength = projectsFile.length()
         deletedModified = deletedFile.lastModified()
