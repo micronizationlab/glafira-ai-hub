@@ -18,6 +18,17 @@ import java.util.concurrent.atomic.AtomicReference
 
 class GlafiraFileMaintenanceTest {
     @Test
+    fun projectIdIndexExcludesDeletedIdsAndKeepsOtherProjects() {
+        val projects = listOf(
+            Project("active", "Active"),
+            Project("deleted", "Deleted"),
+            Project("built-in", "Built in")
+        )
+
+        assertEquals(setOf("active", "built-in"), activeProjectIds(projects, setOf("deleted")))
+    }
+
+    @Test
     fun projectCatalogGateSerializesMutationThroughUiPublication() = runBlocking {
         val firstEntered = CompletableDeferred<Unit>()
         val releaseFirst = CompletableDeferred<Unit>()
