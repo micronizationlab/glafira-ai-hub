@@ -13,6 +13,7 @@ import java.io.IOException
 import java.io.RandomAccessFile
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.nio.file.NoSuchFileException
 import java.nio.file.StandardCopyOption
 import java.nio.channels.Channels
 import java.nio.channels.FileChannel
@@ -199,8 +200,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                     val fixtureJournal = File(testRoot, "no-backup/glafira-restore-journal")
                     val displacedEvidence = displacedNoBackupEvidence
                     check(displacedEvidence == null ||
-                        (!displacedEvidence.exists() && !Files.isSymbolicLink(displacedEvidence.toPath()))
-                    ) { "Preserving fixture root because displaced rollback evidence was not restored." }
+                        Files.notExists(displacedEvidence.toPath(), LinkOption.NOFOLLOW_LINKS)
+                    ) { "Preserving fixture root because displaced rollback evidence was not proven absent." }
                     check(!installationMarker.exists() && !rollbackJournalDirectoryPresent(fixtureJournal)) {
                         "Preserving fixture root because rollback ownership/recovery evidence remains."
                     }
@@ -882,8 +883,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 }
                 val markerKey = markerAttributes.fileKey()
                     ?: throw IOException("Rollback journal retry-record identity is unavailable.")
-                if (expectedJournalOwnerKey != null && markerKey != expectedJournalOwnerKey) {
-                    throw IOException("Rollback journal retry record was replaced after validation.")
+                if (expectedJournalOwnerKey == null || markerKey != expectedJournalOwnerKey) {
+                    throw IOException("Rollback journal retry record appeared or was replaced after validation.")
                 }
                 removeValidatedJournalEntry(
                     journalDirectory, markerName, markerKey, runId, expectedContents = runId
@@ -1065,6 +1066,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             // An external owner marker alone is not proof that rollback cleanup was
             // validated. Preserve a surviving primary key when its journal is absent.
             if (GlafiraRollbackSnapshotCipher(alias).keyExists()) return@forEach
+            val secondaryAliases = listOf(expected + "_second", expected + "_third")
+            if (secondaryAliases.any { GlafiraRollbackSnapshotCipher(it).keyExists() }) return@forEach
             if (root.exists()) {
                 deleteTreeWithoutFollowingLinks(root.toPath())
                 syncMarkerDirectory(appContext.cacheDir)
@@ -1101,6 +1104,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             if (journalPresent) return@forEach
             // Do not infer permission to delete a Keystore key from a missing journal.
             if (GlafiraRollbackSnapshotCipher(alias).keyExists()) return@forEach
+            val secondaryAliases = listOf(alias + "_second", alias + "_third")
+            if (secondaryAliases.any { GlafiraRollbackSnapshotCipher(it).keyExists() }) return@forEach
             deleteTreeWithoutFollowingLinks(root.toPath())
             syncMarkerDirectory(appContext.cacheDir)
         }
@@ -1166,7 +1171,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             val failure = assertThrows(IllegalStateException::class.java) {
                 runBlocking {
                     withOwnedRollbackKey(
-                        beforeJournalPathValidation = {
+                        beforeJournalDelete = {
                             check(noBackup.renameTo(movedOriginal))
                             originalNoBackupMoved = true
                             check(noBackup.mkdir())
@@ -1195,7 +1200,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 if (movedOriginal.exists() && !noBackup.exists()) {
                     Files.move(movedOriginal.toPath(), noBackup.toPath(), StandardCopyOption.ATOMIC_MOVE)
                 }
-                if (!movedOriginal.exists()) displacedNoBackupEvidence = null
+                if (Files.notExists(movedOriginal.toPath(), LinkOption.NOFOLLOW_LINKS)) displacedNoBackupEvidence = null
             }
             withOwnedRollbackKey { }
             // Preserve a displaced original if restoration failed; it contains owner proof.
@@ -1556,11 +1561,18 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
 
             cleanupOwnedLeftoverRollbackFixture()
 
-            assertFalse("Stale fixture root is reclaimed", root.exists())
+            assertTrue("Stale fixture root is retained while secondary alias keys survive", root.isDirectory)
             assertTrue("Secondary alias key survives without a validated rollback journal", secondCipher.keyExists())
             assertTrue("Third alias key survives without a validated rollback journal", thirdCipher.keyExists())
             assertTrue("Secondary owner marker survives with its key", fixtureKeyOwnerMarker(secondAlias, staleRunId).isFile)
             assertTrue("Third owner marker survives with its key", fixtureKeyOwnerMarker(thirdAlias, staleRunId).isFile)
+
+            secondCipher.deleteKey()
+            thirdCipher.deleteKey()
+            fixtureKeyOwnerMarker(secondAlias, staleRunId).delete()
+            fixtureKeyOwnerMarker(thirdAlias, staleRunId).delete()
+            cleanupOwnedLeftoverRollbackFixture()
+            assertFalse("Stale fixture root is reclaimed after all three aliases are absent", root.exists())
         } finally {
             secondCipher.deleteKey()
             thirdCipher.deleteKey()
