@@ -476,8 +476,8 @@ PUBLISH
                 (.number | type) == "number" and .number > 0
                 and .state == "OPEN"
                 and (.headRefName | type) == "string" and .headRefName != ""
-                and (.headRefOid | type) == "string" and (.headRefOid | test("^[^[:space:]]+$"))
-                and (.baseRefOid | type) == "string" and (.baseRefOid | test("^[^[:space:]]+$"))
+                and (.headRefOid | type) == "string" and (.headRefOid | length) > 0 and (.headRefOid | explode | all(.[]; . >= 33 and . <= 126))
+                and (.baseRefOid | type) == "string" and (.baseRefOid | length) > 0 and (.baseRefOid | explode | all(.[]; . >= 33 and . <= 126))
                 and (.isDraft | type) == "boolean"
               )
               and (([.[0].data.repository.pullRequests.nodes[].number] | length) == ([.[0].data.repository.pullRequests.nodes[].number] | unique | length))
@@ -1273,6 +1273,25 @@ printf '%s\n' "$normalized_pr" >> "$normalized_prs_file"
           [[ ! -s "$tmp/short-normalized.out" ]]
           grep -Fq "normalized PR snapshot row count does not match" "$tmp/short-normalized.err"
           echo "fetcher rejects shortened normalized PR arrays: PASS"
+
+          # A trailing newline in a GraphQL head OID must be rejected before Bash
+          # command substitution can strip it and attach checks to a different value.
+          cat > "$tmp/fake-bin/gh" <<'GH_BAD_HEAD_OID'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          echo request >> "$CALL_LOG"
+          printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":40,"state":"OPEN","title":"malformed head OID","headRefName":"bad","headRefOid":"bad-head\\n","baseRefOid":"bad-base","isDraft":false,"url":"https://example.test/40"}]}}}}'
+          GH_BAD_HEAD_OID
+          chmod +x "$tmp/fake-bin/gh"
+          : > "$tmp/bad-head-oid.calls"
+          if malformed_head_oid="$(CALL_LOG="$tmp/bad-head-oid.calls" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub 2>"$tmp/bad-head-oid.err")"; then
+            echo "GraphQL PR head OID with a trailing newline was accepted" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          [[ -z "$malformed_head_oid" ]]
+          grep -Fq "GraphQL PR page rejected before aggregation" "$tmp/bad-head-oid.err"
+          [[ "$(wc -l < "$tmp/bad-head-oid.calls")" -eq 1 ]]
 
           # A continuation page with no PR rows cannot complete a previously nonempty inventory.
           cat > "$tmp/fake-bin/gh" <<'GH_EMPTY_PR_CONTINUATION'
