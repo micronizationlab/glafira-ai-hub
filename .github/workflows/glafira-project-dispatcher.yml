@@ -3012,7 +3012,7 @@ jobs:
           cat > "$tmp/fake-bin/gh" <<'GH_SECOND_FAIL'
           #!/usr/bin/env bash
           set -euo pipefail
-          if [[ "$1" == "api" && "$2" == "graphql" && "$3" == "-f" ]]; then
+          if [[ "$1" == "api" && "$2" == "--graphql" && "$3" == "graphql" && "$4" == "-f" ]]; then
             count="$(cat "$SCAN_COUNTER")"
             count=$((count + 1))
             printf '%s\n' "$count" > "$SCAN_COUNTER"
@@ -3023,9 +3023,6 @@ jobs:
             cat <<'JSON'
           {"data":{"repository":{"pullRequests":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":"cursor-terminal"},"nodes":[{"number":1,"title":"one","headRefName":"a","headRefOid":"head-one","baseRefOid":"base-one","isDraft":false,"url":"https://example.test/1","statusCheckRollup":{"contexts":{"nodes":[]}}}]}}}}
           JSON
-            exit 0
-          elif [[ "$1" == "api" && "$2" == "graphql" && "$3" == "-f" ]]; then
-            printf '%s\n' '{"data":{"repository":{"pullRequests":{"totalCount":1,"nodes":[{"number":1}]}}}}'
             exit 0
           fi
           exit 99
