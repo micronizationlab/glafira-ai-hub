@@ -1980,7 +1980,7 @@ jobs:
           grep -Fxq rest "$tmp/bearer-punctuation.calls"
           [[ "$(wc -l < "$tmp/bearer-punctuation.calls" | tr -d '[:space:]')" -eq 2 ]]
           grep -Fq 'synthetic REST failure [REDACTED]),' "$tmp/bearer-punctuation.err"
-          grep -Fq 'synthetic GraphQL failure Bearer [REDACTED]),' "$tmp/bearer-punctuation.err"
+          grep -Fq 'synthetic GraphQL failure [REDACTED]),' "$tmp/bearer-punctuation.err"
           if grep -Eq 'github_pat_|syntheticBearerToken123' "$tmp/bearer-punctuation.err"; then
             echo "raw credential reached the transport diagnostic" >&2; exit 1
           fi
