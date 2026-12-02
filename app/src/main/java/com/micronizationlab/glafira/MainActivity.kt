@@ -143,11 +143,20 @@ private fun WorkspaceApp() {
     var showTaskQueue by remember { mutableStateOf(false) }
     var statusRefresh by remember { mutableStateOf(0) }
     val context = LocalContext.current
-    var projects by remember { mutableStateOf(loadProjects(context)) }
-    var currentProject by remember { mutableStateOf(projects.firstOrNull() ?: defaultProjects().first()) }
+    var projects by remember { mutableStateOf(defaultProjects()) }
+    var currentProject by remember { mutableStateOf(defaultProjects().first()) }
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(context) { SoundHelper.init(context) }
+    LaunchedEffect(context) {
+        SoundHelper.init(context)
+        try {
+            val loaded = withContext(Dispatchers.IO) { loadProjects(context) }
+            projects = loaded
+            currentProject = loaded.firstOrNull() ?: defaultProjects().first()
+        } catch (error: Exception) {
+            ToastHelper.short(context, error.message ?: "Не удалось загрузить проекты.")
+        }
+    }
 
     var unlocked by remember {
         mutableStateOf(!isBiometricEnabled(context))
@@ -210,9 +219,16 @@ private fun WorkspaceApp() {
             showSettings -> SettingsScreen(
                 onBack = {
                     showSettings = false
-                    projects = loadProjects(context)
-                    currentProject = projects.firstOrNull { it.id == currentProject.id } ?: projects.first()
-                    statusRefresh++
+                    scope.launch {
+                        try {
+                            val loaded = withContext(Dispatchers.IO) { loadProjects(context) }
+                            projects = loaded
+                            currentProject = loaded.firstOrNull { it.id == currentProject.id } ?: loaded.first()
+                            statusRefresh++
+                        } catch (error: Exception) {
+                            ToastHelper.short(context, error.message ?: "Не удалось обновить проекты.")
+                        }
+                    }
                 },
                 currentProject = currentProject
             )
@@ -223,11 +239,24 @@ private fun WorkspaceApp() {
                 currentProject = currentProject,
                 refreshKey = statusRefresh,
                 onProjectSelect = { currentProject = it },
-                onProjectPickerOpen = { projects = loadProjects(context) },
+                onProjectPickerOpen = {
+                    scope.launch {
+                        try { projects = withContext(Dispatchers.IO) { loadProjects(context) } }
+                        catch (error: Exception) { ToastHelper.short(context, error.message ?: "Не удалось загрузить проекты.") }
+                    }
+                },
                 onProjectAdd = { name ->
-                    val selectedProject = createOrSelectProject(context, name)
-                    projects = loadProjects(context)
-                    currentProject = selectedProject
+                    scope.launch {
+                        try {
+                            val (selectedProject, loaded) = withContext(Dispatchers.IO) {
+                                createOrSelectProject(context, name) to loadProjects(context)
+                            }
+                            projects = loaded
+                            currentProject = selectedProject
+                        } catch (error: Exception) {
+                            ToastHelper.short(context, error.message ?: "Не удалось создать проект.")
+                        }
+                    }
                 },
                 onProjectDelete = { project ->
                     scope.launch {
@@ -252,12 +281,16 @@ private fun WorkspaceApp() {
                 projects = projects,
                 onProjectSelect = { currentProject = it },
                 onProjectAdd = { name ->
-                    try {
-                        val selected = createOrSelectProject(context, name)
-                        projects = loadProjects(context)
-                        currentProject = selected
-                    } catch (error: Exception) {
-                        ToastHelper.short(context, error.message ?: "Не удалось создать проект.")
+                    scope.launch {
+                        try {
+                            val (selected, loaded) = withContext(Dispatchers.IO) {
+                                createOrSelectProject(context, name) to loadProjects(context)
+                            }
+                            projects = loaded
+                            currentProject = selected
+                        } catch (error: Exception) {
+                            ToastHelper.short(context, error.message ?: "Не удалось создать проект.")
+                        }
                     }
                 },
                 onProjectDelete = { project ->
@@ -635,8 +668,32 @@ fun ChatScreen(
     onOpenSettings: () -> Unit = {}
 ) {
     val context = LocalContext.current
-    var inputText by remember("${project.id}_${agent.n}") { mutableStateOf(loadDraft(context, project.id, agent.n)) }
     val historyKey = "${project.id}_${agent.n}"
+    var inputText by remember(historyKey) { mutableStateOf("") }
+    var draftInitialized by remember(historyKey) { mutableStateOf(false) }
+    LaunchedEffect(historyKey) {
+        try {
+            val savedDraft = withContext(Dispatchers.IO) { loadDraft(context, project.id, agent.n) }
+            if (!draftInitialized) inputText = savedDraft
+        } catch (error: Exception) {
+            ToastHelper.short(context, error.message ?: "Не удалось загрузить черновик.")
+        } finally {
+            draftInitialized = true
+        }
+    }
+    LaunchedEffect(historyKey, inputText, draftInitialized) {
+        if (!draftInitialized) return@LaunchedEffect
+        delay(250)
+        try {
+            withContext(Dispatchers.IO.limitedParallelism(1)) {
+                saveDraft(context, project.id, agent.n, inputText)
+            }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            ToastHelper.short(context, error.message ?: "Не удалось сохранить черновик.")
+        }
+    }
     var selectedPhotoUri by remember(historyKey) { mutableStateOf<Uri?>(null) }
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -719,7 +776,6 @@ fun ChatScreen(
             val text = spoken?.firstOrNull().orEmpty()
             if (text.isNotBlank()) {
                 inputText = (inputText + " " + text).trim()
-                saveDraft(context, project.id, agent.n, inputText)
             }
         }
     }
@@ -1189,10 +1245,8 @@ fun ChatScreen(
                     Spacer(Modifier.width(6.dp))
                     TextField(
                         value = inputText,
-                        onValueChange = {
-                            inputText = it
-                            saveDraft(context, project.id, agent.n, it)
-                        },
+                        enabled = draftInitialized,
+                        onValueChange = { inputText = it },
                         placeholder = { Text("Введите сообщение...", color = Tx, fontSize = 12.sp) },
                         modifier = Modifier.weight(1f).padding(end = 6.dp),
                         colors = TextFieldDefaults.colors(focusedContainerColor = Color.White, unfocusedContainerColor = Color.White, focusedTextColor = Color(0xFF202020), unfocusedTextColor = Color(0xFF202020), focusedIndicatorColor = Gr, unfocusedIndicatorColor = Line)
