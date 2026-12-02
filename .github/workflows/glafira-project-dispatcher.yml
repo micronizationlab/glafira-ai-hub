@@ -1231,6 +1231,9 @@ jobs:
             esac
           else
             echo "ERROR: Dispatcher reconciliation failed; diagnostic file: $reconciliation_error" >&2
+            if [[ -s "$reconciliation_error" ]]; then
+              cat "$reconciliation_error" >&2
+            fi
             bash "$RUNNER_TEMP/write-reconciliation-failure-summary.sh" "$summary_file" "$reconciliation_error"
             exit 1
           fi
