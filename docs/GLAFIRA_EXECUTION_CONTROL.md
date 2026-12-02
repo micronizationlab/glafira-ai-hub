@@ -231,3 +231,5 @@ This section is the controlling clarification wherever earlier wording in this f
 - Missing exact PR/head/base matches are explicitly scoped to the newest 1,000 Actions runs, rather than implying a repository-wide absence. Implementation and fixture expectation update: `c77b5fe41ffbd477b6cd61f5f8d778ffb7fd43a5`.
 - Focused local jq 1.7 schema checks passed. The embedded GitHub Actions workflow fixtures have not yet run on the current PR head; no exact-head CI pass is claimed.
 - These notes stay in this already-approved changed path. The execution-ledger file was restored to the PR base to avoid silently expanding the approved five-file set.
+
+- Follow-up compatibility check: the REST workflow-run schema accepts all documented run states (`queued`, `in_progress`, `completed`, `waiting`, `requested`, `pending`) rather than rejecting valid waiting/requested/pending runs. Implementation: `5644cbd1e26b0c89cc2d94a107bf4d7d1246a638`; regression fixture: `c8a8892845afc3f233046db7c9b24b104b1d40c4`. Focused jq 1.7 validation including `waiting` passed locally; full workflow remains unrun.
