@@ -618,11 +618,13 @@ jobs:
             exit 2
           fi
           echo "WARN: GraphQL PR inventory unavailable or incomplete; using validated REST fallback." >&2
-          rest_page_count="$(jq -r 'if type == "array" and length == 1 and (.[0] | type) == "array" then 1 elif type == "array" and all(.[]; type == "array") then length else 0 end' <<< "$rest_pages")"
-          if [[ "$rest_page_count" -gt 1 ]]; then
-            echo "UNKNOWN: REST offset pagination returned multiple pages; concurrent PR closures can shift page boundaries, so completeness cannot be proven." >&2
+          rest_page_count="$(jq -r 'if type == "array" and length > 0 and all(.[]; type == "array") then length else 0 end' <<< "$rest_pages")"
+          if [[ "$rest_page_count" -lt 1 ]]; then
+            echo "ERROR: REST pagination did not return a non-empty array of page arrays." >&2
             exit 2
           fi
+          # Multi-page REST is a candidate snapshot, not proof by itself. The caller's
+          # reconciliation loop must obtain an identical complete snapshot before publishing it.
           if [[ -s "$graphql_stderr" ]]; then
             echo "WARN: GraphQL request detail: $(redact_diagnostic "$graphql_stderr" 250)" >&2
           fi
@@ -3737,16 +3739,22 @@ jobs:
           grep -Fq '"recordType":"string"' "$tmp/rest-string-record.err"
           echo "REST malformed record/base diagnostics preserve per-field types: PASS"
            printf '%s\n' '[{"number":7001,"state":"open","head":{"sha":"h1"},"base":{"ref":"main","sha":"b1"},"draft":false}]' '[{"number":7001,"state":"open","head":{"sha":"h1"},"base":{"ref":"main","sha":"b1"},"draft":false}]' > "$tmp/rest-duplicate.jsonl"
-          # Multiple valid REST pages are not a completeness proof: offset pagination can shift.
-          printf '%s\n' '[{"number":7010,"state":"open","head":{"sha":"h10"},"base":{"ref":"main","sha":"b10"},"draft":false}]' '[{"number":7011,"state":"open","head":{"sha":"h11"},"base":{"ref":"main","sha":"b11"},"draft":false}]' > "$tmp/rest-two-pages.jsonl"
-          if DISPATCHER_GRAPHQL_EXIT=42 DISPATCHER_GRAPHQL_FIXTURE="$tmp/graphql-complete.jsonl" DISPATCHER_REST_RAW=1 DISPATCHER_REST_FIXTURE="$tmp/rest-two-pages.jsonl" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/rest-two-pages.stdout" 2>"$tmp/rest-two-pages.stderr"; then
-            echo "multi-page offset REST inventory was incorrectly accepted as complete" >&2; exit 1
-          else
-            [[ "$?" -eq 2 ]]
-          fi
-          grep -Fq 'REST offset pagination returned multiple pages' "$tmp/rest-two-pages.stderr"
-          [[ ! -s "$tmp/rest-two-pages.stdout" ]]
-          echo "dispatcher rejects multi-page REST inventory without a stable snapshot: PASS"
+          # Multi-page REST is allowed as a candidate only when the next full snapshot matches.
+          printf '%s\n' '[[{"number":7010,"state":"open","title":"ten","head":{"ref":"ten","sha":"h10"},"base":{"ref":"main","sha":"b10"},"draft":false,"html_url":"https://example.test/7010"}],[{"number":7011,"state":"open","title":"eleven","head":{"ref":"eleven","sha":"h11"},"base":{"ref":"main","sha":"b11"},"draft":false,"html_url":"https://example.test/7011"}]]' > "$tmp/rest-two-pages.jsonl"
+          two_pages_inventory="$(DISPATCHER_GRAPHQL_EXIT=42 DISPATCHER_GRAPHQL_FIXTURE="$tmp/graphql-complete.jsonl" DISPATCHER_REST_RAW=1 DISPATCHER_REST_FIXTURE="$tmp/rest-two-pages.jsonl" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub)"
+          jq -e 'length == 2 and .[0].number == 7010 and .[1].number == 7011' <<< "$two_pages_inventory" >/dev/null
+          printf '%s\n' "$two_pages_inventory" > "$tmp/rest-two-pages-initial.json"
+          cat > "$tmp/fetch-stable-rest.sh" <<'FETCH_STABLE_REST'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          printf '%s\n' "$1" >> "$FETCH_CALL_LOG"
+          DISPATCHER_GRAPHQL_EXIT=42 DISPATCHER_GRAPHQL_FIXTURE="$GRAPHQL_FIXTURE" DISPATCHER_REST_RAW=1 DISPATCHER_REST_FIXTURE="$REST_FIXTURE" PATH="$FAKE_BIN:$PATH" bash "$FETCH_SCRIPT" "$1"
+          FETCH_STABLE_REST
+          chmod +x "$tmp/fetch-stable-rest.sh"
+          : > "$tmp/stable-rest-fetches.log"
+          stable_rest_result="$(FETCH_CALL_LOG="$tmp/stable-rest-fetches.log" GRAPHQL_FIXTURE="$tmp/graphql-complete.jsonl" REST_FIXTURE="$tmp/rest-two-pages.jsonl" FAKE_BIN="$tmp/fake-bin" FETCH_SCRIPT="$fetch_prs" bash "$reconcile" "$tmp/rest-two-pages-initial.json" "$tmp/rest-two-pages-latest.json" "$tmp/fetch-stable-rest.sh" "$comparator" micronizationlab/glafira-ai-hub)"
+          [[ "$stable_rest_result" == "UNCHANGED" && "$(wc -l < "$tmp/stable-rest-fetches.log")" -eq 1 ]]
+          echo "dispatcher accepts multi-page REST only after an identical reconciliation snapshot: PASS"
 
           echo "REST malformed-record test: duplicate page IDs"
            if DISPATCHER_GRAPHQL_EXIT=42 DISPATCHER_GRAPHQL_FIXTURE="$tmp/graphql-complete.jsonl" DISPATCHER_REST_FIXTURE="$tmp/rest-duplicate.jsonl" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub; then
