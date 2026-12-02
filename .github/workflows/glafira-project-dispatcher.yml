@@ -2199,7 +2199,7 @@ jobs:
           grep -Fq 'Current identity is UNKNOWN' "$tmp/oversized-reconciliation-summary.md"
           echo "dispatcher primary REST diagnostic remains visible and bounded: PASS"
 
-          # PR inventory GraphQL 403s are retried before falling back or declaring UNKNOWN.
+          # GraphQL rate-limit error payloads are retried before fallback or UNKNOWN.
           mkdir -p "$tmp/inventory-retry-bin"
           cat > "$tmp/inventory-retry-bin/sleep" <<'SLEEP_INVENTORY_RETRY'
           #!/usr/bin/env bash
@@ -2214,8 +2214,8 @@ jobs:
           count=$((count + 1))
           printf '%s' "$count" > "$DISPATCHER_INVENTORY_GRAPHQL_COUNTER"
           if [[ "$count" -eq 1 ]]; then
-            echo "gh: API rate limit exceeded for installation (HTTP 403)" >&2
-            exit 1
+            printf '%s\n' '{"errors":[{"type":"RATE_LIMITED","message":"API rate limit exceeded for installation"}]}'
+            exit 0
           fi
           cat "$DISPATCHER_GRAPHQL_FIXTURE"
           GH_GRAPHQL_RATE_RETRY
