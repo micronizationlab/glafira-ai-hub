@@ -1374,8 +1374,22 @@ jobs:
           #!/usr/bin/env bash
           set -euo pipefail
           repo="${GH_REPO:?GH_REPO is required}"
-          summary_file="$report_file"
+          runner_temp="${RUNNER_TEMP:?RUNNER_TEMP is required}"
+          summary_file="$runner_temp/glafira-project-dispatcher-report.md"
+          step_summary="${GITHUB_STEP_SUMMARY:?GITHUB_STEP_SUMMARY is required}"
           : > "$summary_file"
+          publish_step_summary() {
+            [[ -f "$summary_file" ]] || return 0
+            local summary_bytes
+            summary_bytes="$(wc -c < "$summary_file" | tr -d '[:space:]')" || return 1
+            [[ "$summary_bytes" =~ ^[0-9]+$ ]] || return 1
+            if (( summary_bytes <= 900000 )); then
+              cat "$summary_file" >> "$step_summary"
+            else
+              head -c 899500 "$summary_file" >> "$step_summary"
+              printf '\\n\\n[Dispatcher report truncated in Step Summary; the complete report is available as the workflow artifact.]\\n' >> "$step_summary"
+            fi
+          }
           runner_temp="${RUNNER_TEMP:?RUNNER_TEMP is required}"
           fetch_script="$runner_temp/fetch-open-prs.sh"
           runs_fetch_script="$runner_temp/fetch-workflow-runs.sh"
@@ -1390,7 +1404,14 @@ jobs:
           initial_error="$(mktemp "$runner_temp/dispatcher-initial-error.XXXXXX")"
           reconciliation_error="$(mktemp "$runner_temp/dispatcher-reconciliation-error.XXXXXX")"
           count_file="$(mktemp "$runner_temp/dispatcher-initial-count.XXXXXX")"
-          trap 'rm -f "$initial_file" "$latest_file" "$runs_file" "$initial_error" "$reconciliation_error" "$count_file"' EXIT
+          cleanup_dispatcher() {
+            local status=$?
+            trap - EXIT
+            publish_step_summary || echo "WARNING: could not publish Dispatcher Step Summary." >&2
+            rm -f "$initial_file" "$latest_file" "$runs_file" "$initial_error" "$reconciliation_error" "$count_file"
+            return "$status"
+          }
+          trap cleanup_dispatcher EXIT
 
           if ! bash "$fetch_script" "$repo" > "$initial_file" 2>"$initial_error"; then
             diagnostic="$(head -c 700 "$initial_error" 2>/dev/null | tr '\n' ' ' || true)"
@@ -3397,13 +3418,15 @@ jobs:
           printf 'first diagnostic\nsecond diagnostic\n' > "$tmp/reconciliation-failure.txt"
           : > "$tmp/reconciliation-failure-summary.md"
           bash "$RUNNER_TEMP/write-reconciliation-failure-summary.sh" "$tmp/reconciliation-failure-summary.md" "$tmp/reconciliation-failure.txt"
-          grep -Fq 'Reason: first diagnostic second diagnostic ' "$tmp/reconciliation-failure-summary.md"
+          grep -Fq 'Reason: Second PR inventory fetch or exact PR/head/base comparison failed.' "$tmp/reconciliation-failure-summary.md"
+          grep -Fq 'Diagnostic: first diagnostic second diagnostic ' "$tmp/reconciliation-failure-summary.md"
           if grep -Fq 'first diagnosticnsecond' "$tmp/reconciliation-failure-summary.md"; then echo "failure summary joined diagnostic lines incorrectly" >&2; exit 1; fi
           echo "dispatcher reconciliation failure summary normalizes diagnostic newlines: PASS"
           mkdir "$tmp/diagnostic-read-is-directory"
           : > "$tmp/diagnostic-read-failure-summary.md"
           bash "$RUNNER_TEMP/write-reconciliation-failure-summary.sh" "$tmp/diagnostic-read-failure-summary.md" "$tmp/diagnostic-read-is-directory"
-          grep -Fq 'Reason: PR inventory reconciliation failed; diagnostic content could not be read.' "$tmp/diagnostic-read-failure-summary.md"
+          grep -Fq 'Reason: Second PR inventory fetch or exact PR/head/base comparison failed.' "$tmp/diagnostic-read-failure-summary.md"
+          grep -Fq 'Diagnostic: PR inventory reconciliation failed; diagnostic content could not be read.' "$tmp/diagnostic-read-failure-summary.md"
           grep -Fq 'Current identity is UNKNOWN' "$tmp/diagnostic-read-failure-summary.md"
 
           echo "dispatcher production failure-summary route: PASS"
