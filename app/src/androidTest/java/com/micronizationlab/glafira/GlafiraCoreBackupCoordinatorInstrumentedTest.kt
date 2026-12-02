@@ -785,6 +785,30 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                             val journalKey = journalDirectory.getFileAttributeView(BasicFileAttributeView::class.java)
                                 ?.readAttributes()?.fileKey() ?: throw IOException("Opened journal identity is unavailable.")
                             check(journalKey == expectedJournalKey) { "Rollback journal was replaced before its secure handle opened." }
+                            val cleanupPlanTempName = expectedJournal.fileSystem.getPath("cleanup-plan.tmp")
+                            val existingPlanAttributes = try {
+                                journalDirectory.getFileAttributeView(
+                                    cleanupPlanName, BasicFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS
+                                )?.readAttributes() ?: throw IOException("Rollback cleanup-plan attributes are unavailable.")
+                            } catch (_: NoSuchFileException) {
+                                null
+                            }
+                            if (existingPlanAttributes == null) {
+                                val staleTempAttributes = try {
+                                    journalDirectory.getFileAttributeView(
+                                        cleanupPlanTempName, BasicFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS
+                                    )?.readAttributes() ?: throw IOException("Rollback cleanup-plan temporary attributes are unavailable.")
+                                } catch (_: NoSuchFileException) {
+                                    null
+                                }
+                                if (staleTempAttributes != null) {
+                                    check(staleTempAttributes.isRegularFile && !staleTempAttributes.isSymbolicLink) {
+                                        "Refusing to remove a linked or non-file interrupted cleanup-plan temporary."
+                                    }
+                                    journalDirectory.deleteFile(cleanupPlanTempName)
+                                    Os.fsync(journalDirectoryFd)
+                                }
+                            }
                             val entries = journalDirectory.toList().sortedBy { it.fileName.toString() }
                             val allowedNames = setOf(
                                 "restore.pending", "restore.pending.tmp", "restore.committed",
@@ -839,7 +863,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                     }
                                 }
                                 val planChannel = journalDirectory.newByteChannel(
-                                    cleanupPlanName,
+                                    cleanupPlanTempName,
                                     setOf<OpenOption>(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)
                                 )
                                 val planFileChannel = planChannel as? FileChannel
@@ -849,6 +873,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                     while (bytes.hasRemaining()) it.write(bytes)
                                     it.force(true)
                                 }
+                                journalDirectory.move(cleanupPlanTempName, journalDirectory, cleanupPlanName)
                                 Os.fsync(journalDirectoryFd)
                                 val publishedPlan = journalDirectory.getFileAttributeView(
                                     cleanupPlanName, BasicFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS
