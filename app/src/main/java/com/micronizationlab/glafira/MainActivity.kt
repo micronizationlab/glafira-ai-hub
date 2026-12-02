@@ -1724,6 +1724,8 @@ fun ChatScreen(
                                 try {
                                     val cleared = awaitChatStorage(clearFuture)
                                     if (cleared) {
+                                        // Invalidate any older pin-write continuation before publishing the clear.
+                                        pinMutationGeneration++
                                         messages = emptyList()
                                         pinned = emptySet()
                                         showClearConfirm = false
