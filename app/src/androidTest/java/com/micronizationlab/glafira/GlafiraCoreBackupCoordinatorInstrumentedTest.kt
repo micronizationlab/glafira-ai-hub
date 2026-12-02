@@ -405,6 +405,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             // Fault injection runs only after the complete temporary record is synced.
             beforePublish(temporary)
             // createLink is an atomic no-replace publication on the same filesystem.
+            beforePublish(temporary)
             Files.createLink(marker.toPath(), temporary.toPath())
             published = true
             check(temporary.delete()) { "Could not remove temporary rollback owner marker." }
@@ -449,7 +450,12 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
 
     private fun fixtureRootOwnerMarker(root: File): File = File(root, "fixture.owner")
 
-    private fun writeFixtureRootOwnerMarker(runId: String, root: File, alias: String) {
+    private fun writeFixtureRootOwnerMarker(
+        runId: String,
+        root: File,
+        alias: String,
+        beforePublish: (File) -> Unit = {}
+    ) {
         val marker = fixtureRootOwnerMarker(root)
         check(Files.notExists(marker.toPath(), LinkOption.NOFOLLOW_LINKS)) {
             "Fixture root ownership marker already exists."
@@ -620,9 +626,27 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 if (!rootOwner.isFile || Files.isSymbolicLink(rootOwner.toPath()) ||
                     rootOwner.readText(Charsets.UTF_8) != "$runId\n$expectedAlias"
                 ) return@forEach
+                val rollbackDirectory = File(root, "no-backup")
+                val publishedRollbackMarker = File(rollbackDirectory, "glafira-backup-instrumentation-owner")
+                val journal = File(rollbackDirectory, "glafira-restore-journal")
+                if (Files.exists(publishedRollbackMarker.toPath(), LinkOption.NOFOLLOW_LINKS) ||
+                    Files.exists(journal.toPath(), LinkOption.NOFOLLOW_LINKS)
+                ) return@forEach
+                val rollbackTemporaryPattern = Regex(
+                    """\.glafira-backup-instrumentation-owner\.$runId\.([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.tmp"""
+                )
+                val rollbackTemporaries = rollbackDirectory.listFiles { file ->
+                    file.name.startsWith(".glafira-backup-instrumentation-owner.") &&
+                        Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS)
+                }.orEmpty()
+                if (rollbackTemporaries.isNotEmpty()) {
+                    val exactTemporary = rollbackTemporaries.singleOrNull()
+                    if (exactTemporary == null ||
+                        !rollbackTemporaryPattern.matches(exactTemporary.name) ||
+                        exactTemporary.readText(Charsets.UTF_8) != runId
+                    ) return@forEach
+                }
             }
-            val journal = File(root, "no-backup/glafira-restore-journal")
-            if (journal.exists()) return@forEach
             GlafiraRollbackSnapshotCipher(alias).deleteKey()
             if (root.exists()) {
                 deleteTreeWithoutFollowingLinks(root.toPath())
@@ -671,6 +695,11 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                     GlafiraRollbackSnapshotCipher(alias).deleteKey()
                     deleteTreeWithoutFollowingLinks(root.toPath())
                     syncMarkerDirectory(appContext.cacheDir)
+                    val aliasMarker = fixtureKeyOwnerMarker(alias, runId)
+                    if (aliasMarker.isFile && aliasMarker.readText(Charsets.UTF_8) == alias) {
+                        check(aliasMarker.delete()) { "Could not remove alias marker for interrupted fixture root." }
+                        syncMarkerDirectory(ownerDirectory)
+                    }
                 }
                 return@forEach
             }
