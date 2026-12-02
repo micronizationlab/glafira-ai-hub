@@ -432,8 +432,6 @@ jobs:
             ' >/dev/null
           }
           # One file-backed budget is shared across every global and targeted page request.
-          retry_budget_file="$tmp.api-retry-budget"
-          printf '0' > "$retry_budget_file"
           # Installation-level API quotas are shared by concurrent GLAFIRA workflows.
           # Classify from HTTP status/headers and full diagnostics; the clipped excerpt
           # is used only for logs. Exhaustion still fails closed as UNKNOWN.
