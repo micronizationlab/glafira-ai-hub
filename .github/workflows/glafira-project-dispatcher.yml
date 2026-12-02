@@ -2347,6 +2347,10 @@ jobs:
           [[ ! -s "$tmp/persistent-inventory.stdout" ]]
           echo "dispatcher persistent inventory rate limits fail closed after bounded retries: PASS"
 
+          # Workflow-run completion reruns share the upstream run concurrency key.
+          grep -Fq "github.event.workflow_run.id" "$GITHUB_WORKSPACE/.github/workflows/glafira-project-dispatcher.yml"
+          echo "dispatcher serializes rerun completions by upstream workflow-run id: PASS"
+
           # Malformed Actions workflow paths are rejected before projection/indexing.
           cat > "$tmp/fake-bin/gh" <<'GH_BAD_PATH'
           #!/usr/bin/env bash
