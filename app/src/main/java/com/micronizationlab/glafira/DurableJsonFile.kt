@@ -7,7 +7,6 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.nio.channels.FileChannel
 import java.nio.file.StandardOpenOption
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 
@@ -18,15 +17,14 @@ internal class DurableJsonFile<T>(
     private val encode: (T) -> String,
     private val recover: (T) -> T = { it }
 ) {
-    private val lock = locks.getOrPut(file.canonicalPath) { Any() }
     private val backup get() = File(file.path + ".bak")
 
-    fun read(default: () -> T): T = GlafiraFileMaintenance.withExclusive { synchronized(lock) { readLocked(default) } }
-    fun write(value: T) = GlafiraFileMaintenance.withExclusive { synchronized(lock) { writeLocked(value) } }
-    fun update(default: () -> T, transform: (T) -> T): T = GlafiraFileMaintenance.withExclusive { synchronized(lock) {
+    fun read(default: () -> T): T = GlafiraFileMaintenance.withExclusive { readLocked(default) }
+    fun write(value: T) = GlafiraFileMaintenance.withExclusive { writeLocked(value) }
+    fun update(default: () -> T, transform: (T) -> T): T = GlafiraFileMaintenance.withExclusive {
         transform(readLocked(default)).also { writeLocked(it) }
-    } }
-    fun delete() = GlafiraFileMaintenance.withExclusive { synchronized(lock) {
+    }
+    fun delete() = GlafiraFileMaintenance.withExclusive {
         // Both generations must go: otherwise a deliberate clear resurrects old messages.
         val generations = listOf(file, backup, File(file.path + ".tmp"), File(file.path + ".bak.tmp")) + file.parentFile!!.listFiles().orEmpty().filter {
             it.name.startsWith(file.name + ".corrupt-") || it.name.startsWith(file.name + ".bak.corrupt-")
@@ -34,7 +32,7 @@ internal class DurableJsonFile<T>(
         generations.forEach {
             check(!it.exists() || it.delete()) { "Cannot delete ${it.name}" }
         }
-    } }
+    }
 
     private fun readLocked(default: () -> T): T {
         readValid(file)?.let { return it }
@@ -73,7 +71,6 @@ internal class DurableJsonFile<T>(
     }
 
     companion object {
-        private val locks = ConcurrentHashMap<String, Any>()
         private fun atomicWrite(destination: File, text: String) {
             destination.parentFile!!.mkdirs()
             val temporary = File(destination.path + ".tmp")
