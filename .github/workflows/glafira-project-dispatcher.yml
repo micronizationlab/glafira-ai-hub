@@ -411,7 +411,8 @@ jobs:
           [[ "$latest_file" != "-" && -n "$latest_file" ]] ||
             { echo "UNKNOWN: second PR snapshot destination must be a file path." >&2; exit 1; }
           latest_dir_with_sentinel="$(dirname -- "$latest_file"; printf '.')"
-          latest_dir="${latest_dir_with_sentinel%
+          latest_dir="${latest_dir_with_sentinel%$'\x0a'.}"
+          [[ -d "$latest_dir" && ! -L "$latest_dir" ]] ||
             { echo "UNKNOWN: second PR snapshot parent is not a safe directory." >&2; exit 1; }
           [[ ! -e "$latest_file" && ! -L "$latest_file" ]] ||
             { echo "UNKNOWN: cannot create second PR snapshot '$latest_file'; destination already exists or is not a regular new path." >&2; exit 1; }
