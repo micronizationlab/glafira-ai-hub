@@ -413,44 +413,112 @@ jobs:
           cat > "$tmp/fake-bin/gh" <<'GH_OBJECT_NODES'
           #!/usr/bin/env bash
           set -euo pipefail
+          printf '%s\n' "$*" >> "${CALL_LOG:?CALL_LOG must be set for malformed-response fixtures}"
           printf '%s\n' '{"data":{"repository":{"pullRequests":{"nodes":{}}}}}'
           GH_OBJECT_NODES
           chmod +x "$tmp/fake-bin/gh"
-          if PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/object-nodes.stdout" 2>"$tmp/object-nodes.err"; then
+          : > "$tmp/object-nodes.calls"
+          if CALL_LOG="$tmp/object-nodes.calls" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/object-nodes.stdout" 2>"$tmp/object-nodes.err"; then
             echo "non-array GraphQL nodes were incorrectly accepted" >&2; exit 1
           else
             [[ "$?" -eq 1 ]]
           fi
           [[ ! -s "$tmp/object-nodes.stdout" ]]
+          [[ "$(cat "$tmp/object-nodes.calls")" == "api graphql --paginate -f query="* ]]
           # A valid nodes array containing one invalid PR row must fail before stdout.
           cat > "$tmp/fake-bin/gh" <<'GH_INVALID_ROW'
           #!/usr/bin/env bash
           set -euo pipefail
+          printf '%s\n' "$*" >> "${CALL_LOG:?CALL_LOG must be set for malformed-response fixtures}"
           printf '%s\n' '{"data":{"repository":{"pullRequests":{"nodes":[{"number":1},{"number":0}]}}}}'
           GH_INVALID_ROW
           chmod +x "$tmp/fake-bin/gh"
-          if PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/invalid-row.stdout" 2>"$tmp/invalid-row.err"; then
+          : > "$tmp/invalid-row.calls"
+          if CALL_LOG="$tmp/invalid-row.calls" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/invalid-row.stdout" 2>"$tmp/invalid-row.err"; then
             echo "GraphQL inventory with an invalid row was incorrectly accepted" >&2; exit 1
           else
             [[ "$?" -eq 1 ]]
           fi
           [[ ! -s "$tmp/invalid-row.stdout" ]]
+          [[ "$(cat "$tmp/invalid-row.calls")" == "api graphql --paginate -f query="* ]]
           grep -Fq "GraphQL response validation failed (jq exit 1)" "$tmp/invalid-row.err"
 
           # Malformed nested check data is rejected through the same sanitized diagnostic path.
           cat > "$tmp/fake-bin/gh" <<'GH_INVALID_ROLLUP'
           #!/usr/bin/env bash
           set -euo pipefail
+          printf '%s\n' "$*" >> "${CALL_LOG:?CALL_LOG must be set for malformed-response fixtures}"
           printf '%s\n' '{"data":{"repository":{"pullRequests":{"nodes":[{"number":1,"statusCheckRollup":"invalid"}]}}}}'
           GH_INVALID_ROLLUP
           chmod +x "$tmp/fake-bin/gh"
-          if PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/invalid-rollup.stdout" 2>"$tmp/invalid-rollup.err"; then
+          : > "$tmp/invalid-rollup.calls"
+          if CALL_LOG="$tmp/invalid-rollup.calls" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/invalid-rollup.stdout" 2>"$tmp/invalid-rollup.err"; then
             echo "malformed statusCheckRollup was incorrectly accepted" >&2; exit 1
           else
             [[ "$?" -eq 1 ]]
           fi
           [[ ! -s "$tmp/invalid-rollup.stdout" ]]
+          [[ "$(cat "$tmp/invalid-rollup.calls")" == "api graphql --paginate -f query="* ]]
           grep -Fq "GraphQL response validation failed (jq exit 1)" "$tmp/invalid-rollup.err"
+          # Invalid JSON must retain jq's parser exit status (4), not collapse to schema exit 1.
+          cat > "$tmp/fake-bin/gh" <<'GH_INVALID_JSON'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          printf '%s\n' "$*" >> "${CALL_LOG:?CALL_LOG must be set for malformed-response fixtures}"
+          printf '%s\n' '{"data":'
+          GH_INVALID_JSON
+          chmod +x "$tmp/fake-bin/gh"
+          : > "$tmp/invalid-json.calls"
+          if CALL_LOG="$tmp/invalid-json.calls" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/invalid-json.stdout" 2>"$tmp/invalid-json.err"; then
+            echo "invalid GraphQL JSON was incorrectly accepted" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          [[ ! -s "$tmp/invalid-json.stdout" ]]
+          [[ "$(cat "$tmp/invalid-json.calls")" == "api graphql --paginate -f query="* ]]
+          grep -Fq "GraphQL response validation failed (jq exit 4)" "$tmp/invalid-json.err"
+
+          # A failed tail must not erase the original UNKNOWN state or command exit status.
+          mkdir -p "$tmp/failing-tail-bin"
+          cat > "$tmp/failing-tail-bin/tail" <<'TAIL'
+          #!/usr/bin/env bash
+          exit 73
+          TAIL
+          chmod +x "$tmp/failing-tail-bin/tail"
+          cat > "$tmp/fake-bin/gh" <<'GH_TAIL_VALIDATION'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          printf '%s\n' "$*" >> "${CALL_LOG:?CALL_LOG must be set for diagnostic-read fixtures}"
+          printf '%s\n' '{"data":{"repository":{"pullRequests":{"nodes":{}}}}}'
+          GH_TAIL_VALIDATION
+          chmod +x "$tmp/fake-bin/gh"
+          : > "$tmp/tail-validation.calls"
+          if CALL_LOG="$tmp/tail-validation.calls" PATH="$tmp/failing-tail-bin:$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/tail-validation.stdout" 2>"$tmp/tail-validation.err"; then
+            echo "validation log read failure was incorrectly accepted" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          [[ ! -s "$tmp/tail-validation.stdout" ]]
+          [[ "$(cat "$tmp/tail-validation.calls")" == "api graphql --paginate -f query="* ]]
+          grep -Fq "UNKNOWN: GraphQL response validation failed (jq exit 1); REST offset fallback is disabled. Unable to read GraphQL validation diagnostic." "$tmp/tail-validation.err"
+
+          cat > "$tmp/fake-bin/gh" <<'GH_TAIL_TRANSPORT'
+          #!/usr/bin/env bash
+          printf '%s\n' "$*" >> "${CALL_LOG:?CALL_LOG must be set for diagnostic-read fixtures}"
+          printf '%s\n' 'synthetic transport failure' >&2
+          exit 23
+          GH_TAIL_TRANSPORT
+          chmod +x "$tmp/fake-bin/gh"
+          : > "$tmp/tail-transport.calls"
+          if CALL_LOG="$tmp/tail-transport.calls" PATH="$tmp/failing-tail-bin:$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/tail-transport.stdout" 2>"$tmp/tail-transport.err"; then
+            echo "transport log read failure was incorrectly accepted" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          [[ ! -s "$tmp/tail-transport.stdout" ]]
+          [[ "$(cat "$tmp/tail-transport.calls")" == "api graphql --paginate -f query="* ]]
+          grep -Fq "UNKNOWN: GraphQL cursor-based open-PR inventory unavailable (gh exit 23); REST offset fallback is disabled. Unable to read GraphQL transport diagnostic." "$tmp/tail-transport.err"
+
           # Projection failures must use the same redacted diagnostic channel and publish no JSON.
           mkdir -p "$tmp/failing-projection-jq"
           cat > "$tmp/failing-projection-jq/jq" <<'JQ'
