@@ -582,7 +582,7 @@ jobs:
               projection_status=$?
               projection_diagnostic="$(redact_diagnostic "$graphql_stderr" 512)"
               [[ -n "$projection_diagnostic" ]] || projection_diagnostic="GraphQL projection diagnostic unavailable."
-              echo "ERROR: GraphQL response projection failed (jq exit $projection_status): $projection_diagnostic" >&2
+              echo "UNKNOWN: GraphQL response projection failed (jq exit $projection_status); REST offset fallback is disabled. $projection_diagnostic" >&2
               exit 1
             fi
           fi
