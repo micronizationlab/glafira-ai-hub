@@ -13,7 +13,10 @@ import java.nio.file.attribute.BasicFileAttributes
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -157,7 +160,7 @@ class PendingDeliveryInstrumentedTest {
             }
             assertTrue(acquired.await(2, TimeUnit.SECONDS))
 
-            val dispatch = kotlinx.coroutines.async(kotlinx.coroutines.Dispatchers.IO) {
+            val dispatch = async(Dispatchers.IO) {
                 executePendingMessage(
                     context = context,
                     pending = pending,
@@ -165,7 +168,7 @@ class PendingDeliveryInstrumentedTest {
                     networkCheckPassed = true,
                     claimPending = { queue, id ->
                         claimStarted.countDown()
-                        withContext(kotlinx.coroutines.Dispatchers.IO) { queue.claim(id) }
+                        withContext(Dispatchers.IO) { queue.claim(id) }
                     },
                     providerCall = { _, _, _, _, _ ->
                         providerCalls++
