@@ -1030,6 +1030,43 @@ jobs:
             and .[1].number == 2 and .[1].baseRefOid == "base-b"
             and (.[1].statusCheckRollup | length) == 0' <<< "$two_page_prs" >/dev/null
 
+          # jq execution errors in the separate GraphQL boundary probe must retain
+          # their original cause rather than being mislabeled as an invalid response.
+          cat > "$tmp/fake-bin/gh" <<'GH_BOUNDARY'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          if [[ "$1" == "api" && "$2" == "graphql" && "$3" == "--paginate" ]]; then
+            printf '%s\\n' '{"data":{"repository":{"pullRequests":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":"terminal"},"nodes":[{"number":88,"title":"boundary jq failure","headRefName":"a","headRefOid":"head-88","baseRefOid":"base-88","isDraft":false,"url":"https://example.test/88","headRef":{"target":null}}]}}}}'
+            exit 0
+          elif [[ "$1" == "api" && "$2" == "graphql" && "$3" == "-f" ]]; then
+            printf '%s\\n' '{"data":{"repository":{"pullRequests":{"totalCount":1,"nodes":[{"number":88}]}}}}'
+            exit 0
+          fi
+          exit 99
+          GH_BOUNDARY
+          chmod +x "$tmp/fake-bin/gh"
+          mkdir -p "$tmp/failing-boundary-jq"
+          cat > "$tmp/failing-boundary-jq/jq" <<'JQ_BOUNDARY'
+          #!/usr/bin/env bash
+          case "$*" in
+            *"length == 1"*pullRequests.totalCount*)
+              echo "injected boundary jq execution failure" >&2
+              exit 42
+              ;;
+          esac
+          exec "$REAL_JQ" "$@"
+          JQ_BOUNDARY
+          chmod +x "$tmp/failing-boundary-jq/jq"
+          real_jq="$(command -v jq)"
+          if boundary_failure_output="$(REAL_JQ="$real_jq" GLAFIRA_GH_BIN="$tmp/fake-bin/gh" PATH="$tmp/failing-boundary-jq:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub 2>"$tmp/boundary-jq.err")"; then
+            echo "GraphQL boundary jq execution failure was incorrectly accepted" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          [[ -z "$boundary_failure_output" ]]
+          grep -Fq "GraphQL open-PR boundary schema validation failed due to jq execution/parse error (exit 42)" "$tmp/boundary-jq.err"
+          grep -Fq "injected boundary jq execution failure" "$tmp/boundary-jq.err"
+
           # A later-page GraphQL failure must discard partial stdout and never call REST.
           cat > "$tmp/fake-bin/gh" <<'GH'
           #!/usr/bin/env bash
