@@ -519,17 +519,17 @@ PUBLISH
           if [[ "$rest_status" -ne 0 ]]; then
             # Put the actionable REST failure first so the caller's bounded diagnostic
             # budget cannot be consumed by the earlier GraphQL fallback warning.
-            rest_diagnostic="$(head -c 700 "$rest_stderr" 2>/dev/null | tr '\n' ' ' || true)"
+            rest_diagnostic="$(redact_diagnostic "$rest_stderr" 700)"
             [[ -n "$rest_diagnostic" ]] || rest_diagnostic="REST diagnostic unavailable."
             echo "ERROR: REST PR inventory request failed (exit $rest_status): $rest_diagnostic" >&2
             if [[ -s "$graphql_stderr" ]]; then
-              echo "WARN: GraphQL fallback also failed: $(head -c 250 "$graphql_stderr" | tr '\n' ' ')" >&2
+              echo "WARN: GraphQL fallback also failed: $(redact_diagnostic "$graphql_stderr" 250)" >&2
             fi
             exit 2
           fi
           echo "WARN: GraphQL PR inventory unavailable or incomplete; using validated REST fallback." >&2
           if [[ -s "$graphql_stderr" ]]; then
-            echo "WARN: GraphQL request detail: $(head -c 250 "$graphql_stderr" | tr '\n' ' ')" >&2
+            echo "WARN: GraphQL request detail: $(redact_diagnostic "$graphql_stderr" 250)" >&2
           fi
           jq -s -e '
             length == 1
@@ -1919,6 +1919,40 @@ PUBLISH
           [[ ! -s "$tmp/tail-transport.stdout" ]]
           [[ "$(cat "$tmp/tail-transport.calls")" == "graphql" ]]
           grep -Fq "UNKNOWN: GraphQL cursor-based open-PR inventory unavailable (gh exit 23); REST offset fallback is disabled. Unable to read GraphQL transport diagnostic." "$tmp/tail-transport.err"
+          # Transport diagnostics must redact Bearer and fine-grained credentials
+          # without swallowing punctuation immediately following the credential.
+          cat > "$tmp/fake-bin/gh" <<'GH_BEARER_PUNCTUATION'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          if [[ "$1" == "api" && "$2" == "graphql" ]]; then
+            printf '%s\n' graphql >> "$CALL_LOG"
+            printf '%s\n' 'synthetic GraphQL failure Bearer syntheticBearerToken123._~+/-==),' >&2
+            exit 23
+          fi
+          if [[ "$1" == "api" && "$2" == "--paginate" ]]; then
+            printf '%s\n' rest >> "$CALL_LOG"
+            printf '%s\n' 'synthetic REST failure github_pat_0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-0123456789),' >&2
+            exit 23
+          fi
+          exit 99
+          GH_BEARER_PUNCTUATION
+          chmod +x "$tmp/fake-bin/gh"
+          : > "$tmp/bearer-punctuation.calls"
+          if CALL_LOG="$tmp/bearer-punctuation.calls" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/bearer-punctuation.stdout" 2>"$tmp/bearer-punctuation.err"; then
+            echo "credential-bearing GraphQL/REST failures were incorrectly accepted" >&2; exit 1
+          else
+            [[ "$?" -eq 2 ]]
+          fi
+          [[ ! -s "$tmp/bearer-punctuation.stdout" ]]
+          grep -Fxq graphql "$tmp/bearer-punctuation.calls"
+          grep -Fxq rest "$tmp/bearer-punctuation.calls"
+          [[ "$(wc -l < "$tmp/bearer-punctuation.calls" | tr -d '[:space:]')" -eq 2 ]]
+          grep -Fq 'synthetic REST failure [REDACTED]),' "$tmp/bearer-punctuation.err"
+          grep -Fq 'synthetic GraphQL failure Bearer [REDACTED]),' "$tmp/bearer-punctuation.err"
+          if grep -Eq 'github_pat_|syntheticBearerToken123' "$tmp/bearer-punctuation.err"; then
+            echo "raw credential reached the transport diagnostic" >&2; exit 1
+          fi
+
 
           # Projection failures must use the same redacted diagnostic channel and publish no JSON.
           mkdir -p "$tmp/failing-projection-jq"
