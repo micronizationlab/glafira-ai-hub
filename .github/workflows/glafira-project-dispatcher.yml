@@ -1307,6 +1307,7 @@ jobs:
           # Reset windows beyond the local budget fail immediately, never sleeping unboundedly.
           cat > "$tmp/fake-bin/gh" <<'GH_RESET_TOO_FAR'
           #!/usr/bin/env bash
+          [[ " $* " == *" --include "* ]] || { echo "gh api request omitted --include" >&2; exit 45; }
           printf 'HTTP/2.0 403 Forbidden\r\nX-RateLimit-Reset: 2000\r\n\r\n{"message":"API rate limit exceeded"}\n'
           echo "gh: API rate limit exceeded for installation (HTTP 403)" >&2
           exit 1
