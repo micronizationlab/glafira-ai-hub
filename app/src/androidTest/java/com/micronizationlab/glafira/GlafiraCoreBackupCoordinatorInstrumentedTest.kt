@@ -829,17 +829,10 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                             for ((name, expectedEntryKey) in validatedEntryKeys) {
                                 if (name.toString() != "test-owner") {
                                     beforeJournalEntryRemoval(name)
-                                    removeValidatedJournalEntry(journalDirectory, name, expectedEntryKey, runId)
-                                } else {
-                                    // A prior attempt may have renamed the owner marker
-                                    // immediately before interruption. Reclaim only its
-                                    // deterministic quarantine after validating external proof.
-                                    val ownerQuarantine = dataRoot.fileSystem.getPath(".cleanup-" + runId + "-test-owner")
-                                    if (entries.any { it.fileName == ownerQuarantine }) {
-                                        removeValidatedJournalEntry(
-                                            journalDirectory, ownerQuarantine, expectedEntryKey, runId, runId
-                                        )
-                                    }
+                                    val expectedContent = if (originalNameForQuarantine(name.toString()) == "test-owner") runId else null
+                                    removeValidatedJournalEntry(
+                                        journalDirectory, name, expectedEntryKey, runId, expectedContent
+                                    )
                                 }
                             }
                             beforeJournalPathValidation()
@@ -1826,6 +1819,28 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             }
             assertEquals(1, quarantined.size)
             assertTrue(Files.isSymbolicLink(quarantined.single()))
+        } finally {
+            deleteTreeWithoutFollowingLinks(directory)
+        }
+    }
+
+    @Test
+    fun cleanupRetryReclaimsDeterministicQuarantineAfterInterruptedUnlink() {
+        val directory = Files.createTempDirectory(appContext.cacheDir.toPath(), "rollback-entry-retry-$testRunId")
+        val entry = directory.resolve("restore.pending")
+        val quarantine = directory.resolve(".cleanup-" + testRunId + "-restore.pending")
+        try {
+            Files.write(entry, "retryable-entry".toByteArray(Charsets.UTF_8))
+            val expectedKey = Files.readAttributes(
+                entry, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS
+            ).fileKey() ?: throw IOException("Test filesystem did not expose entry identity.")
+            // Simulate process interruption after the atomic quarantine move and before unlink.
+            Files.move(entry, quarantine)
+            openSecureDirectory(directory).use { secure ->
+                removeValidatedJournalEntry(secure, quarantine.fileName, expectedKey, testRunId)
+            }
+            assertFalse("Retry removes only the previously quarantined entry", Files.exists(quarantine, LinkOption.NOFOLLOW_LINKS))
+            assertFalse("Original journal name remains absent", Files.exists(entry, LinkOption.NOFOLLOW_LINKS))
         } finally {
             deleteTreeWithoutFollowingLinks(directory)
         }
