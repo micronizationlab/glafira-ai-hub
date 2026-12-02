@@ -367,6 +367,10 @@ jobs:
           printf '0' > "$retry_budget_file"
           trap 'rm -f "$tmp" "$fetch_error" "$tmp.api-request-error" "$tmp.api-retry-budget" "$tmp.coverage-error" "$tmp.missing-prs" "$tmp.missing-groups"' EXIT
           : > "$tmp"
+          if ! jq -e 'type == "array" and all(.[]; type == "object" and (.isDraft | type) == "boolean")' "$prs_file" >/dev/null 2>&1; then
+            echo "UNKNOWN: open PR inventory must contain Boolean isDraft values before Actions-history filtering." >&2
+            exit 2
+          fi
           project_runs() {
             jq -c '.workflow_runs[]?
               | (if type == "string" then (try fromjson catch null) else . end)
@@ -566,7 +570,7 @@ jobs:
                 );
             [
               $prs[0][] as $pr
-              | select(($pr.isDraft // false) == false)
+              | select($pr.isDraft == false)
               | select(($pr.headRefOid | type) == "string" and $pr.headRefOid != ""
                        and ($pr.baseRefOid | type) == "string" and $pr.baseRefOid != "")
               | select(
