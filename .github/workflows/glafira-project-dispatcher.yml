@@ -1379,16 +1379,7 @@ jobs:
           step_summary="${GITHUB_STEP_SUMMARY:?GITHUB_STEP_SUMMARY is required}"
           : > "$summary_file"
           publish_step_summary() {
-            [[ -f "$summary_file" ]] || return 0
-            local summary_bytes
-            summary_bytes="$(wc -c < "$summary_file" | tr -d '[:space:]')" || return 1
-            [[ "$summary_bytes" =~ ^[0-9]+$ ]] || return 1
-            if (( summary_bytes <= 900000 )); then
-              cat "$summary_file" >> "$step_summary"
-            else
-              head -c 899500 "$summary_file" >> "$step_summary"
-              printf '\n\n[Dispatcher report truncated in Step Summary; the complete report is available as the workflow artifact.]\n' >> "$step_summary"
-            fi
+            bash "$runner_temp/publish-dispatcher-summary.sh" "$summary_file" "$step_summary"
           }
           runner_temp="${RUNNER_TEMP:?RUNNER_TEMP is required}"
           fetch_script="$runner_temp/fetch-open-prs.sh"
@@ -1442,11 +1433,45 @@ jobs:
             exit 1
           fi
           BUILD
+          cat > "$RUNNER_TEMP/publish-dispatcher-summary.sh" <<'PUBLISH_SUMMARY'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          report_file="${1:?report file is required}"
+          step_summary="${2:?Step Summary file is required}"
+          [[ -f "$report_file" ]] || exit 0
+          summary_bytes="$(wc -c < "$report_file" | tr -d '[:space:]')"
+          [[ "$summary_bytes" =~ ^[0-9]+$ ]] || { echo "invalid Dispatcher report byte count" >&2; exit 1; }
+          if (( summary_bytes <= 900000 )); then
+            cat "$report_file" >> "$step_summary"
+          else
+            head -c 899500 "$report_file" >> "$step_summary"
+            printf '\n\n[Dispatcher report truncated in Step Summary; the complete report is available as the workflow artifact.]\n' >> "$step_summary"
+          fi
+          PUBLISH_SUMMARY
+          chmod +x "$RUNNER_TEMP/publish-dispatcher-summary.sh"
           cat > "$RUNNER_TEMP/test-renderer.sh" <<'TEST'
           #!/usr/bin/env bash
           set -euo pipefail
           # Exported shell helpers must not shadow PATH-based test executables.
           unset -f gh jq 2>/dev/null || true
+          # Exercise the exact production summary publisher with normal, >1 MiB,
+          # and UNKNOWN reports; the full artifact must remain untouched.
+          printf 'ordinary report\\n' > "$RUNNER_TEMP/summary-small.md"
+          : > "$RUNNER_TEMP/summary-small.out"
+          bash "$RUNNER_TEMP/publish-dispatcher-summary.sh" "$RUNNER_TEMP/summary-small.md" "$RUNNER_TEMP/summary-small.out"
+          cmp -s "$RUNNER_TEMP/summary-small.md" "$RUNNER_TEMP/summary-small.out"
+          head -c 1048577 /dev/zero | tr '\\0' x > "$RUNNER_TEMP/summary-large.md"
+          : > "$RUNNER_TEMP/summary-large.out"
+          bash "$RUNNER_TEMP/publish-dispatcher-summary.sh" "$RUNNER_TEMP/summary-large.md" "$RUNNER_TEMP/summary-large.out"
+          summary_large_bytes="$(wc -c < "$RUNNER_TEMP/summary-large.out" | tr -d '[:space:]')"
+          [[ "$summary_large_bytes" -le 900000 ]]
+          grep -Fq 'complete report is available as the workflow artifact' "$RUNNER_TEMP/summary-large.out"
+          [[ "$(wc -c < "$RUNNER_TEMP/summary-large.md" | tr -d '[:space:]')" -eq 1048577 ]]
+          printf '## ERROR: Dispatcher reconciliation UNKNOWN\\n' > "$RUNNER_TEMP/summary-unknown.md"
+          : > "$RUNNER_TEMP/summary-unknown.out"
+          bash "$RUNNER_TEMP/publish-dispatcher-summary.sh" "$RUNNER_TEMP/summary-unknown.md" "$RUNNER_TEMP/summary-unknown.out"
+          cmp -s "$RUNNER_TEMP/summary-unknown.md" "$RUNNER_TEMP/summary-unknown.out"
+          echo "Dispatcher summary publisher preserves normal and UNKNOWN reports and bounds large summaries: PASS"
           trap 'status=$?; failed_command="$(printf "%s" "$BASH_COMMAND" | sed -E "s/(gh[pousr]_[A-Za-z0-9_-]{10,}|github_pat_[A-Za-z0-9_-]{10,}|[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+[^[:space:]]+)/[REDACTED]/g")"; printf "dispatcher renderer fixture failed (exit %s): %s\n" "$status" "$failed_command" >&2' ERR
           print_probe_diagnostic() {
             local diagnostic_file="$1"
