@@ -22,6 +22,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class PendingDeliveryInstrumentedTest {
     private lateinit var root: File
+    private lateinit var cache: File
     private lateinit var files: File
     private lateinit var noBackup: File
     private lateinit var context: Context
@@ -31,10 +32,12 @@ class PendingDeliveryInstrumentedTest {
         val app = ApplicationProvider.getApplicationContext<Context>()
         root = File(app.cacheDir, "pending-delivery-${java.util.UUID.randomUUID()}")
         check(root.mkdir())
+        cache = File(root, "cache").apply { check(mkdir()) }
         files = File(root, "files").apply { check(mkdir()) }
         noBackup = File(root, "no-backup").apply { check(mkdir()) }
         context = object : ContextWrapper(app) {
             override fun getApplicationContext(): Context = this
+            override fun getCacheDir(): File = cache
             override fun getFilesDir(): File = files
             override fun getNoBackupFilesDir(): File = noBackup
         }
@@ -42,9 +45,11 @@ class PendingDeliveryInstrumentedTest {
 
     @After
     fun tearDown() {
+        if (!::root.isInitialized) return
         val rootPath = root.toPath()
         if (!Files.exists(rootPath, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return
-        // Do not follow a fixture journal symlink or assume the journal directory is empty.
+        // Dispatch must never follow, unlink, or modify a symlink. Teardown may unlink
+        // this fixture link itself, without following or changing its target.
         Files.walkFileTree(rootPath, object : SimpleFileVisitor<Path>() {
             override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
                 Files.delete(file)
@@ -105,27 +110,35 @@ class PendingDeliveryInstrumentedTest {
 
     @Test
     fun absentJournalAllowsNormalDispatchToReachClaimBoundary() = runBlocking {
+        val expectedPrompt = "persisted system prompt, distinct from fallback"
         val pending = PendingMessage(
             projectId = "project-two",
             agentName = "ГЛАФИРА",
             text = "Обычная доставка",
-            time = "12:01"
+            time = "12:01",
+            systemPrompt = expectedPrompt
         )
         val store = PendingMessageStore(files).apply { add(pending) }
         var providerCalls = 0
+        var receivedPrompt: String? = null
+        var receivedHistory: List<Msg> = emptyList()
 
         executePendingMessage(
             context = context,
             pending = pending,
-            prompt = "test",
+            prompt = "fallback prompt must not replace persisted prompt",
             networkCheckPassed = true,
-            providerCall = { _, _, _, _, _ ->
+            providerCall = { _, _, _, history, effectivePrompt ->
                 providerCalls++
+                receivedPrompt = effectivePrompt
+                receivedHistory = history
                 AiProviderResult.Success("deterministic provider result")
             }
         )
 
         assertEquals("normal dispatch reaches the provider exactly once", 1, providerCalls)
+        assertEquals("provider receives the pending message's persisted system prompt", expectedPrompt, receivedPrompt)
+        assertTrue("provider receives the non-empty history including the pending user message", receivedHistory.any { it.text == pending.text })
         val completed = store.all().single()
         assertEquals(PendingDeliveryState.COMPLETED, completed.state)
         assertEquals("deterministic provider result", completed.result)
@@ -180,6 +193,7 @@ class PendingDeliveryInstrumentedTest {
         )
         val store = PendingMessageStore(files).apply { add(pending) }
         val activeClaim = checkNotNull(store.claim(pending.id))
+        var claimCalls = 0
         var providerCalls = 0
 
         executePendingMessage(
@@ -189,6 +203,7 @@ class PendingDeliveryInstrumentedTest {
             networkCheckPassed = true,
             recoveryCheckPassed = true,
             claimPending = { _, _ ->
+                claimCalls++
                 throw java.io.IOException("Competing pre-claim lock timeout")
             },
             providerCall = { _, _, _, _, _ ->
@@ -197,6 +212,7 @@ class PendingDeliveryInstrumentedTest {
             }
         )
 
+        assertEquals("competing claim callback is invoked exactly once", 1, claimCalls)
         assertEquals(0, providerCalls)
         assertEquals(
             "a pre-claim failure must not change another invocation's exact active claim",
