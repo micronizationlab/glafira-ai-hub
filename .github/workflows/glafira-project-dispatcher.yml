@@ -3147,7 +3147,7 @@ jobs:
           else
             [[ "$?" -eq 1 ]]
           fi
-          grep -Fq "destination must be a file path" "$tmp/stdin-destination.err"
+          grep -Fq "destination must be a regular file path" "$tmp/stdin-destination.err"
           [[ ! -s "$tmp/stdin-destination-fetch.log" ]]
 
           mkfifo "$tmp/latest-fifo"
