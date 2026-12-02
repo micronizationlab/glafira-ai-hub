@@ -550,6 +550,9 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         runId: String,
         expectedContents: String? = null
     ) {
+        check(fixtureLifetimeFileLock?.isValid == true) {
+            "Rollback journal entry removal requires the cross-process fixture lifetime lock."
+        }
         // Atomically move the validated name to an unpredictable quarantine name.
         // If the source was replaced between validation and move, preserve the moved
         // inode in quarantine instead of unlinking an object that was never validated.
@@ -574,6 +577,9 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     private fun writeTestJournalOwnerMarker(journal: File, runId: String) {
+        check(fixtureLifetimeFileLock?.isValid == true) {
+            "Rollback journal owner-marker writes require the cross-process fixture lifetime lock."
+        }
         val path = journal.toPath().toAbsolutePath().normalize()
         check(Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS) && !Files.isSymbolicLink(path)) {
             "Refusing to mark a missing or linked rollback journal as test-owned."
