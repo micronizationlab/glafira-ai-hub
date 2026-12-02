@@ -2139,7 +2139,7 @@ jobs:
             echo "validation diagnostic leaked a fine-grained credential" >&2; exit 1
           fi
 
-# Invalid JSON parser failures must remain UNKNOWN; jq exit codes vary by release.
+          # Invalid JSON parser failures must remain UNKNOWN; jq exit codes vary by release.
           cat > "$tmp/fake-bin/gh" <<'GH_INVALID_JSON'
           #!/usr/bin/env bash
           set -euo pipefail
