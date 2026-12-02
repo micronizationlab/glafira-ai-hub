@@ -458,7 +458,11 @@ private fun WorkspaceApp() {
                 agent = currentAgent!!,
                 project = currentProject,
                 projects = projects,
-                onProjectSelect = { currentProject = it },
+                onProjectSelect = {
+                    projectSelectionGeneration++
+                    projectSelectionInitialized = true
+                    currentProject = it
+                },
                 onProjectAdd = { name ->
                     scope.launch {
                         try {
