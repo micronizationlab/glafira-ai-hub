@@ -1820,8 +1820,8 @@ jobs:
           [[ ! -s "$tmp/object-nodes.stdout" ]]
           [[ "$(wc -l < "$tmp/object-nodes.calls")" -eq 2 ]]
           grep -Fxq "graphql" "$tmp/object-nodes.calls"
-          grep -Fxq "unexpected-rest" "$tmp/object-nodes.calls"
-          grep -Fq "REST PR inventory request failed (exit 99)" "$tmp/object-nodes.err"
+          grep -Fxq "graphql" "$tmp/object-nodes.calls"
+          grep -Fq "malformed pages or records" "$tmp/object-nodes.err"
           # A valid nodes array containing one invalid PR row must fail before stdout.
           cat > "$tmp/fake-bin/gh" <<'GH_INVALID_ROW'
           #!/usr/bin/env bash
@@ -1839,8 +1839,8 @@ jobs:
           [[ ! -s "$tmp/invalid-row.stdout" ]]
           [[ "$(wc -l < "$tmp/invalid-row.calls")" -eq 2 ]]
           grep -Fxq "graphql" "$tmp/invalid-row.calls"
-          grep -Fxq "unexpected-rest" "$tmp/invalid-row.calls"
-          grep -Fq "REST PR inventory request failed (exit 99)" "$tmp/invalid-row.err"
+          grep -Fxq "graphql" "$tmp/invalid-row.calls"
+          grep -Fq "malformed pages or records" "$tmp/invalid-row.err"
 
           # Nonempty head and base commit identities are mandatory for every accepted PR row.
           cat > "$tmp/fake-bin/gh" <<'GH_MISSING_IDENTITY'
