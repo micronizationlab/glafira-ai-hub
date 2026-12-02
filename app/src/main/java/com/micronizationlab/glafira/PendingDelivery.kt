@@ -123,7 +123,7 @@ internal suspend fun executePendingMessage(
         } catch (preflightError: Exception) {
             android.util.Log.w(
                 "PendingDelivery",
-                "Pending delivery preflight failed before queue storage was opened.",
+                "stage=preflight; failed before queue storage was opened.",
                 preflightError
             )
             return
@@ -207,12 +207,16 @@ internal suspend fun executePendingMessage(
             val directory = queueDirectory
             if (directory != null) {
                 runCatching {
-                    recordStorageDiagnostic(directory, "pending_queue.json", "delivery_${error.javaClass.simpleName}")
+                    recordStorageDiagnostic(
+                        directory,
+                        "pending_queue.json",
+                        (if (store == null) "queue_open_" else "queue_delivery_") + error.javaClass.simpleName
+                    )
                 }
             } else {
                 android.util.Log.e(
                     "PendingDelivery",
-                    "Pending delivery failed before queue storage could be opened.",
+                    "stage=queue_open; failed before queue storage could be opened.",
                     error
                 )
             }
