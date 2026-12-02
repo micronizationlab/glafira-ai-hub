@@ -247,10 +247,13 @@ private fun WorkspaceApp() {
                 onProjectSelect = { currentProject = it },
                 onProjectPickerOpen = {
                     scope.launch {
-                        try { projects = withContext(Dispatchers.IO) { loadProjects(context) } }
+                        try {
+                            projects = withContext(Dispatchers.IO) { loadProjects(context) }
                         } catch (cancelled: kotlinx.coroutines.CancellationException) {
                             throw cancelled
-                        } catch (error: Exception) {undefined
+                        } catch (error: Exception) {
+                            ToastHelper.short(context, error.message ?: "Не удалось загрузить проекты.")
+                        }
                     }
                 },
                 onProjectAdd = { name ->
@@ -261,8 +264,9 @@ private fun WorkspaceApp() {
                             }
                             projects = loaded
                             currentProject = selectedProject
-                        catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-                        catch (error: Exception) {
+                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                            throw cancelled
+                        } catch (error: Exception) {
                             ToastHelper.short(context, error.message ?: "Не удалось создать проект.")
                         }
                     }
@@ -274,8 +278,6 @@ private fun WorkspaceApp() {
                             if (currentProject.id == project.id) {
                                 currentProject = projects.firstOrNull() ?: defaultProjects().first()
                             }
-                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                            throw cancelled
                         } catch (cancelled: kotlinx.coroutines.CancellationException) {
                             throw cancelled
                         } catch (error: Exception) {
@@ -315,6 +317,8 @@ private fun WorkspaceApp() {
                             if (currentProject.id == project.id) {
                                 currentProject = projects.firstOrNull() ?: defaultProjects().first()
                             }
+                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                            throw cancelled
                         } catch (error: Exception) {
                             ToastHelper.short(context, error.message ?: "Не удалось удалить проект.")
                         }
