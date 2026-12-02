@@ -464,6 +464,7 @@ private fun WorkspaceApp() {
                     currentProject = it
                 },
                 onProjectAdd = { name ->
+                    val selectionGenerationAtSubmission = projectSelectionGeneration
                     scope.launch {
                         try {
                             ProjectCatalogMutationGate.withExclusive {
@@ -472,7 +473,10 @@ private fun WorkspaceApp() {
                                 }
                                 projectCatalogRevision++
                                 projects = loaded
-                                currentProject = selected
+                                if (projectSelectionGeneration == selectionGenerationAtSubmission) {
+                                    currentProject = selected
+                                    projectSelectionInitialized = true
+                                }
                             }
                         } catch (cancelled: kotlinx.coroutines.CancellationException) {
                             throw cancelled
@@ -490,6 +494,8 @@ private fun WorkspaceApp() {
                                 projects = updated
                                 if (currentProject.id == project.id) {
                                     currentProject = projects.firstOrNull() ?: defaultProjects().first()
+                                    projectSelectionGeneration++
+                                    projectSelectionInitialized = true
                                 }
                             }
                         } catch (cancelled: kotlinx.coroutines.CancellationException) {
