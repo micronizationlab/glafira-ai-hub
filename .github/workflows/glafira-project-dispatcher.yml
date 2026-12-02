@@ -176,6 +176,90 @@ jobs:
           fi
           SCRIPT
 
+          cat > "$RUNNER_TEMP/publish-dispatcher-status.sh" <<'PUBLISH'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          renderer="$1"
+          prs_file="$2"
+          runs_file="$3"
+          summary="$4"
+          write_error() {
+            {
+              echo "## ERROR: Dispatcher reconciliation incomplete"
+              echo ""
+              echo "$1"
+              echo "Current identity is UNKNOWN; this run is not a successful reconciliation."
+            } >> "$summary"
+          }
+          rendered_rows="$(mktemp "$RUNNER_TEMP/glafira-dispatcher-rendered-rows.XXXXXX")" || {
+            write_error "Cannot allocate a private temporary file for rendered PR rows."
+            exit 1
+          }
+          expected_bytes_file="$rendered_rows.expected"
+          rendered_readback="$(mktemp "$RUNNER_TEMP/glafira-dispatcher-readback.XXXXXX")" || {
+            rm -f -- "$rendered_rows"
+            write_error "Cannot allocate a verified readback file for rendered PR rows."
+            exit 1
+          }
+          report_file="$(mktemp "$RUNNER_TEMP/glafira-dispatcher-report.XXXXXX")" || {
+            rm -f -- "$rendered_rows" "$rendered_readback"
+            write_error "Cannot allocate a complete status report staging file."
+            exit 1
+          }
+          trap 'rm -f -- "$rendered_rows" "$expected_bytes_file" "$rendered_readback" "$report_file"' EXIT
+          if ! GLAFIRA_RENDERED_EXPECTED_BYTES_FILE="$expected_bytes_file" bash "$renderer" "$prs_file" "$runs_file" > "$rendered_rows"; then
+            write_error "PR rows could not be staged safely; no normal-looking partial table was published."
+            exit 1
+          fi
+          expected_bytes="$(cat "$expected_bytes_file")" || {
+            write_error "Expected rendered byte count could not be read; no normal status table was published."
+            exit 1
+          }
+          if [[ ! "$expected_bytes" =~ ^[0-9]+$ ]]; then
+            write_error "Expected rendered byte count is invalid; no normal status table was published."
+            exit 1
+          fi
+          staged_bytes="$(wc -c < "$rendered_rows" | tr -d '[:space:]')" || {
+            write_error "Rendered PR staging byte count could not be read."
+            exit 1
+          }
+          if [[ ! "$staged_bytes" =~ ^[0-9]+$ || "$staged_bytes" -ne "$expected_bytes" ]]; then
+            write_error "Rendered PR staging file was shortened before the report handoff; no normal status table was published."
+            exit 1
+          fi
+          if ! cat "$rendered_rows" > "$rendered_readback"; then
+            write_error "Rendered PR rows could not be read completely; no partial status table was published."
+            exit 1
+          fi
+          readback_bytes="$(wc -c < "$rendered_readback" | tr -d '[:space:]')" || {
+            write_error "Rendered PR readback byte count could not be read."
+            exit 1
+          }
+          if [[ ! "$readback_bytes" =~ ^[0-9]+$ || "$readback_bytes" -ne "$expected_bytes" ]]; then
+            write_error "Rendered PR readback was shortened; no normal status table was published."
+            exit 1
+          fi
+          {
+            echo "# GLAFIRA Project Dispatcher"
+            echo ""
+            echo "Generated: $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
+            echo ""
+            echo "| PR | Branch | Head SHA | Latest matching CI | Draft |"
+            echo "|---:|---|---|---|:---:|"
+            cat "$rendered_readback"
+            echo ""
+            echo "Policy: GraphQL cursor pagination is authoritative; REST offset fallback is disabled. Fallback Actions runs require exact PR number, head SHA, and non-empty current base SHA. Skipped, cancelled, queued, partial or unknown states are not acceptance passes."
+          } > "$report_file" || {
+            write_error "Complete status report could not be staged; no normal table was published."
+            exit 1
+          }
+          if ! cat "$report_file" >> "$summary"; then
+            write_error "Complete status report could not be appended."
+            exit 1
+          fi
+          PUBLISH
+          chmod +x "$RUNNER_TEMP/publish-dispatcher-status.sh"
+
           cat > "$RUNNER_TEMP/fetch-open-prs.sh" <<'FETCH'
           #!/usr/bin/env bash
           set -euo pipefail
