@@ -635,8 +635,8 @@ jobs:
           grep -q 'Windows CI: COMPLETED/cancelled' <<< "$(grep -F '| [#559]' <<< "$output")"
           grep -q 'Agent CI: COMPLETED/failure' <<< "$(grep -F '| [#560]' <<< "$output")"
           row568="$(grep -F '| [#568]' <<< "$output")"
+          [[ "$row568" == *'Shared CI: COMPLETED/success ([run](https://example.test/run/alpha))'* ]]
           [[ "$row568" == *'Shared CI: COMPLETED/failure ([run](https://example.test/run/beta))'* ]]
-          [[ "$row568" != *'example.test/run/alpha'* ]]
                     row562="$(grep -F '| [#562]' <<< "$output")"
           grep -q 'GLAFIRA Java Format Check: COMPLETED/failure' <<< "$row562"
           grep -q 'Security Scan: COMPLETED/success' <<< "$row562"
