@@ -65,6 +65,45 @@ class PendingDeliveryInstrumentedTest {
     }
 
     @Test
+    fun offlineDispatchDoesNotConstructOrReadTheQueueStore() = runBlocking {
+        val pending = PendingMessage(
+            projectId = "project-offline",
+            agentName = "ГЛАФИРА",
+            text = "Офлайн-доставка",
+            time = "11:59"
+        )
+        var filesDirCalls = 0
+        var claimCalls = 0
+        var providerCalls = 0
+        val offlineContext = object : ContextWrapper(context) {
+            override fun getApplicationContext(): Context = this
+            override fun getFilesDir(): File {
+                filesDirCalls++
+                throw java.io.IOException("offline dispatch must not touch queue storage")
+            }
+        }
+
+        executePendingMessage(
+            context = offlineContext,
+            pending = pending,
+            prompt = "test",
+            networkAvailableProvider = { false },
+            claimPending = { _, _ ->
+                claimCalls++
+                null
+            },
+            providerCall = { _, _, _, _, _ ->
+                providerCalls++
+                AiProviderResult.Success("must-not-be-produced")
+            }
+        )
+
+        assertEquals("offline preflight must not construct/read the queue store", 0, filesDirCalls)
+        assertEquals(0, claimCalls)
+        assertEquals(0, providerCalls)
+    }
+
+    @Test
     fun symlinkedJournalWithoutPendingMarkerBlocksRealDispatchBeforeClaim() = runBlocking {
         val target = File(root, "journal-target").apply { check(mkdir()) }
         val sentinel = File(target, "owner-data.bin")
