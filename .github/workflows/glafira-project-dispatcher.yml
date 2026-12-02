@@ -344,6 +344,7 @@ jobs:
                     and (if $first_page then true else .data.repository.object.statusCheckRollup != null end)
                     and ( .data.repository.object.statusCheckRollup == null or (
                       ( .data.repository.object.statusCheckRollup.contexts.nodes | type) == "array"
+                                          and ( .data.repository.object.statusCheckRollup.contexts.nodes | length) <= 100
                                           and all( .data.repository.object.statusCheckRollup.contexts.nodes[];
                                             type == "object"
                                             and (
@@ -726,7 +727,7 @@ jobs:
                   printf '%s\n' '{"data":{"repository":{"object":{"oid":"h1","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"__typename":"CheckRun","databaseId":101,"name":"Android CI","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check"}]}}}}}}'
                   ;;
                 h2)
-                  printf '%s\n' '{"data":{"repository":{"object":{"oid":"h2","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}}}}'
+                  printf '%s\n' '{"data":{"repository":{"object":{"oid":"h2","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"__typename":"CheckRun","databaseId":202,"name":"Windows CI","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/windows-check"}]}}}}}}'
                   ;;
                 *) echo "missing or unexpected exact headOid argument: $requested_head" >&2; exit 25 ;;
               esac
@@ -747,7 +748,7 @@ jobs:
           GH
           chmod +x "$tmp/fake-bin/gh"
           gql_prs="$(PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub)"
-          jq -e 'length == 2 and .[0].baseRefOid == "b1" and .[0].statusCheckRollup[0].name == "Android CI" and .[0].statusCheckRollup[0].databaseId == 101 and .[1].number == 2 and (.[1].statusCheckRollup | length) == 0' <<< "$gql_prs" >/dev/null
+          jq -e 'length == 2 and .[0].baseRefOid == "b1" and .[0].statusCheckRollup[0].name == "Android CI" and .[0].statusCheckRollup[0].databaseId == 101 and .[1].number == 2 and .[1].statusCheckRollup[0].name == "Windows CI" and .[1].statusCheckRollup[0].databaseId == 202' <<< "$gql_prs" >/dev/null
 
           # Check contexts are fetched from their own connection and independently paginated.
           cat > "$tmp/fake-bin/gh" <<'GH'
@@ -1169,7 +1170,7 @@ jobs:
             echo ""
             echo "| PR | Branch | Head SHA | Latest matching CI | Draft |"
             echo "|---:|---|---|---|:---:|"
-            printf '%s\\n' "$rendered_content"
+            printf '%s\n' "$rendered_content"
             echo ""
             echo "Policy: GraphQL cursor pagination is authoritative; REST offset fallback is disabled. Fallback Actions runs require exact PR number, head SHA, and non-empty current base SHA. Skipped, cancelled, queued, partial or unknown states are not acceptance passes."
           } >> "$GITHUB_STEP_SUMMARY"
