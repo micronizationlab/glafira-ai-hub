@@ -71,6 +71,23 @@ Shared roles: display, title, section, body, bodyStrong, label, caption, micro, 
 - Gloss is a small top-edge highlight or surface gradient, not a full-screen glass effect.
 - Keep card padding and list-row alignment consistent; avoid arbitrary one-off spacing.
 
+### Restrained gloss primitives
+
+The Android Compose token implementation exposes these semantic primitives in `GlafiraDesignTokens.Gloss`:
+
+| Primitive | Light theme | Dark theme | Constraint |
+|---|---|---|---|
+| Surface gradient | `surface.panel → surface.canvas` | `surface.raised → surface.panel` | Vertical, component-local only |
+| Top highlight | White at 72% alpha | `text.primary` at 8% alpha | Thin top-edge reflection; no broad glass overlay |
+| Edge | `border.subtle` | `border.subtle` | One restrained boundary |
+| Shadow | `text.primary` at 10% alpha | Black at 28% alpha | One elevation layer; avoid stacked shadows |
+
+These values are provisional and must be checked against rendered components before owner approval. Do not add blur, animated reflections, extra brand hues or full-screen gradients to imitate old ICQ. The intended result is a small glossy ICQ-era accent with restrained native polish, not a skeuomorphic recreation.
+
+### Token parity
+
+The Compose implementation must match the semantic palette above exactly. In particular, `text.disabled` is `#687168` / `#A0AAA1`; `control.disabled` is `#7B857B` / `#748075`. A token change requires the contrast evidence tables and platform mapping to be updated in the same change.
+
 ## 5. Component contracts
 
 - **Primary button:** one clear action per view; disabled state explains why where possible.
