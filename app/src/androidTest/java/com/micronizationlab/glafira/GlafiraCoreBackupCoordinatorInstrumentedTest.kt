@@ -1124,7 +1124,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         var originalRootMoved = false
         var replacementRootCreated = false
         try {
-            val failure = assertThrows(IllegalStateException::class.java) {
+            val failure = assertThrows(IOException::class.java) {
                 runBlocking {
                     withOwnedRollbackKey(
                         beforeFixtureHandleValidation = {
