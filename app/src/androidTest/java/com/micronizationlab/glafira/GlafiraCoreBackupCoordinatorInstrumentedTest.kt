@@ -1014,7 +1014,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         // Keystore lookup during this locked sweep instead of loading it twice.
         val rollbackKeyPresence = mutableMapOf<String, Boolean>()
         fun hasRollbackKey(alias: String): Boolean =
-            rollbackKeyPresence.getOrPut(alias) { hasRollbackKey(alias) }
+            rollbackKeyPresence.getOrPut(alias) { GlafiraRollbackSnapshotCipher(alias).keyExists() }
         val temporaryMarkerPattern = Regex(
             """\.glafira-test-key-owner-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})-(primary|second|third)\.([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.tmp"""
         )
