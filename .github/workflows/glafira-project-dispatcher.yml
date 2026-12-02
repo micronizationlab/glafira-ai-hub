@@ -1954,19 +1954,22 @@ jobs:
           mkdir -p "$tmp/validation-secret-jq-bin"
           cat > "$tmp/validation-secret-jq-bin/jq" <<'JQ_VALIDATION_SECRET'
           #!/usr/bin/env bash
-          if [[ "$*" == *".data.repository.pullRequests"* && "$*" == *".nodes"* ]]; then
+          if [[ "$1" == "-s" && "$2" == "-e" ]]; then
+            printf '%s\n' called >> "$JQ_VALIDATION_CALLS"
             printf '%s\n' 'synthetic validation failure github_pat_abcdEFGHijklMNOPqrstUVWX-1234567890' >&2
             exit 1
           fi
           exec /usr/bin/jq "$@"
           JQ_VALIDATION_SECRET
           chmod +x "$tmp/validation-secret-jq-bin/jq"
-          if PATH="$tmp/validation-secret-jq-bin:$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/validation-secret.stdout" 2>"$tmp/validation-secret.err"; then
+          : > "$tmp/validation-secret.calls"
+          if JQ_VALIDATION_CALLS="$tmp/validation-secret.calls" PATH="$tmp/validation-secret-jq-bin:$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/validation-secret.stdout" 2>"$tmp/validation-secret.err"; then
             echo "validation diagnostic containing a synthetic fine-grained credential was accepted" >&2; exit 1
           else
             [[ "$?" -eq 1 ]]
           fi
           [[ ! -s "$tmp/validation-secret.stdout" ]]
+          [[ "$(wc -l < "$tmp/validation-secret.calls" | tr -d '[:space:]')" -eq 2 ]]
           grep -Fq '[REDACTED]' "$tmp/validation-secret.err"
           if grep -Fq 'github_pat_' "$tmp/validation-secret.err"; then
             echo "validation diagnostic leaked a fine-grained credential" >&2; exit 1
