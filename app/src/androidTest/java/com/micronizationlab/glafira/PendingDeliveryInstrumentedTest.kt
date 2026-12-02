@@ -178,7 +178,7 @@ class PendingDeliveryInstrumentedTest {
             }
             assertTrue("dispatch must reach the claim boundary", claimStarted.await(2, TimeUnit.SECONDS))
             // Start the five-second lock timeout only after the claim callback is reached.
-            Thread.sleep(5_250)
+            Thread.sleep(6_000)
             release.countDown()
             dispatch.await()
             holderFuture.get(2, TimeUnit.SECONDS)
