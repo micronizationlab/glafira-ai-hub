@@ -98,6 +98,30 @@ class GlafiraFileMaintenanceTest {
     }
 
     @Test
+    fun loadDraftDoesNotExposeStaleValueAfterProjectDeletion() {
+        var preferenceReadAttempted = false
+        val value = readDraftIfProjectActive("deleted", setOf("deleted")) {
+            preferenceReadAttempted = true
+            "stale draft"
+        }
+
+        assertEquals("", value)
+        assertFalse("A deleted project's preference must not be read by a stale screen", preferenceReadAttempted)
+    }
+
+    @Test
+    fun loadDraftReadsValueForAnActiveProject() {
+        var preferenceReadAttempted = false
+        val value = readDraftIfProjectActive("active", emptySet()) {
+            preferenceReadAttempted = true
+            "current draft"
+        }
+
+        assertEquals("current draft", value)
+        assertTrue(preferenceReadAttempted)
+    }
+
+    @Test
     fun reentrantMaintenanceCallsCompleteOnTheOwningThread() {
         var entered = false
 
