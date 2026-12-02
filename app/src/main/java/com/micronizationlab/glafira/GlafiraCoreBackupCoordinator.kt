@@ -36,6 +36,7 @@ internal interface GlafiraBackupRuntimeHooks {
     suspend fun <T> withPaused(block: () -> T): T
     fun pauseForRestore(context: Context)
     fun beforeCommittedJournalCleanup()
+    fun beforeRollbackJournalReservation() = Unit
     fun beforeCommittedJournalDirectoryDelete() = Unit
     fun beforeDirectorySync(directory: File) = Unit
     fun afterDirectorySync(directory: File) = Unit
@@ -365,6 +366,7 @@ class GlafiraCoreBackupCoordinator internal constructor(
             }
             Files.delete(journalPath)
         }
+        runtimeHooks.beforeRollbackJournalReservation()
         Files.createDirectory(journalPath)
         try {
             synchronized(taskStore) {
