@@ -1369,7 +1369,6 @@ jobs:
           mv -f "$report_staging" "$summary_file"
           trap - EXIT
           STABLE_REPORT
-          chmod +x "$RUNNER_TEMP/build-dispatcher-status-report.sh"
           cat > "$RUNNER_TEMP/build-dispatcher-status-report.sh" <<'BUILD'
           #!/usr/bin/env bash
           set -euo pipefail
@@ -1433,6 +1432,7 @@ jobs:
             exit 1
           fi
           BUILD
+          chmod +x "$RUNNER_TEMP/build-dispatcher-status-report.sh"
           cat > "$RUNNER_TEMP/publish-dispatcher-summary.sh" <<'PUBLISH_SUMMARY'
           #!/usr/bin/env bash
           set -euo pipefail
