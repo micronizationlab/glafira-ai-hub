@@ -1194,8 +1194,346 @@ jobs:
           exit 2
           GH
           chmod +x "$tmp/fake-bin/gh"
+          grep -Fq 'pageInfo { hasNextPage endCursor }' "$fetch_prs"
           gql_prs="$(PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub)"
           jq -e 'length == 2 and .[0].baseRefOid == "b1" and .[0].baseRefName == "main" and .[1].baseRefName == "feature/root" and all(.[]; .statusCheckRollup == []) and .[0].isDraft == false and .[1].isDraft == true' <<< "$gql_prs" >/dev/null
+
+          # A response claiming another page without a returned continuation page is incomplete.
+          cat > "$tmp/fake-bin/gh" <<'GH_UNFINISHED_PAGE'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"cursor-missing"},"nodes":[]}}}}'
+          GH_UNFINISHED_PAGE
+          chmod +x "$tmp/fake-bin/gh"
+          if PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/unfinished-page.stdout" 2>"$tmp/unfinished-page.err"; then
+            echo "unfinished GraphQL pagination was incorrectly accepted" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          [[ ! -s "$tmp/unfinished-page.stdout" ]]
+          grep -Fq "GraphQL response validation failed" "$tmp/unfinished-page.err"
+
+          # A successful transport with an empty response is still invalid GraphQL inventory.
+          cat > "$tmp/fake-bin/gh" <<'GH_EMPTY'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          if [[ "$1" == "api" && "$2" == "graphql" ]]; then
+            echo graphql >> "$CALL_LOG"
+            exit 0
+          fi
+          echo unexpected-rest >> "$CALL_LOG"
+          exit 99
+          GH_EMPTY
+          chmod +x "$tmp/fake-bin/gh"
+          : > "$tmp/empty-graphql.calls"
+          if CALL_LOG="$tmp/empty-graphql.calls" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/empty-graphql.stdout" 2>"$tmp/empty-graphql.err"; then
+            echo "empty successful GraphQL response was incorrectly accepted" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          [[ ! -s "$tmp/empty-graphql.stdout" ]]
+          [[ "$(cat "$tmp/empty-graphql.calls")" == "graphql" ]]
+          grep -Fq "GraphQL response validation failed (jq exit 1)" "$tmp/empty-graphql.err"
+          if grep -Fq "unexpected-rest" "$tmp/empty-graphql.calls"; then
+            echo "empty-response fixture unexpectedly called REST" >&2; exit 1
+          fi
+
+          # Valid empty inventories are accepted; malformed nodes shapes are rejected.
+          cat > "$tmp/fake-bin/gh" <<'GH_EMPTY_NODES'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}}'
+          GH_EMPTY_NODES
+          chmod +x "$tmp/fake-bin/gh"
+          empty_nodes="$(PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub)"
+          [[ "$empty_nodes" == "[]" ]]
+
+          cat > "$tmp/fake-bin/gh" <<'GH_OBJECT_NODES'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          printf '%s\n' 'graphql' >> "${CALL_LOG:?CALL_LOG must be set for malformed-response fixtures}"
+          printf '%s\n' '{"data":{"repository":{"pullRequests":{"nodes":{}}}}}'
+          GH_OBJECT_NODES
+          chmod +x "$tmp/fake-bin/gh"
+          : > "$tmp/object-nodes.calls"
+          if CALL_LOG="$tmp/object-nodes.calls" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/object-nodes.stdout" 2>"$tmp/object-nodes.err"; then
+            echo "non-array GraphQL nodes were incorrectly accepted" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          [[ ! -s "$tmp/object-nodes.stdout" ]]
+          [[ "$(cat "$tmp/object-nodes.calls")" == "graphql" ]]
+          # A valid nodes array containing one invalid PR row must fail before stdout.
+          cat > "$tmp/fake-bin/gh" <<'GH_INVALID_ROW'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          printf '%s\n' 'graphql' >> "${CALL_LOG:?CALL_LOG must be set for malformed-response fixtures}"
+          printf '%s\n' '{"data":{"repository":{"pullRequests":{"nodes":[{"number":1},{"number":0}]}}}}'
+          GH_INVALID_ROW
+          chmod +x "$tmp/fake-bin/gh"
+          : > "$tmp/invalid-row.calls"
+          if CALL_LOG="$tmp/invalid-row.calls" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/invalid-row.stdout" 2>"$tmp/invalid-row.err"; then
+            echo "GraphQL inventory with an invalid row was incorrectly accepted" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          [[ ! -s "$tmp/invalid-row.stdout" ]]
+          [[ "$(cat "$tmp/invalid-row.calls")" == "graphql" ]]
+          grep -Fq "GraphQL response validation failed (jq exit 1)" "$tmp/invalid-row.err"
+
+          # Nonempty head and base commit identities are mandatory for every accepted PR row.
+          cat > "$tmp/fake-bin/gh" <<'GH_MISSING_IDENTITY'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          printf '%s\n' 'graphql' >> "${CALL_LOG:?CALL_LOG must be set for malformed-response fixtures}"
+          printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":41,"title":"missing head identity","headRefName":"fixture-41","headRefOid":"","baseRefOid":"base-41","isDraft":false,"url":"https://example.test/41"}]}}}}'
+          GH_MISSING_IDENTITY
+          chmod +x "$tmp/fake-bin/gh"
+          : > "$tmp/missing-identity.calls"
+          if CALL_LOG="$tmp/missing-identity.calls" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/missing-identity.stdout" 2>"$tmp/missing-identity.err"; then
+            echo "GraphQL inventory with a missing commit identity was incorrectly accepted" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          [[ ! -s "$tmp/missing-identity.stdout" ]]
+          [[ "$(cat "$tmp/missing-identity.calls")" == "graphql" ]]
+          grep -Fq "GraphQL response validation failed (jq exit 1)" "$tmp/missing-identity.err"
+
+          # A positive fractional number must fail the integer predicate independently
+          # of the positivity predicate.
+          cat > "$tmp/fake-bin/gh" <<'GH_FRACTIONAL_ROW'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          printf '%s\n' 'graphql' >> "${CALL_LOG:?CALL_LOG must be set for malformed-response fixtures}"
+          printf '%s\n' '{"data":{"repository":{"pullRequests":{"nodes":[{"number":1.5}]}}}}'
+          GH_FRACTIONAL_ROW
+          chmod +x "$tmp/fake-bin/gh"
+          : > "$tmp/fractional-row.calls"
+          if CALL_LOG="$tmp/fractional-row.calls" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/fractional-row.stdout" 2>"$tmp/fractional-row.err"; then
+            echo "positive fractional GraphQL PR number was incorrectly accepted" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          [[ ! -s "$tmp/fractional-row.stdout" ]]
+          [[ "$(cat "$tmp/fractional-row.calls")" == "graphql" ]]
+          grep -Fq "GraphQL response validation failed (jq exit 1)" "$tmp/fractional-row.err"
+
+          # Null check-context collections normalize to empty arrays; malformed non-null
+          # collections still fail the schema validator.
+          cat > "$tmp/fake-bin/gh" <<'GH_NULL_CHECK_CONTEXTS'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":42,"title":"forty-two","headRefName":"fixture-42","headRefOid":"head-42","baseRefOid":"base-42","isDraft":false,"url":"https://example.test/42","statusCheckRollup":{"contexts":null}},{"number":43,"title":"forty-three","headRefName":"fixture-43","headRefOid":"head-43","baseRefOid":"base-43","isDraft":false,"url":"https://example.test/43","statusCheckRollup":{"contexts":{"nodes":null}}}]}}}}'
+          GH_NULL_CHECK_CONTEXTS
+          chmod +x "$tmp/fake-bin/gh"
+          null_contexts="$(PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub)"
+          jq -e 'length == 2 and .[0].statusCheckRollup == [] and .[1].statusCheckRollup == []' <<< "$null_contexts" >/dev/null
+
+          # Numeric check names must be rejected before the renderer receives the inventory.
+          cat > "$tmp/fake-bin/gh" <<'GH_NUMERIC_CHECK_NAME'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":44,"title":"numeric check name","headRefName":"fixture-44","headRefOid":"head-44","baseRefOid":"base-44","isDraft":false,"url":"https://example.test/44","statusCheckRollup":{"contexts":{"nodes":[{"__typename":"CheckRun","name":17,"status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check"}]}}}]}}}}'
+          GH_NUMERIC_CHECK_NAME
+          chmod +x "$tmp/fake-bin/gh"
+          if PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/numeric-check-name.stdout" 2>"$tmp/numeric-check-name.err"; then
+            echo "numeric check name was incorrectly accepted" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          [[ ! -s "$tmp/numeric-check-name.stdout" ]]
+          grep -Fq "GraphQL response validation failed" "$tmp/numeric-check-name.err"
+
+          # Malformed nested check data is rejected through the same sanitized diagnostic path.
+          cat > "$tmp/fake-bin/gh" <<'GH_INVALID_ROLLUP'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          printf '%s\n' 'graphql' >> "${CALL_LOG:?CALL_LOG must be set for malformed-response fixtures}"
+          printf '%s\n' '{"data":{"repository":{"pullRequests":{"nodes":[{"number":1,"statusCheckRollup":{"contexts":{"nodes":{}}}}]}}}}'
+          GH_INVALID_ROLLUP
+          chmod +x "$tmp/fake-bin/gh"
+          : > "$tmp/invalid-rollup.calls"
+          if CALL_LOG="$tmp/invalid-rollup.calls" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/invalid-rollup.stdout" 2>"$tmp/invalid-rollup.err"; then
+            echo "malformed statusCheckRollup was incorrectly accepted" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          [[ ! -s "$tmp/invalid-rollup.stdout" ]]
+          [[ "$(cat "$tmp/invalid-rollup.calls")" == "graphql" ]]
+          grep -Fq "GraphQL response validation failed (jq exit 1)" "$tmp/invalid-rollup.err"
+
+          # Validation stderr must redact fine-grained credentials, not only projection
+          # and transport diagnostics.
+          cat > "$tmp/fake-bin/gh" <<'GH_VALIDATION_SECRET'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          printf '%s\n' '{"data":{"repository":{"pullRequests":{"nodes":[{"number":1}]}}}}'
+          GH_VALIDATION_SECRET
+          chmod +x "$tmp/fake-bin/gh"
+          mkdir -p "$tmp/validation-secret-jq-bin"
+          cat > "$tmp/validation-secret-jq-bin/jq" <<'JQ_VALIDATION_SECRET'
+          #!/usr/bin/env bash
+          if [[ "$*" == *"length > 0"* ]]; then
+            printf '%s\n' 'synthetic validation failure github_pat_abcdEFGHijklMNOPqrstUVWX-1234567890' >&2
+            exit 1
+          fi
+          exec /usr/bin/jq "$@"
+          JQ_VALIDATION_SECRET
+          chmod +x "$tmp/validation-secret-jq-bin/jq"
+          if PATH="$tmp/validation-secret-jq-bin:$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/validation-secret.stdout" 2>"$tmp/validation-secret.err"; then
+            echo "validation diagnostic containing a synthetic fine-grained credential was accepted" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          [[ ! -s "$tmp/validation-secret.stdout" ]]
+          grep -Fq '[REDACTED]' "$tmp/validation-secret.err"
+          if grep -Fq 'github_pat_' "$tmp/validation-secret.err"; then
+            echo "validation diagnostic leaked a fine-grained credential" >&2; exit 1
+          fi
+
+          # Invalid JSON must retain jq's parser exit status (4), not collapse to schema exit 1.
+          cat > "$tmp/fake-bin/gh" <<'GH_INVALID_JSON'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          printf '%s\n' 'graphql' >> "${CALL_LOG:?CALL_LOG must be set for malformed-response fixtures}"
+          printf '%s\n' '{"data":'
+          GH_INVALID_JSON
+          chmod +x "$tmp/fake-bin/gh"
+          : > "$tmp/invalid-json.calls"
+          if CALL_LOG="$tmp/invalid-json.calls" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/invalid-json.stdout" 2>"$tmp/invalid-json.err"; then
+            echo "invalid GraphQL JSON was incorrectly accepted" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          [[ ! -s "$tmp/invalid-json.stdout" ]]
+          [[ "$(cat "$tmp/invalid-json.calls")" == "graphql" ]]
+          grep -Fq "GraphQL response validation failed (jq exit 4)" "$tmp/invalid-json.err"
+
+          # A failed tail must not erase the original UNKNOWN state or command exit status.
+          mkdir -p "$tmp/failing-tail-bin"
+          cat > "$tmp/failing-tail-bin/tail" <<'TAIL'
+          #!/usr/bin/env bash
+          exit 73
+          TAIL
+          chmod +x "$tmp/failing-tail-bin/tail"
+          cat > "$tmp/fake-bin/gh" <<'GH_TAIL_VALIDATION'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          printf '%s\n' 'graphql' >> "${CALL_LOG:?CALL_LOG must be set for diagnostic-read fixtures}"
+          printf '%s\n' '{"data":{"repository":{"pullRequests":{"nodes":{}}}}}'
+          GH_TAIL_VALIDATION
+          chmod +x "$tmp/fake-bin/gh"
+          : > "$tmp/tail-validation.calls"
+          if CALL_LOG="$tmp/tail-validation.calls" PATH="$tmp/failing-tail-bin:$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/tail-validation.stdout" 2>"$tmp/tail-validation.err"; then
+            echo "validation log read failure was incorrectly accepted" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          [[ ! -s "$tmp/tail-validation.stdout" ]]
+          [[ "$(cat "$tmp/tail-validation.calls")" == "graphql" ]]
+          grep -Fq "UNKNOWN: GraphQL response validation failed (jq exit 1); REST offset fallback is disabled. Unable to read GraphQL validation diagnostic." "$tmp/tail-validation.err"
+
+          cat > "$tmp/fake-bin/gh" <<'GH_TAIL_TRANSPORT'
+          #!/usr/bin/env bash
+          printf '%s\n' 'graphql' >> "${CALL_LOG:?CALL_LOG must be set for diagnostic-read fixtures}"
+          printf '%s\n' 'synthetic transport failure' >&2
+          exit 23
+          GH_TAIL_TRANSPORT
+          chmod +x "$tmp/fake-bin/gh"
+          : > "$tmp/tail-transport.calls"
+          if CALL_LOG="$tmp/tail-transport.calls" PATH="$tmp/failing-tail-bin:$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/tail-transport.stdout" 2>"$tmp/tail-transport.err"; then
+            echo "transport log read failure was incorrectly accepted" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          [[ ! -s "$tmp/tail-transport.stdout" ]]
+          [[ "$(cat "$tmp/tail-transport.calls")" == "graphql" ]]
+          grep -Fq "UNKNOWN: GraphQL cursor-based open-PR inventory unavailable (gh exit 23); REST offset fallback is disabled. Unable to read GraphQL transport diagnostic." "$tmp/tail-transport.err"
+
+          # Projection failures must use the same redacted diagnostic channel and publish no JSON.
+          mkdir -p "$tmp/failing-projection-jq"
+          cat > "$tmp/failing-projection-jq/jq" <<'JQ'
+          #!/usr/bin/env bash
+          if [[ "$1" == "-s" && "${2:-}" != "-e" ]]; then
+            printf '%s' '[{"partial":true}]'
+            printf '%s\n' 'synthetic projection failure github_pat_0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-0123456789' >&2
+            exit 42
+          fi
+          exec /usr/bin/jq "$@"
+          JQ
+          chmod +x "$tmp/failing-projection-jq/jq"
+          cat > "$tmp/fake-bin/gh" <<'GH_VALID_PROJECTION'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":1,"title":"projection fixture","headRefName":"fixture","headRefOid":"projection-head","baseRefOid":"projection-base","isDraft":false,"url":"https://example.test/1","statusCheckRollup":{"contexts":{"nodes":[]}}}]}}}}'
+          GH_VALID_PROJECTION
+          chmod +x "$tmp/fake-bin/gh"
+          if PATH="$tmp/failing-projection-jq:$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/projection-failure.stdout" 2>"$tmp/projection-failure.err"; then
+            echo "GraphQL projection failure was incorrectly accepted" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          [[ ! -s "$tmp/projection-failure.stdout" ]]
+          grep -Fq "GraphQL response projection failed (jq exit 42)" "$tmp/projection-failure.err"
+          grep -Fxq 'UNKNOWN: GraphQL response projection failed (jq exit 42); REST offset fallback is disabled. synthetic projection failure [REDACTED]' "$tmp/projection-failure.err"
+          if grep -Eq 'github_pat_[A-Za-z0-9_-]{20,}' "$tmp/projection-failure.err"; then
+            echo "raw synthetic projection credential reached the sanitized diagnostic" >&2; exit 1
+          fi
+
+          # Unreadable diagnostic paths must not suppress the fail-closed UNKNOWN report.
+          mkdir -p "$tmp/unreadable-runner-temp/glafira-open-prs-graphql-error.log"
+          cat > "$tmp/fake-bin/gh" <<'GH_UNREADABLE_TRANSPORT'
+          #!/usr/bin/env bash
+          exit 23
+          GH_UNREADABLE_TRANSPORT
+          chmod +x "$tmp/fake-bin/gh"
+          if RUNNER_TEMP="$tmp/unreadable-runner-temp" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/unreadable-transport.stdout" 2>"$tmp/unreadable-transport.err"; then
+            echo "unreadable transport diagnostic was incorrectly accepted" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          grep -Fq "cannot open GraphQL transport diagnostic log; request was not started" "$tmp/unreadable-transport.err"
+          [[ ! -s "$tmp/unreadable-transport.stdout" ]]
+          if grep -Fq "cursor-based open-PR inventory unavailable" "$tmp/unreadable-transport.err"; then
+            echo "transport log-open failure was misreported as a gh request failure" >&2; exit 1
+          fi
+
+          validation_runner_temp="$tmp/unreadable-validation-runner-temp"
+          mkdir -p "$validation_runner_temp/glafira-open-prs-graphql-validation-error.log"
+          cat > "$tmp/fake-bin/gh" <<'GH_UNREADABLE_VALIDATION'
+          #!/usr/bin/env bash
+          printf '%s\n' '{"data":{"repository":{"pullRequests":{"nodes":{}}}}}'
+          GH_UNREADABLE_VALIDATION
+          chmod +x "$tmp/fake-bin/gh"
+          if RUNNER_TEMP="$validation_runner_temp" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/unreadable-validation.stdout" 2>"$tmp/unreadable-validation.err"; then
+            echo "unreadable validation diagnostic was incorrectly accepted" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          grep -Fq "cannot open GraphQL validation diagnostic log; response cannot be validated" "$tmp/unreadable-validation.err"
+          [[ ! -s "$tmp/unreadable-validation.stdout" ]]
+          if grep -Fq "GraphQL response validation failed" "$tmp/unreadable-validation.err"; then
+            echo "validation log-open failure was misreported as a jq validation failure" >&2; exit 1
+          fi
+
+          # A malformed page after a valid page must still fail schema validation.
+          cat > "$tmp/fake-bin/gh" <<'GH_MALFORMED_LATER_PAGE'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          [[ "$1" == "api" && "$2" == "graphql" && "$3" == "--paginate" ]] || exit 90
+          cat <<'JSON'
+          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"cursor-one"},"nodes":[{"number":1,"title":"valid","headRefName":"a","headRefOid":"h1","baseRefOid":"b1","isDraft":false,"url":"https://example.test/1","statusCheckRollup":{"contexts":{"nodes":[]}}}]}}}}
+          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":{}}}}}
+          JSON
+          GH_MALFORMED_LATER_PAGE
+          chmod +x "$tmp/fake-bin/gh"
+          if malformed_later_page="$(PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/malformed-later-page.stdout" 2>"$tmp/malformed-later-page.err")"; then
+            echo "valid first page followed by malformed nodes object was accepted" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          [[ -z "$malformed_later_page" && ! -s "$tmp/malformed-later-page.stdout" ]]
+          grep -Fq "GraphQL response validation failed (jq exit 1)" "$tmp/malformed-later-page.err"
 
           # A later-page GraphQL failure must discard partial stdout and never call REST.
           cat > "$tmp/fake-bin/gh" <<'GH'
@@ -1874,7 +2212,12 @@ jobs:
           fi
           grep -Fq "PR inventory comparison failed (jq exit 42)" "$tmp/reconcile-jq-failed.err"
           grep -Fq "UNKNOWN: PR inventory comparison failed (exit 2)" "$tmp/reconcile-jq-failed.err"
-          if bash "$reconcile" "$tmp/large-prs.json" "$tmp" "$tmp/fetch-same-prs.sh" "$comparator" "$tmp/large-prs.json" 2>"$tmp/local-open-error.log"; then
+          grep -Fq "PR inventory comparison failed (jq exit 42)" "$tmp/reconcile-jq-failed.err"
+          grep -Fq "UNKNOWN: PR inventory comparison failed (exit 2)" "$tmp/reconcile-jq-failed.err"
+          [[ "$(wc -l < "$tmp/jq-failed-fetch.log")" -eq 1 ]]
+
+          : > "$tmp/local-open-fetch.log"
+          if FETCH_CALL_LOG="$tmp/local-open-fetch.log" bash "$reconcile" "$tmp/large-prs.json" "$tmp" "$tmp/fetch-same-prs.sh" "$comparator" "$tmp/large-prs.json" 2>"$tmp/local-open-error.log"; then
             echo "unwritable local snapshot path was incorrectly accepted" >&2; exit 1
           else
             [[ "$?" -eq 1 ]]
