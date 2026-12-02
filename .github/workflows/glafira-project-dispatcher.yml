@@ -2881,7 +2881,7 @@ jobs:
           [[ "$(wc -l < "$tmp/fetch-calls.log")" -eq "$fetch_count_before" ]]
           changed_result="$(FETCH_CALL_LOG="$tmp/fetch-calls.log" bash "$reconcile" "$tmp/large-prs.json" "$tmp/reconcile-changed.json" "$tmp/fetch-same-prs.sh" "$comparator" "$tmp/large-prs-head-delta.json")"
           [[ "$changed_result" == "CHANGED" ]]
-          [[ "$(wc -l < "$tmp/fetch-calls.log")" -eq 2 ]]
+          [[ "$(wc -l < "$tmp/fetch-calls.log")" -eq $((fetch_count_before + 2)) ]]
           # A valid near-limit destination basename must not be extended for staging.
           long_basename="$(printf 'x%.0s' {1..245}).json"
           long_latest="$tmp/$long_basename"
