@@ -2679,6 +2679,7 @@ jobs:
           DISPATCHER_HISTORY_DECODE_COUNT_FILE="$tmp/history-decode-count" PATH="$tmp/fake-bin:$PATH" \
             bash "$fetch_runs" micronizationlab/glafira-ai-hub "$tmp/decode-prs.json" > "$tmp/decode-runs.json"
           [[ "$(cat "$tmp/history-decode-count")" -eq 1 ]]
+          rm -f "$tmp/fake-bin/jq"
           echo "dispatcher decodes accumulated bounded history once in the fetcher: PASS"
 
           # A 5,000-PR snapshot exceeds Linux's per-argument size limit. File-based
