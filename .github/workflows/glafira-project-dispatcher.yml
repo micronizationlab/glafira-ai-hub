@@ -918,6 +918,55 @@ jobs:
           ! grep -q 'evil.test' <<< "$output"
           ! grep -q '\[link\]' <<< "$output"
 
+          # The production publisher must publish every distinct PR row, not just a header.
+          : > "$tmp/publisher-success.md"
+          bash "$RUNNER_TEMP/publish-dispatcher-status.sh" "$renderer" "$tmp/prs.json" "$tmp/runs.json" "$tmp/publisher-success.md"
+          expected_published_rows="$(jq 'length' "$tmp/prs.json")"
+          actual_published_rows="$(grep -c '^| \[#' "$tmp/publisher-success.md")"
+          [[ "$actual_published_rows" -eq "$expected_published_rows" ]]
+          grep -Fq '| [#553]' "$tmp/publisher-success.md"
+          grep -Fq '| [#566]' "$tmp/publisher-success.md"
+          echo "production publisher writes every distinct PR row to GITHUB_STEP_SUMMARY: PASS"
+
+          # A renderer failure may add an UNKNOWN diagnostic, but never a normal-looking table.
+          cat > "$tmp/failing-renderer.sh" <<'FAIL_RENDERER'
+          #!/usr/bin/env bash
+          printf '%s\n' '| [#999](https://example.test/999) partial |'
+          exit 42
+          FAIL_RENDERER
+          chmod +x "$tmp/failing-renderer.sh"
+          if bash "$RUNNER_TEMP/publish-dispatcher-status.sh" "$tmp/failing-renderer.sh" "$tmp/prs.json" "$tmp/runs.json" "$tmp/publisher-failure.md"; then
+            echo "production publisher accepted renderer failure" >&2; exit 1
+          fi
+          grep -Fq "ERROR: Dispatcher reconciliation incomplete" "$tmp/publisher-failure.md"
+          ! grep -Fq "| PR |" "$tmp/publisher-failure.md"
+          ! grep -Fq "| [#999]" "$tmp/publisher-failure.md"
+          ! grep -Fq "# GLAFIRA Project Dispatcher" "$tmp/publisher-failure.md"
+
+          # A clean-EOF shortening during the publisher's second readback must be detected.
+          mkdir -p "$tmp/short-publisher-cat-bin"
+          cat > "$tmp/short-publisher-cat-bin/cat" <<'CAT'
+          #!/usr/bin/env bash
+          for argument in "$@"; do
+            case "$argument" in
+              *glafira-dispatcher-rendered-rows.*)
+                /usr/bin/truncate -s 1 "$argument"
+                /bin/cat "$argument"
+                exit 0
+                ;;
+            esac
+          done
+          exec /bin/cat "$@"
+          CAT
+          chmod +x "$tmp/short-publisher-cat-bin/cat"
+          if PATH="$tmp/short-publisher-cat-bin:$PATH" bash "$RUNNER_TEMP/publish-dispatcher-status.sh" "$renderer" "$tmp/prs.json" "$tmp/runs.json" "$tmp/publisher-shortened.md"; then
+            echo "production publisher accepted a shortened Markdown readback" >&2; exit 1
+          fi
+          grep -Fq "ERROR: Dispatcher reconciliation incomplete" "$tmp/publisher-shortened.md"
+          ! grep -Fq "| PR |" "$tmp/publisher-shortened.md"
+          ! grep -Fq "# GLAFIRA Project Dispatcher" "$tmp/publisher-shortened.md"
+          echo "production publisher rejects shortened Markdown readback before publishing table: PASS"
+
           mkdir -p "$tmp/fake-bin"
           # PR pagination and status-check pagination use independent GraphQL connections.
           cat > "$tmp/fake-bin/gh" <<'GH'
