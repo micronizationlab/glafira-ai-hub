@@ -80,21 +80,25 @@ fun exportProjectToFile(context: Context, project: Project, agentNames: List<Str
 }
 
 // ===== 12. Массовое удаление истории проекта =====
-fun deleteProjectHistory(context: Context, projectId: String): Int {
+fun deleteProjectHistory(context: Context, projectId: String): Int = GlafiraFileMaintenance.withExclusive {
+    // Hold one maintenance lease for discovery and every deletion. A backup cannot
+    // interleave between chat files and turn a timeout into a partially deleted project.
     val files = context.filesDir.listFiles().orEmpty()
     val historyKeys = files.map { it.name.substringBefore(".json") }
         .filter { it.startsWith("chat_${projectId}_") }.distinct().map { it.removePrefix("chat_") }
     historyKeys.forEach { historyStore(context.filesDir, it).delete() }
     val pinned = files.filter { it.name.startsWith("pinned_${projectId}_") }
     pinned.forEach { check(!it.exists() || it.delete()) { "Cannot delete ${it.name}" } }
-    return historyKeys.size + pinned.size
+    historyKeys.size + pinned.size
 }
 
 // ===== 6. Очистка чата =====
 fun clearChat(context: Context, historyKey: String): Boolean = try {
-    historyStore(context.filesDir, historyKey).delete()
-    context.filesDir.listFiles().orEmpty().filter { it.name.startsWith("pinned_$historyKey.json") }.forEach {
-        check(!it.exists() || it.delete()) { "Cannot delete ${it.name}" }
+    GlafiraFileMaintenance.withExclusive {
+        historyStore(context.filesDir, historyKey).delete()
+        context.filesDir.listFiles().orEmpty().filter { it.name.startsWith("pinned_$historyKey.json") }.forEach {
+            check(!it.exists() || it.delete()) { "Cannot delete ${it.name}" }
+        }
     }
     true
 } catch (error: Exception) {
