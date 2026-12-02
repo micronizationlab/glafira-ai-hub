@@ -13,7 +13,17 @@ private fun draftKey(projectId: String, agentName: String): String {
 }
 
 /** Blocking storage API. Android callers must execute it on a worker dispatcher. */
+internal fun requireActiveDraftProject(projectId: String, projects: List<Project>) {
+    if (projects.none { it.id == projectId }) {
+        throw java.io.IOException("Проект уже удалён. Черновик не сохранён.")
+    }
+}
+
+/** Blocking storage API. Android callers must execute it on a worker dispatcher. */
 fun saveDraft(context: Context, projectId: String, agentName: String, text: String) = GlafiraFileMaintenance.withExclusive {
+    // Revalidate while holding the same lock used by project deletion. A queued write
+    // from a disposed chat can therefore never recreate a deleted project's private draft.
+    requireActiveDraftProject(projectId, loadProjects(context))
     val prefs = context.getSharedPreferences("glafira_prefs", Context.MODE_PRIVATE)
     if (!prefs.edit().putString(draftKey(projectId, agentName), text).commit()) {
         recordStorageDiagnostic(context.filesDir, "glafira_prefs", "draft_commit_failed")
