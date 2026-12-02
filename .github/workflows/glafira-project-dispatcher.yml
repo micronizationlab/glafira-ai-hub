@@ -1870,7 +1870,7 @@ jobs:
           cat > "$tmp/fake-bin/gh" <<'GH_NULL_CHECK_CONTEXTS'
           #!/usr/bin/env bash
           set -euo pipefail
-          printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":42,"title":"forty-two","headRefName":"fixture-42","headRefOid":"head-42","baseRefOid":"base-42","isDraft":false,"url":"https://example.test/42","statusCheckRollup":{"contexts":null}},{"number":43,"title":"forty-three","headRefName":"fixture-43","headRefOid":"head-43","baseRefOid":"base-43","isDraft":false,"url":"https://example.test/43","statusCheckRollup":{"contexts":{"nodes":null}}}]}}}}'
+          printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":42,"state":"OPEN","title":"forty-two","headRefName":"fixture-42","headRefOid":"head-42","baseRefName":"main","baseRefOid":"base-42","isDraft":false,"url":"https://example.test/42","statusCheckRollup":{"contexts":null}},{"number":43,"state":"OPEN","title":"forty-three","headRefName":"fixture-43","headRefOid":"head-43","baseRefName":"main","baseRefOid":"base-43","isDraft":false,"url":"https://example.test/43","statusCheckRollup":{"contexts":{"nodes":null}}}]}}}}'
           GH_NULL_CHECK_CONTEXTS
           chmod +x "$tmp/fake-bin/gh"
           null_contexts="$(PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub)"
