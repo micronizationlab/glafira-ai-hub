@@ -50,6 +50,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     private var fixtureLifetimeFileLock: java.nio.channels.FileLock? = null
     private inner class FixtureBackupRuntimeHooks : GlafiraBackupRuntimeHooks {
         var failCommittedCleanupOnce = false
+        var beforeRollbackJournalReservation: (() -> Unit)? = null
         var failCommittedCleanupCount = 0
         var failParentDirectorySyncOnce = false
         var failCommittedJournalDirectoryDeleteCount = 0
@@ -77,6 +78,9 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 }
                 throw IOException("injected pause failure after restore")
             }
+        }
+        override fun beforeRollbackJournalReservation() {
+            beforeRollbackJournalReservation?.invoke()
         }
         override fun beforeCommittedJournalCleanup() {
             if (failCommittedCleanupOnce || failCommittedCleanupCount > 0) {
@@ -138,6 +142,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             fixtureRuntimeHooks.pauseCount = 0
             fixtureRuntimeHooks.failPauseForRestoreCount = 0
             fixtureRuntimeHooks.failPlaintextSnapshotDirectorySyncOnce = false
+            fixtureRuntimeHooks.beforeRollbackJournalReservation = null
             val aliasSuffix = testRunId.replace("-", "")
             rollbackCipher = GlafiraRollbackSnapshotCipher("glafira_test_rollback_$aliasSuffix")
             check(rollbackCipher.keyAlias != GlafiraRollbackSnapshotCipher.PRODUCTION_KEY_ALIAS)
