@@ -672,6 +672,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val noBackupRoot = context.noBackupFilesDir.toPath().toAbsolutePath().normalize()
         val expectedNoBackupRoot = fixtureRoot.resolve("no-backup")
         val expectedJournal = expectedNoBackupRoot.resolve("glafira-restore-journal")
+        val cleanupPlanName = expectedJournal.fileSystem.getPath("cleanup-plan")
         val dataRoot = appContext.dataDir.toPath().toAbsolutePath().normalize()
         val cacheRoot = appContext.cacheDir.toPath().toAbsolutePath().normalize()
         check(cacheRoot == dataRoot.resolve("cache") && fixtureRoot.parent == cacheRoot) {
@@ -696,6 +697,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val expectedNoBackupStat = Os.lstat(expectedNoBackupRoot.toString())
         val expectedJournalStat = Os.lstat(expectedJournal.toString())
         var expectedJournalOwnerKey: Any? = null
+        var expectedCleanupPlanKey: Any? = null
+        var expectedCleanupPlanContents: String? = null
         // Pin both directory identities before any injected race can replace their paths.
         // The parent descriptor is used for its own durability barrier; syncing a later
         // pathname lookup could otherwise fsync a replacement directory.
@@ -785,12 +788,104 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                             val allowedNames = setOf(
                                 "restore.pending", "restore.pending.tmp", "restore.committed",
                                 "restore.committed.tmp", "database.db", "files.glb", "test-owner",
-                                *additionalAllowedNames.toTypedArray()
+                                "cleanup-plan", *additionalAllowedNames.toTypedArray()
                             )
+                            val originalAllowedNames = allowedNames - "cleanup-plan"
                             fun originalNameForQuarantine(name: String): String? {
                                 val prefix = ".cleanup-" + runId + "-"
                                 if (!name.startsWith(prefix)) return null
-                                return name.removePrefix(prefix).takeIf { it in allowedNames }
+                                return name.removePrefix(prefix).takeIf { it in originalAllowedNames }
+                            }
+                            // Publish a durable identity manifest before the first quarantine
+                            // rename. A retry may trust a quarantined entry only when its
+                            // inode identity matches the manifest written before that move.
+                            val planAttributes = try {
+                                journalDirectory.getFileAttributeView(
+                                    cleanupPlanName, BasicFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS
+                                )?.readAttributes() ?: throw IOException("Rollback cleanup-plan attributes are unavailable.")
+                            } catch (_: NoSuchFileException) {
+                                null
+                            }
+                            val cleanupPlanRecords = linkedMapOf<String, String>()
+                            if (planAttributes == null) {
+                                check(entries.none { originalNameForQuarantine(it.fileName.toString()) != null }) {
+                                    "Refusing to resume a quarantined rollback entry without its durable identity manifest."
+                                }
+                                for (entry in entries) {
+                                    val originalName = entry.fileName.toString()
+                                    check(originalName in originalAllowedNames) {
+                                        "Refusing to include unexpected content in the rollback cleanup manifest."
+                                    }
+                                    val attributes = journalDirectory.getFileAttributeView(
+                                        entry.fileName, BasicFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS
+                                    )?.readAttributes() ?: throw IOException("Rollback cleanup-plan source attributes are unavailable.")
+                                    check(attributes.isRegularFile && !attributes.isSymbolicLink) {
+                                        "Refusing to manifest a linked or non-file rollback journal entry."
+                                    }
+                                    val key = attributes.fileKey()
+                                        ?: throw IOException("Rollback cleanup-plan source identity is unavailable.")
+                                    val keyText = key.toString()
+                                    check(keyText.isNotBlank() && keyText.none { it == '\n' || it == '\r' || it == '\t' }) {
+                                        "Rollback cleanup-plan source identity cannot be serialized safely."
+                                    }
+                                    cleanupPlanRecords[originalName] = keyText
+                                }
+                                val planContents = buildString {
+                                    append("GLAFIRA-ROLLBACK-CLEANUP-PLAN-V1\n")
+                                    append(runId).append('\n')
+                                    for ((name, key) in cleanupPlanRecords) {
+                                        append(name).append('\t').append(key).append('\n')
+                                    }
+                                }
+                                val planChannel = journalDirectory.newByteChannel(
+                                    cleanupPlanName,
+                                    setOf<OpenOption>(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)
+                                )
+                                val planFileChannel = planChannel as? FileChannel
+                                    ?: throw IOException("Rollback cleanup manifest channel does not support durable sync.")
+                                planFileChannel.use {
+                                    val bytes = ByteBuffer.wrap(planContents.toByteArray(Charsets.UTF_8))
+                                    while (bytes.hasRemaining()) it.write(bytes)
+                                    it.force(true)
+                                }
+                                Os.fsync(journalDirectoryFd)
+                                val publishedPlan = journalDirectory.getFileAttributeView(
+                                    cleanupPlanName, BasicFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS
+                                )?.readAttributes() ?: throw IOException("Published rollback cleanup manifest attributes are unavailable.")
+                                expectedCleanupPlanKey = publishedPlan.fileKey()
+                                    ?: throw IOException("Published rollback cleanup manifest identity is unavailable.")
+                                expectedCleanupPlanContents = planContents
+                            } else {
+                                check(planAttributes.isRegularFile && !planAttributes.isSymbolicLink) {
+                                    "Refusing to use a linked or non-file rollback cleanup manifest."
+                                }
+                                expectedCleanupPlanKey = planAttributes.fileKey()
+                                    ?: throw IOException("Rollback cleanup manifest identity is unavailable.")
+                                val planChannel = journalDirectory.newByteChannel(
+                                    cleanupPlanName, setOf<OpenOption>(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
+                                )
+                                val planContents = Channels.newInputStream(planChannel)
+                                    .bufferedReader(Charsets.UTF_8).use { it.readText() }
+                                val planLines = planContents.lineSequence().toList()
+                                check(planLines.size >= 2 &&
+                                    planLines[0] == "GLAFIRA-ROLLBACK-CLEANUP-PLAN-V1" &&
+                                    planLines[1] == runId
+                                ) { "Rollback cleanup manifest is malformed or belongs to another fixture." }
+                                for (line in planLines.drop(2)) {
+                                    val separator = line.indexOf('\t')
+                                    check(separator > 0 && line.indexOf('\t', separator + 1) < 0) {
+                                        "Rollback cleanup manifest contains a malformed identity record."
+                                    }
+                                    val originalName = line.substring(0, separator)
+                                    val keyText = line.substring(separator + 1)
+                                    check(originalName in originalAllowedNames && keyText.isNotBlank()) {
+                                        "Rollback cleanup manifest contains an unrecognised entry identity."
+                                    }
+                                    check(cleanupPlanRecords.put(originalName, keyText) == null) {
+                                        "Rollback cleanup manifest contains duplicate entry identities."
+                                    }
+                                }
+                                expectedCleanupPlanContents = planContents
                             }
                             // The parent owner marker is the durable retry proof. The in-journal
                             // marker is additional proof, but after crash-safe partial cleanup it
@@ -805,7 +900,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                             }
                             if (journalOwnerAttributes == null) {
                                 check(recordedOwner == runId && entries.all {
-                                    originalNameForQuarantine(it.fileName.toString()) != null
+                                    it.fileName == cleanupPlanName ||
+                                        originalNameForQuarantine(it.fileName.toString()) != null
                                 }) {
                                     "Missing in-journal retry marker is accepted only when external owner proof and recognised cleanup quarantines remain."
                                 }
@@ -827,8 +923,9 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                             val validatedEntryKeys = linkedMapOf<Path, Any>()
                             for (entry in entries) {
                                 val name = entry.fileName
-                                val originalName = originalNameForQuarantine(name.toString())
-                                check(name.toString() in allowedNames || originalName != null) {
+                                if (name == cleanupPlanName) continue
+                                val originalName = originalNameForQuarantine(name.toString()) ?: name.toString()
+                                check(name.toString() in originalAllowedNames || originalNameForQuarantine(name.toString()) != null) {
                                     "Refusing to delete unexpected rollback journal content: $name"
                                 }
                                 val attributes = journalDirectory.getFileAttributeView(
@@ -837,11 +934,27 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                 check(attributes.isRegularFile && !attributes.isSymbolicLink) {
                                     "Refusing to delete a linked or non-file rollback journal entry."
                                 }
-                                validatedEntryKeys[name] = attributes.fileKey()
+                                val entryKey = attributes.fileKey()
                                     ?: throw IOException("Rollback journal entry identity is unavailable.")
+                                val recordedKey = cleanupPlanRecords[originalName]
+                                    ?: throw IOException("Rollback journal entry has no pre-move durable identity record.")
+                                check(entryKey.toString() == recordedKey) {
+                                    "Rollback journal entry identity differs from its pre-move cleanup manifest."
+                                }
+                                if (originalName == "test-owner") {
+                                    val ownerChannel = journalDirectory.newByteChannel(
+                                        name, setOf<OpenOption>(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
+                                    )
+                                    val ownerContents = Channels.newInputStream(ownerChannel)
+                                        .bufferedReader(Charsets.UTF_8).use { it.readText() }
+                                    check(ownerContents == runId) {
+                                        "Quarantined rollback owner marker does not match the durable cleanup manifest."
+                                    }
+                                }
+                                validatedEntryKeys[name] = entryKey
                             }
                             for ((name, expectedEntryKey) in validatedEntryKeys) {
-                                if (name.toString() != "test-owner") {
+                                if (name.toString() != "test-owner" && name != cleanupPlanName) {
                                     beforeJournalEntryRemoval(name)
                                     val expectedContent = if (originalNameForQuarantine(name.toString()) == "test-owner") runId else null
                                     removeValidatedJournalEntry(
@@ -893,7 +1006,11 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                             // key can be deleted; directory identity alone does not prove
                             // that no late journal entry appeared after the initial drain.
                             val remainingNames = journalDirectory.toList().map { it.fileName.toString() }
-                            val expectedRemainingNames = if (expectedJournalOwnerKey == null) emptySet() else setOf("test-owner")
+                            val expectedRemainingNames = if (expectedJournalOwnerKey == null) {
+                                setOf("cleanup-plan")
+                            } else {
+                                setOf("test-owner", "cleanup-plan")
+                            }
                             check(remainingNames.size == remainingNames.toSet().size &&
                                 remainingNames.toSet() == expectedRemainingNames
                             ) {
@@ -970,7 +1087,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             }
             val entriesBeforeRetryMarkerRemoval = journalDirectory.toList().map { it.fileName.toString() }
             val expectedEntriesBeforeRetryMarkerRemoval =
-                if (markerAttributes == null) emptySet() else setOf("test-owner")
+                if (markerAttributes == null) setOf("cleanup-plan") else setOf("test-owner", "cleanup-plan")
             check(entriesBeforeRetryMarkerRemoval.size == entriesBeforeRetryMarkerRemoval.toSet().size &&
                 entriesBeforeRetryMarkerRemoval.toSet() == expectedEntriesBeforeRetryMarkerRemoval
             ) {
@@ -999,6 +1116,27 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 check(expectedJournalOwnerKey == null && recordedOwner == runId) {
                     "Retry marker disappeared without an independently validated external owner record."
                 }
+            }
+            val finalPlanAttributes = journalDirectory.getFileAttributeView(
+                cleanupPlanName, BasicFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS
+            )?.readAttributes() ?: throw IOException("Rollback cleanup manifest disappeared before final removal.")
+            check(finalPlanAttributes.isRegularFile && !finalPlanAttributes.isSymbolicLink &&
+                finalPlanAttributes.fileKey() == expectedCleanupPlanKey
+            ) { "Rollback cleanup manifest was replaced before final removal." }
+            val finalPlanChannel = journalDirectory.newByteChannel(
+                cleanupPlanName, setOf<OpenOption>(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
+            )
+            val finalPlanContents = Channels.newInputStream(finalPlanChannel)
+                .bufferedReader(Charsets.UTF_8).use { it.readText() }
+            check(finalPlanContents == expectedCleanupPlanContents) {
+                "Rollback cleanup manifest changed before final removal."
+            }
+            journalDirectory.deleteFile(cleanupPlanName)
+            checkDirectoryDescriptorIdentity(expectedJournal, journalDirectoryFd, expectedJournalKey, expectedJournalStat.st_dev, expectedJournalStat.st_ino)
+            Os.fsync(journalDirectoryFd)
+            checkDirectoryDescriptorIdentity(expectedJournal, journalDirectoryFd, expectedJournalKey, expectedJournalStat.st_dev, expectedJournalStat.st_ino)
+            check(!journalDirectory.iterator().hasNext()) {
+                "Rollback journal is not empty after durable cleanup manifest removal."
             }
         }
         openSecureDirectory(expectedNoBackupRoot).use { parent ->
