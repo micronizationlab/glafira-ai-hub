@@ -3,6 +3,7 @@ name: GLAFIRA Project Dispatcher
 on:
   push:
     branches:
+      - main
       - glafira/project-dispatcher-v1
   workflow_run:
     workflows:
@@ -11,7 +12,7 @@ on:
       - GLAFIRA Java Format Check
     types: [completed]
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, closed]
   schedule:
     - cron: "*/15 * * * *"
   workflow_dispatch:
