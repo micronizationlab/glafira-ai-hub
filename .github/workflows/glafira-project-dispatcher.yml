@@ -199,6 +199,16 @@ jobs:
           prs_file="$2"
           runs_file="$3"
           summary="$4"
+          if [[ ! -e "$summary" && ! -L "$summary" ]]; then
+            (umask 077; : > "$summary") || {
+              echo "UNKNOWN: cannot initialize the step summary file." >&2
+              exit 1
+            }
+          fi
+          [[ -f "$summary" && ! -L "$summary" ]] || {
+            echo "UNKNOWN: step summary must be a regular, non-symlink file." >&2
+            exit 1
+          }
           write_error() {
             {
               echo "## ERROR: Dispatcher reconciliation incomplete"
@@ -1013,6 +1023,12 @@ jobs:
           grep -Fq '| [#553]' "$tmp/publisher-success.md"
           grep -Fq '| [#566]' "$tmp/publisher-success.md"
           echo "production publisher writes every distinct PR row to GITHUB_STEP_SUMMARY: PASS"
+          new_summary="$tmp/publisher-new-summary.md"
+          [[ ! -e "$new_summary" && ! -L "$new_summary" ]]
+          bash "$RUNNER_TEMP/publish-dispatcher-status.sh" "$renderer" "$tmp/prs.json" "$tmp/runs.json" "$new_summary"
+          [[ -f "$new_summary" && ! -L "$new_summary" ]]
+          [[ "$(grep -c '^| \\[#' "$new_summary")" -eq "$expected_published_rows" ]]
+          echo "production publisher initializes a missing summary file: PASS"
 
           # A renderer failure may add an UNKNOWN diagnostic, but never a normal-looking table.
           cat > "$tmp/failing-renderer.sh" <<'FAIL_RENDERER'
