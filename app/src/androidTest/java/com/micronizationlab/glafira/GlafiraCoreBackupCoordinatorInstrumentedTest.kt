@@ -546,7 +546,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         directory: SecureDirectoryStream<Path>,
         name: Path,
         expectedFileKey: Any,
-        runId: String
+        runId: String,
+        expectedContents: String? = null
     ) {
         // Atomically move the validated name to an unpredictable quarantine name.
         // If the source was replaced between validation and move, preserve the moved
@@ -558,6 +559,15 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         )?.readAttributes() ?: throw IOException("Quarantined rollback entry attributes are unavailable.")
         if (!moved.isRegularFile || moved.isSymbolicLink || moved.fileKey() != expectedFileKey) {
             throw IOException("Rollback journal entry changed after validation; quarantined replacement was preserved.")
+        }
+        if (expectedContents != null) {
+            val channel = directory.newByteChannel(
+                quarantineName, setOf<OpenOption>(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
+            )
+            val contents = Channels.newInputStream(channel).bufferedReader(Charsets.UTF_8).use { it.readText() }
+            if (contents != expectedContents) {
+                throw IOException("Quarantined rollback owner marker content changed; preserving retry proof.")
+            }
         }
         directory.deleteFile(quarantineName)
     }
@@ -647,6 +657,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             ?: throw IOException("Rollback journal identity is unavailable before opening.")
         val expectedNoBackupStat = Os.lstat(expectedNoBackupRoot.toString())
         val expectedJournalStat = Os.lstat(expectedJournal.toString())
+        var expectedJournalOwnerKey: Any? = null
         // Pin both directory identities before any injected race can replace their paths.
         // The parent descriptor is used for its own durability barrier; syncing a later
         // pathname lookup could otherwise fsync a replacement directory.
@@ -736,16 +747,27 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                 "restore.committed.tmp", "database.db", "files.glb", "test-owner",
                                 *additionalAllowedNames.toTypedArray()
                             )
-                            // Even an empty journal directory is mutable recovery state.
-                            // Never remove it without an explicit run-specific owner proof.
-                            run {
-                                val journalOwnerName = dataRoot.fileSystem.getPath("test-owner")
-                                val journalOwnerAttributes = journalDirectory.getFileAttributeView(
+                            // The parent owner marker is the durable retry proof. The in-journal
+                            // marker is additional proof, but after crash-safe partial cleanup it
+                            // may already be gone from an otherwise-empty journal.
+                            val journalOwnerName = dataRoot.fileSystem.getPath("test-owner")
+                            val journalOwnerAttributes = try {
+                                journalDirectory.getFileAttributeView(
                                     journalOwnerName, BasicFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS
                                 )?.readAttributes() ?: throw IOException("Test journal owner-marker attributes are unavailable.")
+                            } catch (_: NoSuchFileException) {
+                                null
+                            }
+                            if (journalOwnerAttributes == null) {
+                                check(entries.isEmpty() && recordedOwner == runId) {
+                                    "Missing in-journal retry marker is accepted only for an empty journal with external owner proof."
+                                }
+                            } else {
                                 check(journalOwnerAttributes.isRegularFile && !journalOwnerAttributes.isSymbolicLink) {
                                     "Refusing to delete a nonempty rollback journal without a regular test owner marker."
                                 }
+                                expectedJournalOwnerKey = journalOwnerAttributes.fileKey()
+                                    ?: throw IOException("Test journal owner-marker identity is unavailable.")
                                 val journalOwnerChannel = journalDirectory.newByteChannel(
                                     journalOwnerName, setOf<OpenOption>(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
                                 )
@@ -755,6 +777,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                     "Refusing to delete a rollback journal not proven to belong to this test run."
                                 }
                             }
+                            val validatedEntryKeys = linkedMapOf<Path, Any>()
                             for (entry in entries) {
                                 val name = entry.fileName
                                 check(name.toString() in allowedNames) {
@@ -766,10 +789,12 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                 check(attributes.isRegularFile && !attributes.isSymbolicLink) {
                                     "Refusing to delete a linked or non-file rollback journal entry."
                                 }
+                                validatedEntryKeys[name] = attributes.fileKey()
+                                    ?: throw IOException("Rollback journal entry identity is unavailable.")
                             }
-                            for (entry in entries) {
-                                if (entry.fileName.toString() != "test-owner") {
-                                    journalDirectory.deleteFile(entry.fileName)
+                            for ((name, expectedEntryKey) in validatedEntryKeys) {
+                                if (name.toString() != "test-owner") {
+                                    removeValidatedJournalEntry(journalDirectory, name, expectedEntryKey, runId)
                                 }
                             }
                             beforeJournalPathValidation()
@@ -781,14 +806,14 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                 "Rollback journal path was replaced before sync."
                             }
                             try {
-                                checkDirectoryDescriptorIdentity(expectedJournal, journalDirectoryFd, expectedJournalKey)
+                                checkDirectoryDescriptorIdentity(expectedJournal, journalDirectoryFd, expectedJournalKey, expectedJournalStat.st_dev, expectedJournalStat.st_ino)
                                 Os.fsync(journalDirectoryFd)
-                                checkDirectoryDescriptorIdentity(expectedJournal, journalDirectoryFd, expectedJournalKey)
+                                checkDirectoryDescriptorIdentity(expectedJournal, journalDirectoryFd, expectedJournalKey, expectedJournalStat.st_dev, expectedJournalStat.st_ino)
                                 // Persist the directory entry state through the pinned parent
                                 // descriptor, never by reopening expectedNoBackupRoot by path.
-                                checkDirectoryDescriptorIdentity(expectedNoBackupRoot, noBackupDirectoryFd, expectedNoBackupKey)
+                                checkDirectoryDescriptorIdentity(expectedNoBackupRoot, noBackupDirectoryFd, expectedNoBackupKey, expectedNoBackupStat.st_dev, expectedNoBackupStat.st_ino)
                                 Os.fsync(noBackupDirectoryFd)
-                                checkDirectoryDescriptorIdentity(expectedNoBackupRoot, noBackupDirectoryFd, expectedNoBackupKey)
+                                checkDirectoryDescriptorIdentity(expectedNoBackupRoot, noBackupDirectoryFd, expectedNoBackupKey, expectedNoBackupStat.st_dev, expectedNoBackupStat.st_ino)
                             } catch (error: Exception) {
                                 throw IOException("Could not fsync the opened rollback journal and parent directories.", error)
                             }
@@ -844,26 +869,35 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 ?.readAttributes()?.fileKey() ?: throw IOException("Rollback journal identity is unavailable after key cleanup.")
             check(currentKey == expectedJournalKey) { "Rollback journal changed before retry-record cleanup." }
             val markerName = dataRoot.fileSystem.getPath("test-owner")
-            val markerExists = Files.exists(expectedJournal.resolve("test-owner"), LinkOption.NOFOLLOW_LINKS)
-            if (markerExists) {
-                val attributes = journalDirectory.getFileAttributeView(
+            val markerAttributes = try {
+                journalDirectory.getFileAttributeView(
                     markerName, BasicFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS
                 )?.readAttributes() ?: throw IOException("Rollback journal retry-record attributes are unavailable.")
-                check(attributes.isRegularFile && !attributes.isSymbolicLink) {
+            } catch (_: NoSuchFileException) {
+                null
+            }
+            if (markerAttributes != null) {
+                check(markerAttributes.isRegularFile && !markerAttributes.isSymbolicLink) {
                     "Refusing to remove a linked rollback journal retry record."
                 }
-                val channel = journalDirectory.newByteChannel(
-                    markerName, setOf<OpenOption>(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
+                val markerKey = markerAttributes.fileKey()
+                    ?: throw IOException("Rollback journal retry-record identity is unavailable.")
+                if (expectedJournalOwnerKey != null && markerKey != expectedJournalOwnerKey) {
+                    throw IOException("Rollback journal retry record was replaced after validation.")
+                }
+                removeValidatedJournalEntry(
+                    journalDirectory, markerName, markerKey, runId, expectedContents = runId
                 )
-                val recorded = Channels.newInputStream(channel).bufferedReader(Charsets.UTF_8).use { it.readText() }
-                check(recorded == runId) { "Rollback journal retry record belongs to another test run." }
-                journalDirectory.deleteFile(markerName)
-                checkDirectoryDescriptorIdentity(expectedJournal, journalDirectoryFd, expectedJournalKey)
+                checkDirectoryDescriptorIdentity(expectedJournal, journalDirectoryFd, expectedJournalKey, expectedJournalStat.st_dev, expectedJournalStat.st_ino)
                 Os.fsync(journalDirectoryFd)
-                checkDirectoryDescriptorIdentity(expectedJournal, journalDirectoryFd, expectedJournalKey)
-                checkDirectoryDescriptorIdentity(expectedNoBackupRoot, noBackupDirectoryFd, expectedNoBackupKey)
+                checkDirectoryDescriptorIdentity(expectedJournal, journalDirectoryFd, expectedJournalKey, expectedJournalStat.st_dev, expectedJournalStat.st_ino)
+                checkDirectoryDescriptorIdentity(expectedNoBackupRoot, noBackupDirectoryFd, expectedNoBackupKey, expectedNoBackupStat.st_dev, expectedNoBackupStat.st_ino)
                 Os.fsync(noBackupDirectoryFd)
-                checkDirectoryDescriptorIdentity(expectedNoBackupRoot, noBackupDirectoryFd, expectedNoBackupKey)
+                checkDirectoryDescriptorIdentity(expectedNoBackupRoot, noBackupDirectoryFd, expectedNoBackupKey, expectedNoBackupStat.st_dev, expectedNoBackupStat.st_ino)
+            } else {
+                check(expectedJournalOwnerKey == null && recordedOwner == runId) {
+                    "Retry marker disappeared without an independently validated external owner record."
+                }
             }
         }
         openSecureDirectory(expectedNoBackupRoot).use { parent ->
@@ -881,9 +915,9 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 check(!emptyJournal.iterator().hasNext()) { "Rollback journal is not empty after key cleanup." }
             }
             parent.deleteDirectory(journalName)
-            checkDirectoryDescriptorIdentity(expectedNoBackupRoot, noBackupDirectoryFd, expectedNoBackupKey)
+            checkDirectoryDescriptorIdentity(expectedNoBackupRoot, noBackupDirectoryFd, expectedNoBackupKey, expectedNoBackupStat.st_dev, expectedNoBackupStat.st_ino)
             Os.fsync(noBackupDirectoryFd)
-            checkDirectoryDescriptorIdentity(expectedNoBackupRoot, noBackupDirectoryFd, expectedNoBackupKey)
+            checkDirectoryDescriptorIdentity(expectedNoBackupRoot, noBackupDirectoryFd, expectedNoBackupKey, expectedNoBackupStat.st_dev, expectedNoBackupStat.st_ino)
         }
         } finally {
             try {
