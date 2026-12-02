@@ -550,12 +550,12 @@ jobs:
           }
           graphql_status=0
           pages="$(gh_api_with_rate_limit_retry "$graphql_stderr" --graphql graphql -f query="$query")" || graphql_status=$?
-          if [[ "$graphql_status" -eq 0 ]] && ! valid_graphql_pages <<< "$pages" && ! valid_graphql_incomplete_page <<< "$pages"; then
-            echo "GraphQL response validation failed; refusing malformed or empty inventory." >&2
-            exit 1
-          fi
           if [[ "$graphql_status" -eq 0 && -z "$pages" ]]; then
             echo "GraphQL response validation failed (jq exit 1): successful transport returned an empty response; REST fallback is disabled." >&2
+            exit 1
+          fi
+          if [[ "$graphql_status" -eq 0 ]] && ! valid_graphql_pages <<< "$pages" && ! valid_graphql_incomplete_page <<< "$pages"; then
+            echo "GraphQL response validation failed; refusing malformed or empty inventory." >&2
             exit 1
           fi
           if [[ "$graphql_status" -eq 0 ]] && valid_graphql_pages <<< "$pages"; then
