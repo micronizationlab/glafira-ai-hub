@@ -48,19 +48,25 @@ jobs:
           fi
           rows_file="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/glafira-render-rows.XXXXXX")" || { echo "cannot create renderer row workspace" >&2; exit 2; }
           workflow_paths_file="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/glafira-workflow-paths.XXXXXX")" || { rm -f "$rows_file"; echo "cannot create workflow path index workspace" >&2; exit 2; }
-          trap 'rm -f "$rows_file" "$workflow_paths_file"' EXIT
+          workflow_paths_error_file="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/glafira-workflow-paths-error.XXXXXX")" || { rm -f "$rows_file" "$workflow_paths_file"; echo "cannot create workflow path diagnostic workspace" >&2; exit 2; }
+          trap 'rm -f "$rows_file" "$workflow_paths_file" "$workflow_paths_error_file"' EXIT
           if ! jq -c '.[]' <<< "$prs" > "$rows_file"; then
             echo "cannot materialize validated PR rows" >&2
             exit 2
           fi
           # Build the history-wide workflow path index once per report and keep it
           # in a file so a large Actions history never becomes one jq argv argument.
-          if jq -e 'type == "array"' >/dev/null 2>&1 <<< "$runs"; then
-            if ! jq -c '[.[] | select((.workflowId // "") != "" and ((.workflowPath // "") | type) == "string" and (.workflowPath // "") != "")] | map({key: (.workflowId | tostring), value: (.workflowPath | split("@")[0])}) | from_entries' <<< "$runs" > "$workflow_paths_file"; then
+          if jq -e 'type == "array"' >/dev/null 2>"$workflow_paths_error_file" <<< "$runs"; then
+            if ! jq -c '[.[] | select((.workflowId // "") != "" and ((.workflowPath // "") | type) == "string" and (.workflowPath // "") != "")] | map({key: (.workflowId | tostring), value: (.workflowPath | sub("@refs/.*$"; ""))}) | from_entries' <<< "$runs" > "$workflow_paths_file"; then
               echo "cannot build workflow path index" >&2
               exit 2
             fi
           else
+            workflow_paths_status=$?
+            if [[ "$workflow_paths_status" -ne 1 ]]; then
+              echo "cannot validate Actions history for workflow path indexing (jq exit $workflow_paths_status)" >&2
+              exit 2
+            fi
             printf '{}\n' > "$workflow_paths_file" || { echo "cannot stage empty workflow path index" >&2; exit 2; }
           fi
           while IFS= read -r pr; do
@@ -89,7 +95,7 @@ jobs:
                 | [$filtered[] |
                     . + {normalizedWorkflowPath:
                       (if ((.workflowPath // "") | type) == "string" and (.workflowPath // "") != ""
-                       then (.workflowPath | split("@")[0])
+                       then (.workflowPath | sub("@refs/.*$"; ""))
                        else ($paths[0][(.workflowId // "") | tostring] // "") end)}]
                 | sort_by(.createdAt // "") | reverse | group_by(
                     ((.workflowId // "") | tostring) as $id
@@ -206,9 +212,9 @@ jobs:
                     {
                       number, title, headRefName, headRefOid, baseRefOid, isDraft, url,
                       statusCheckRollup: [
-                        (if .headRef.target.oid == null then .statusCheckRollup.contexts.nodes[]?
-                         elif .headRef.target.oid == .headRefOid then .headRef.target.statusCheckRollup.contexts.nodes[]?
-                         else empty end) |
+                        (if .headRef.target.oid != null and .headRef.target.oid == .headRefOid
+                          then .headRef.target.statusCheckRollup.contexts.nodes[]?
+                          else empty end) |
                         {
                           name: (.name // .context // "check"),
                           status: (.status // .state // "unknown"),
@@ -249,8 +255,17 @@ jobs:
                           end
                         )
                       ' >/dev/null 2>&"$boundary_validation_fd" <<< "$boundary"; then
+                        :
+                      else
+                        boundary_schema_status=$?
                         exec {boundary_validation_fd}>&-
-                        printf 'UNKNOWN: GraphQL open-PR boundary response has an invalid schema; no inventory comparison was accepted.\n' >&2
+                        if [[ "$boundary_schema_status" -ne 1 ]]; then
+                          boundary_schema_detail="$(redact_diagnostic "$boundary_validation_error")"
+                          printf 'UNKNOWN: GraphQL open-PR boundary schema validation failed due to jq execution/parse error (exit %s). %s\n' \
+                            "$boundary_schema_status" "${boundary_schema_detail:-No jq diagnostic was captured.}" >&2
+                        else
+                          printf 'UNKNOWN: GraphQL open-PR boundary response has an invalid schema; no inventory comparison was accepted.\n' >&2
+                        fi
                         exit 1
                       fi
                       if jq -s -e --argjson total "$expected_total" --argjson boundary "$expected_boundary" '
@@ -406,6 +421,7 @@ jobs:
           comparator="$4"
           repo="$5"
           working_directory="$PWD"
+          [[ "$previous_file" != "-" ]] || { echo "UNKNOWN: previous PR snapshot must be a file path, not stdin marker '-'. " >&2; exit 1; }
           [[ "$comparator" != "-" && "$comparator" != -* && -f "$comparator" && -r "$comparator" ]] &&
             bash -n -- "$comparator" || { echo "UNKNOWN: comparator is missing, unreadable or invalid." >&2; exit 1; }
           [[ "$fetch_script" != "-" && "$fetch_script" != -* && -f "$fetch_script" && -r "$fetch_script" ]] ||
@@ -427,7 +443,7 @@ jobs:
             { echo "UNKNOWN: cannot create second PR snapshot '$latest_file'; destination already exists or is not a regular new path." >&2; exit 1; }
           # Work from the destination directory so the staging pathname is short
           # even when the valid destination's parent is near PATH_MAX.
-          cd -- "$latest_dir" ||
+          cd -P -- "$latest_dir" ||
             { echo "UNKNOWN: cannot enter second PR snapshot parent directory." >&2; exit 1; }
           latest_tmp="$(mktemp -- ".glafira-pr-snapshot.XXXXXX")" ||
             { echo "UNKNOWN: cannot allocate second PR snapshot staging file." >&2; exit 1; }
@@ -443,7 +459,7 @@ jobs:
           [[ ! -e "$latest_tmp" && -f "$latest_file_name" && ! -L "$latest_file_name" ]] ||
             { echo "UNKNOWN: second PR snapshot destination changed during publication." >&2; exit 1; }
           set +e
-          bash "$comparator" "$previous_file" "$latest_file_name"
+          bash "$comparator" "$previous_file" "./$latest_file_name"
           comparison_status=$?
           set -e
           case "$comparison_status" in
