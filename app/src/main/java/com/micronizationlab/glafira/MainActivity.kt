@@ -125,9 +125,9 @@ internal object ChatStorageQueue {
         var action: suspend () -> Unit = initialAction
 
         override fun run() {
-            val selectedAction = synchronized(lock) {
+            val selectedAction = synchronized(ChatStorageQueue.lock) {
                 started = true
-                if (pendingDrafts[historyKey] === this) pendingDrafts.remove(historyKey)
+                if (ChatStorageQueue.pendingDrafts[historyKey] === this) ChatStorageQueue.pendingDrafts.remove(historyKey)
                 action
             }
             runCatching { kotlinx.coroutines.runBlocking { selectedAction() } }
