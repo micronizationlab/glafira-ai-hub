@@ -509,7 +509,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         try {
             checkDirectoryDescriptorIdentity(path, descriptor, before, beforeStat.st_dev, beforeStat.st_ino)
             Os.fsync(descriptor)
-            checkDirectoryDescriptorIdentity(path, descriptor, before)
+            checkDirectoryDescriptorIdentity(path, descriptor, before, beforeStat.st_dev, beforeStat.st_ino)
         } finally {
             Os.close(descriptor)
         }
