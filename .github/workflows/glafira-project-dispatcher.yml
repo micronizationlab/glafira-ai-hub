@@ -631,6 +631,16 @@ jobs:
                   echo "UNKNOWN: status-check pagination ended after $collected_check_count of $expected_check_total reported contexts for PR #$number." >&2
                   exit 1
                 fi
+                staged_check_count="$(jq -s 'length' "$contexts_file" 2>"$graphql_check_validation_error")" || {
+                  validation_detail="$(tail -c 8192 "$graphql_check_validation_error" 2>/dev/null || true)"
+                  validation_safe="$(redact_detail "$validation_detail" 500)"
+                  echo "UNKNOWN: staged status-check count could not be read for PR #$number. ${validation_safe:-No parser diagnostic was captured.}" >&2
+                  exit 1
+                }
+                if [[ ! "$staged_check_count" =~ ^[0-9]+$ || "$staged_check_count" -ne "$expected_check_total" ]]; then
+                  echo "UNKNOWN: staged status-check stream contains $staged_check_count of $expected_check_total reported contexts for PR #$number." >&2
+                  exit 1
+                fi
                 rm -f -- "$seen_check_cursors_file" "$check_page_file"
                 seen_check_cursors_file=""
                 check_page_file=""
