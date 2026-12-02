@@ -1216,6 +1216,7 @@ jobs:
           prs_file="$1"
           runs_file="$2"
           summary_file="$3"
+          prefix_file="\${GLAFIRA_DISPATCHER_PREFIX_FILE:-}"
           if ! jq -s -e 'length == 1 and (.[0] | type == "array")' "$prs_file" >/dev/null 2>&1; then
             echo "stable PR inventory is not a JSON array" >&2
             exit 2
