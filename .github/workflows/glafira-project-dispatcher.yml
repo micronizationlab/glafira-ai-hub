@@ -1984,7 +1984,7 @@ jobs:
           #!/usr/bin/env bash
           exit 73
           HEAD
-          chmod +x "$tmp/failing-head-bin/tail"
+          chmod +x "$tmp/failing-head-bin/head"
           cat > "$tmp/fake-bin/gh" <<'GH_TAIL_VALIDATION'
           #!/usr/bin/env bash
           set -euo pipefail
