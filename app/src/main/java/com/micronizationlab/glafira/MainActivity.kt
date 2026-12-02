@@ -1518,7 +1518,7 @@ fun ChatScreen(
                     ) { Text(if (isListening) "🔴" else "🎤", fontSize = 16.sp) }
                     Spacer(Modifier.width(6.dp))
                     Box(
-                        Modifier.size(36.dp).border(1.dp, Gr, RoundedCornerShape(2.dp)).clickable {
+                        Modifier.size(36.dp).border(1.dp, if (draftInitialized) Gr else Tx, RoundedCornerShape(2.dp)).clickable(enabled = draftInitialized) {
                             photoPickerLauncher.launch(
                                 androidx.activity.result.PickVisualMediaRequest(
                                     ActivityResultContracts.PickVisualMedia.ImageOnly
@@ -1540,7 +1540,7 @@ fun ChatScreen(
                         colors = TextFieldDefaults.colors(focusedContainerColor = Color.White, unfocusedContainerColor = Color.White, focusedTextColor = Color(0xFF202020), unfocusedTextColor = Color(0xFF202020), focusedIndicatorColor = Gr, unfocusedIndicatorColor = Line)
                     )
                     Box(
-                        Modifier.size(36.dp).border(1.dp, Gr, RoundedCornerShape(2.dp)).clickable {
+                        Modifier.size(36.dp).border(1.dp, if (draftInitialized) Gr else Tx, RoundedCornerShape(2.dp)).clickable(enabled = draftInitialized) {
                             if (inputText.isNotBlank()) {
                                 sendMessage(inputText)
                             }
