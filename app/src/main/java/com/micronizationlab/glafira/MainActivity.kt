@@ -54,6 +54,9 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.asCoroutineDispatcher
+import import java.util.concurrent.ExecutionException
+import java.util.concurrent.Future
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.Executors
 import java.text.SimpleDateFormat
 import java.util.*
@@ -62,9 +65,9 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Process-wide ordered queue for pin reads/writes and chat clears.
- * Submission happens synchronously at the UI action, so work from a disposed
- * screen cannot overtake a later clear or a read from a reopened screen.
+ * Process-wide ordered queue for draft reads/saves/conditional clears, message admission,
+ * pin reads/writes, and chat clears. Submission happens synchronously at the UI action,
+ * so work from a disposed screen cannot overtake a later mutation or a read from a reopened screen.
  */
 internal object ChatStorageQueue {
     private val executor = Executors.newSingleThreadExecutor { runnable ->
@@ -80,6 +83,12 @@ internal object ProjectCatalogMutationGate {
     private val mutex = Mutex()
 
     suspend fun <T> withExclusive(block: suspend () -> T): T = mutex.withLock { block() }
+}
+
+internal fun <T> awaitChatStorage(future: Future<T>): T = try {
+    future.get()
+} catch (error: ExecutionException) {
+    throw error.cause ?: error
 }
 
 private class ChatScreenTransientState {
@@ -297,21 +306,21 @@ private fun WorkspaceApp() {
             when {
             showSettings -> SettingsScreen(
                 onBack = {
-                    showSettings = false
                     scope.launch {
                         try {
                             ProjectCatalogMutationGate.withExclusive {
                                 val loaded = withContext(Dispatchers.IO) { loadProjects(context) }
-                                if (loaded.isNotEmpty()) {
-                                    projects = loaded
-                                    currentProject = loaded.firstOrNull { it.id == currentProject.id } ?: loaded.first()
-                                    statusRefresh++
-                                }
+                                if (loaded.isEmpty()) throw java.io.IOException("Каталог проектов пуст.")
+                                projects = loaded
+                                currentProject = loaded.firstOrNull { it.id == currentProject.id } ?: loaded.first()
+                                statusRefresh++
+                                // Leave Settings only after the restored catalog is validated and reconciled.
+                                showSettings = false
                             }
                         } catch (cancelled: kotlinx.coroutines.CancellationException) {
                             throw cancelled
                         } catch (error: Exception) {
-                            ToastHelper.short(context, error.message ?: "Не удалось обновить проекты.")
+                            ToastHelper.short(context, error.message ?: "Не удалось обновить проекты. Настройки оставлены открытыми.")
                         }
                     }
                 },
@@ -796,13 +805,14 @@ fun ChatScreen(
     }
 
     var inputText by remember(historyKey) { mutableStateOf("") }
+    val draftRevision = remember(historyKey) { AtomicLong(0L) }
     val transientState = remember(historyKey) { ChatScreenTransientState() }
     LaunchedEffect(historyKey, transientState.draftLoadAttempt) {
         transientState.draftInitialized = false
         transientState.draftLoadError = null
         try {
             val savedDraft = withContext(Dispatchers.IO) {
-                ChatStorageQueue.submit { loadDraft(context, project.id, agent.n) }.get()
+                awaitChatStorage(ChatStorageQueue.submit { loadDraft(context, project.id, agent.n) })
             }
             inputText = savedDraft
             transientState.draftInitialized = true
@@ -834,9 +844,9 @@ fun ChatScreen(
                             it.projectId == project.id && it.agentName == agent.n &&
                                 it.state != PendingDeliveryState.COMPLETED && it.state != PendingDeliveryState.CANCELLED
                         },
-                        if (shouldLoadPinned) ChatStorageQueue.submit {
+                        if (shouldLoadPinned) awaitChatStorage(ChatStorageQueue.submit {
                             GlafiraFileMaintenance.withExclusive { loadPinned(context, historyKey) }
-                        }.get() else null
+                        }) else null
                     )
                 }
                 messages = history
@@ -925,22 +935,31 @@ fun ChatScreen(
         }
     }
 
-    fun persistPinned(updated: Set<Int>) {
-        pinned = updated
-        try {
+    fun persistPinned(transform: (Set<Int>) -> Set<Int>) {
+        val future = try {
+            // Compute from the last committed snapshot, not the possibly optimistic UI state.
             ChatStorageQueue.submit {
-                try {
-                    GlafiraFileMaintenance.withExclusive {
-                        if (loadProjects(context).any { it.id == project.id }) {
-                            savePinned(context, historyKey, updated)
-                        }
+                GlafiraFileMaintenance.withExclusive {
+                    val confirmed = loadPinned(context, historyKey)
+                    if (loadProjects(context).none { it.id == project.id }) {
+                        confirmed
+                    } else {
+                        transform(confirmed).also { savePinned(context, historyKey, it) }
                     }
-                } catch (error: Exception) {
-                    showStorageErrorOnMain(error.message ?: "Не удалось сохранить закрепления.")
                 }
             }
         } catch (error: Exception) {
             ToastHelper.short(context, error.message ?: "Не удалось поставить закрепления в очередь сохранения.")
+            return
+        }
+        scope.launch {
+            try {
+                pinned = withContext(Dispatchers.IO) { awaitChatStorage(future) }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                ToastHelper.short(context, error.message ?: "Не удалось сохранить закрепления.")
+            }
         }
     }
 
@@ -975,6 +994,7 @@ fun ChatScreen(
                     ToastHelper.short(context, "Результат распознавания не применён: черновик ещё не загружен.")
                 } else {
                     inputText = (inputText + " " + text).trim()
+                    draftRevision.incrementAndGet()
                     enqueueDraftSave(inputText)
                 }
             }
@@ -1042,24 +1062,28 @@ fun ChatScreen(
         if (text.isBlank()) return
         // Local owner commands must remain available even while backup recovery blocks dispatch.
         if (agent.n == "ГЛАФИРА" && isGitHubConnectCommand(text)) {
-            scope.launch {
-                try {
-                    withContext(Dispatchers.IO) {
-                        ChatStorageQueue.submit {
-                            if (loadDraft(context, project.id, agent.n) == text) {
-                                clearDraft(context, project.id, agent.n)
-                            }
-                        }.get()
+            val requestedDraftRevision = draftRevision.get()
+            if (inputText == text && draftRevision.get() == requestedDraftRevision) inputText = ""
+            // Open Settings immediately; the durable clear is independent of this chat's
+            // composition scope, so leaving the chat cannot cancel the shortcut.
+            onOpenSettings()
+            try {
+                ChatStorageQueue.submit {
+                    try {
+                        if (draftRevision.get() == requestedDraftRevision &&
+                            loadDraft(context, project.id, agent.n) == text &&
+                            draftRevision.get() == requestedDraftRevision
+                        ) {
+                            clearDraft(context, project.id, agent.n)
+                        }
+                    } catch (error: Exception) {
+                        showStorageErrorOnMain(error.message ?: "Не удалось очистить черновик.")
                     }
-                } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                    throw cancelled
-                } catch (error: Exception) {
-                    ToastHelper.short(context, error.message ?: "Не удалось очистить черновик.")
                 }
-                if (inputText == text) inputText = ""
-                onOpenSettings()
-                ToastHelper.short(context, "Открыл настройки подключения GitHub.")
+            } catch (error: Exception) {
+                ToastHelper.short(context, error.message ?: "Не удалось поставить очистку черновика в очередь.")
             }
+            ToastHelper.short(context, "Открыл настройки подключения GitHub.")
             return
         }
         if (isLoading || recoveryCheckInProgress) return
@@ -1107,6 +1131,7 @@ fun ChatScreen(
         val requestedAgentName = agent.n
         val requestedSelectionToken = chatSelectionToken
         val clearCurrentDraft = inputText == text
+        val requestedDraftRevision = draftRevision.get()
         recoveryCheckInProgress = true
         scope.launch {
             try {
@@ -1141,13 +1166,15 @@ fun ChatScreen(
                                     } catch (error: Exception) {
                                         storageWarning = "Запрос сохранён в очереди, но историю чата не удалось обновить."
                                     }
-                                    if (clearCurrentDraft &&
-                                        loadDraft(context, requestedProjectId, requestedAgentName) == text
-                                    ) {
+                                    if (clearCurrentDraft && draftRevision.get() == requestedDraftRevision) {
                                         try {
-                                            clearDraft(context, requestedProjectId, requestedAgentName)
+                                            if (loadDraft(context, requestedProjectId, requestedAgentName) == text &&
+                                                draftRevision.get() == requestedDraftRevision
+                                            ) {
+                                                clearDraft(context, requestedProjectId, requestedAgentName)
+                                            }
                                         } catch (error: Exception) {
-                                            storageWarning = "Запрос сохранён, но черновик не удалось очистить."
+                                            storageWarning = "Запрос сохранён, но черновик не удалось проверить или очистить."
                                         }
                                     }
                                 }
@@ -1164,7 +1191,7 @@ fun ChatScreen(
                         storageWarning
                     )
                 }
-                val admission = withContext(Dispatchers.IO) { admissionFuture.get() }
+                val admission = withContext(Dispatchers.IO) { awaitChatStorage(admissionFuture) }
                 val (admissionData, storageWarning) = admission
                 val (pendingAndPrompt, admissionStatus, updatedMessages) = admissionData
                 val (pending, fullPrompt) = pendingAndPrompt
@@ -1188,7 +1215,7 @@ fun ChatScreen(
                 if (stillSelected) {
                     updatedMessages?.let { messages = it }
                     pendingMessages = pendingMessages + pending
-                    if (clearCurrentDraft && inputText == text) inputText = ""
+                    if (clearCurrentDraft && inputText == text && draftRevision.get() == requestedDraftRevision) inputText = ""
                 }
                 SoundHelper.playSent()
                 PendingDeliveryRuntime.dispatch(context, pending, fullPrompt)
@@ -1375,7 +1402,7 @@ fun ChatScreen(
                                         modifier = Modifier.weight(1f)
                                     )
                                     Text("✕", color = Red, fontSize = 12.sp, modifier = Modifier.clickable {
-                                        persistPinned(pinned - idx)
+                                        persistPinned { confirmed -> confirmed - idx }
                                     }.padding(start = 6.dp))
                                 }
                             }
@@ -1539,6 +1566,7 @@ fun ChatScreen(
                         value = inputText,
                         enabled = transientState.draftInitialized,
                         onValueChange = {
+                            draftRevision.incrementAndGet()
                             inputText = it
                             enqueueDraftSave(it)
                         },
@@ -1576,7 +1604,7 @@ fun ChatScreen(
                                         }
                                     }
                                 }
-                                val cleared = withContext(Dispatchers.IO) { clearFuture.get() }
+                                val cleared = withContext(Dispatchers.IO) { awaitChatStorage(clearFuture) }
                                 if (cleared) {
                                     messages = emptyList()
                                     pinned = emptySet()
@@ -1615,7 +1643,7 @@ fun ChatScreen(
                             }.padding(vertical = 6.dp))
                             val isPinned = idx in pinned
                             Text(if (isPinned) "Открепить" else "Закрепить", color = Gr, fontSize = 14.sp, modifier = Modifier.fillMaxWidth().clickable {
-                                persistPinned(if (isPinned) pinned - idx else pinned + idx)
+                                persistPinned { confirmed -> if (idx in confirmed) confirmed - idx else confirmed + idx }
                                 messageActionIndex = null
                             }.padding(vertical = 6.dp))
                             if (!msg.isUser) {
