@@ -92,10 +92,10 @@ jobs:
                        then (.workflowPath | split("@")[0])
                        else ($paths[0][(.workflowId // "") | tostring] // "") end)}]
                 | sort_by(.createdAt // "") | reverse | group_by(
-                    (.normalizedWorkflowPath // "") as $path
-                    | ((.workflowId // "") | tostring) as $id
-                    | if $path != "" then ("path:" + $path)
-                      elif $id != "" then ("id:" + $id)
+                    ((.workflowId // "") | tostring) as $id
+                    | (.normalizedWorkflowPath // "") as $path
+                    | if $id != "" then ("id:" + $id)
+                      elif $path != "" then ("path:" + $path)
                       else ("name:" + (.workflowName // .name // "unknown")) end
                   ) | map(.[0])
               ' <<< "$runs")"
@@ -634,7 +634,10 @@ jobs:
           grep -q 'Desktop CI: IN_PROGRESS' <<< "$(grep -F '| [#558]' <<< "$output")"
           grep -q 'Windows CI: COMPLETED/cancelled' <<< "$(grep -F '| [#559]' <<< "$output")"
           grep -q 'Agent CI: COMPLETED/failure' <<< "$(grep -F '| [#560]' <<< "$output")"
-          row562="$(grep -F '| [#562]' <<< "$output")"
+          row568="$(grep -F '| [#568]' <<< "$output")"
+          [[ "$row568" == *'Shared CI: COMPLETED/failure ([run](https://example.test/run/beta))'* ]]
+          [[ "$row568" != *'example.test/run/alpha'* ]]
+                    row562="$(grep -F '| [#562]' <<< "$output")"
           grep -q 'GLAFIRA Java Format Check: COMPLETED/failure' <<< "$row562"
           grep -q 'Security Scan: COMPLETED/success' <<< "$row562"
           if grep -q 'metadata-skipped' <<< "$row562"; then
