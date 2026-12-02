@@ -677,6 +677,31 @@ jobs:
             echo "jq validation failure was misreported as a GraphQL transport failure" >&2; exit 1
           fi
 
+          # Negative and fractional page totalCount values are schema failures, not retryable deltas.
+          cat > "$tmp/fake-bin/gh" <<'GH_BAD_TOTAL'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          if [[ "$1" == "api" && "$2" == "graphql" && "$3" == "--paginate" ]]; then
+            echo scan >> "$CALL_LOG"
+            printf '{"data":{"repository":{"pullRequests":{"totalCount":%s,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":1,"title":"one","headRefName":"a","headRefOid":"head-a","baseRefOid":"base-a","isDraft":false,"url":"https://example.test/1"}]}}}}\\n' "$BAD_TOTAL_COUNT"
+            exit 0
+          elif [[ "$1" == "api" && "$2" == "graphql" && "$3" == "-f" ]]; then
+            echo boundary >> "$CALL_LOG"
+            exit 99
+          fi
+          exit 98
+          GH_BAD_TOTAL
+          chmod +x "$tmp/fake-bin/gh"
+          for invalid_total in -1 1.5; do
+            : > "$tmp/bad-total.log"
+            if invalid_inventory="$(BAD_TOTAL_COUNT="$invalid_total" CALL_LOG="$tmp/bad-total.log" GLAFIRA_GH_BIN="$tmp/fake-bin/gh" env -u 'BASH_FUNC_gh%%' PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub 2>"$tmp/bad-total.err")"; then
+              echo "malformed GraphQL totalCount $invalid_total was accepted" >&2; exit 1
+            fi
+            [[ -z "$invalid_inventory" ]]
+            grep -Fq "GraphQL open-PR response failed schema/completeness validation" "$tmp/bad-total.err"
+            [[ "$(cat "$tmp/bad-total.log")" == "scan" ]]
+          done
+
           # A malformed boundary number must never confirm a complete inventory.
           cat > "$tmp/fake-bin/gh" <<'GH_BAD_BOUNDARY'
           #!/usr/bin/env bash
