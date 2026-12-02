@@ -565,10 +565,7 @@ jobs:
                   and (.baseRefName | type) == "string" and ((.baseRefName // "") | tostring | length > 0)
                   and (.baseRefOid | type) == "string" and .baseRefOid != ""
                 )
-                and ((.data.repository.pullRequests.pageInfo.hasNextPage == false)
-                  or ((.data.repository.pullRequests.nodes | length) > 0
-                    and (.data.repository.pullRequests.pageInfo.endCursor | type) == "string"
-                    and .data.repository.pullRequests.pageInfo.endCursor != "")))
+                and (.data.repository.pullRequests.pageInfo.hasNextPage | type) == "boolean")
               and (
                 [.[].data.repository.pullRequests.nodes[].number] as $numbers
                 | ($numbers | length) == ($numbers | unique | length)
