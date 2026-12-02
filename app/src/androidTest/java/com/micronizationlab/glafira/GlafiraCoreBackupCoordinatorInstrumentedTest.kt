@@ -15,6 +15,8 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.StandardCopyOption
 import java.nio.channels.Channels
+import java.nio.channels.FileChannel
+import java.nio.ByteBuffer
 import java.nio.file.attribute.BasicFileAttributeView
 import java.nio.file.StandardOpenOption
 import java.nio.file.SecureDirectoryStream
@@ -477,14 +479,19 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         }
     }
 
-    private fun checkDirectoryDescriptorIdentity(path: Path, descriptor: java.io.FileDescriptor, expectedKey: Any) {
+    private fun checkDirectoryDescriptorIdentity(
+        path: Path,
+        descriptor: java.io.FileDescriptor,
+        expectedKey: Any,
+        expectedDevice: Long,
+        expectedInode: Long
+    ) {
         val pathKey = Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS).fileKey()
             ?: throw IOException("Directory identity is unavailable while validating its fsync descriptor.")
         if (pathKey != expectedKey) throw IOException("Directory path identity changed while validating its fsync descriptor.")
         val descriptorStat = Os.fstat(descriptor)
-        val pathStat = Os.lstat(path.toString())
-        if (descriptorStat.st_dev != pathStat.st_dev || descriptorStat.st_ino != pathStat.st_ino) {
-            throw IOException("Fsync descriptor does not refer to the validated directory inode.")
+        if (descriptorStat.st_dev != expectedDevice || descriptorStat.st_ino != expectedInode) {
+            throw IOException("Fsync descriptor does not refer to the originally validated directory inode.")
         }
     }
 
@@ -492,13 +499,14 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val path = directory.toPath()
         val before = Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS).fileKey()
             ?: throw IOException("Directory identity is unavailable before fsync.")
+        val beforeStat = Os.lstat(path.toString())
         val descriptor = Os.open(
             path.toString(),
             OsConstants.O_RDONLY or OsConstants.O_DIRECTORY or OsConstants.O_NOFOLLOW,
             0
         )
         try {
-            checkDirectoryDescriptorIdentity(path, descriptor, before)
+            checkDirectoryDescriptorIdentity(path, descriptor, before, beforeStat.st_dev, beforeStat.st_ino)
             Os.fsync(descriptor)
             checkDirectoryDescriptorIdentity(path, descriptor, before)
         } finally {
@@ -519,13 +527,9 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val exists = Files.exists(path, LinkOption.NOFOLLOW_LINKS)
         val absent = Files.notExists(path, LinkOption.NOFOLLOW_LINKS)
         if (!exists && !absent) throw IOException("Cannot determine whether the rollback journal exists.")
-        if (absent) return false
-        if (Files.isSymbolicLink(path) || !Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) return true
-        return try {
-            Files.newDirectoryStream(path).use { entries -> entries.iterator().hasNext() }
-        } catch (error: IOException) {
-            throw IOException("Cannot inspect rollback journal contents without following links.", error)
-        }
+        // An existing empty journal is still mutable recovery state and must never be
+        // treated as absent by a fixture guard.
+        return true
     }
 
     @Suppress("UNCHECKED_CAST")
@@ -615,6 +619,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             ?: throw IOException("No-backup directory identity is unavailable before opening.")
         val expectedJournalKey = Files.readAttributes(expectedJournal, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS).fileKey()
             ?: throw IOException("Rollback journal identity is unavailable before opening.")
+        val expectedNoBackupStat = Os.lstat(expectedNoBackupRoot.toString())
+        val expectedJournalStat = Os.lstat(expectedJournal.toString())
         // Pin both directory identities before any injected race can replace their paths.
         // The parent descriptor is used for its own durability barrier; syncing a later
         // pathname lookup could otherwise fsync a replacement directory.
@@ -624,7 +630,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             0
         )
         try {
-            checkDirectoryDescriptorIdentity(expectedNoBackupRoot, noBackupDirectoryFd, expectedNoBackupKey)
+            checkDirectoryDescriptorIdentity(expectedNoBackupRoot, noBackupDirectoryFd, expectedNoBackupKey, expectedNoBackupStat.st_dev, expectedNoBackupStat.st_ino)
         } catch (error: Throwable) {
             runCatching { Os.close(noBackupDirectoryFd) }
             throw error
@@ -640,7 +646,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             throw error
         }
         try {
-            checkDirectoryDescriptorIdentity(expectedJournal, journalDirectoryFd, expectedJournalKey)
+            checkDirectoryDescriptorIdentity(expectedJournal, journalDirectoryFd, expectedJournalKey, expectedJournalStat.st_dev, expectedJournalStat.st_ino)
         } catch (error: Throwable) {
             runCatching { Os.close(journalDirectoryFd) }
             runCatching { Os.close(noBackupDirectoryFd) }
