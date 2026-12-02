@@ -3042,10 +3042,15 @@ jobs:
           GH_STALE
           chmod +x "$tmp/fake-bin/gh"
           printf '0\n' > "$tmp/report-stale-scan-count"
-          GH_REPO="micronizationlab/glafira-ai-hub" SCAN_COUNTER="$tmp/report-stale-scan-count" GITHUB_STEP_SUMMARY="$tmp/report-stale-snapshot.md" GLAFIRA_GH_BIN="$tmp/fake-bin/gh" env -u 'BASH_FUNC_gh%%' PATH="$tmp/fake-bin:$PATH" bash "$RUNNER_TEMP/build-dispatcher-status-report.sh"
-          grep -Fq "NO EXACT PR/HEAD/BASE CI EVIDENCE" "$tmp/report-stale-snapshot.md"
-          grep -Fq "new-head-00" "$tmp/report-stale-snapshot.md"
-          grep -Fq "| PR |" "$tmp/report-stale-snapshot.md"
+          if GH_REPO="micronizationlab/glafira-ai-hub" SCAN_COUNTER="$tmp/report-stale-scan-count" GITHUB_STEP_SUMMARY="$tmp/report-stale-snapshot.md" GLAFIRA_GH_BIN="$tmp/fake-bin/gh" env -u 'BASH_FUNC_gh%%' PATH="$tmp/fake-bin:$PATH" bash "$RUNNER_TEMP/build-dispatcher-status-report.sh"; then
+            echo "production report accepted stale or unavailable exact Actions evidence after PR identity changed" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          grep -Fq "Current identity is UNKNOWN" "$tmp/report-stale-snapshot.md"
+          if grep -Fq "| PR |" "$tmp/report-stale-snapshot.md"; then
+            echo "PR status table appeared after Actions evidence became stale" >&2; exit 1
+          fi
           if grep -Fq "old-head-success" "$tmp/report-stale-snapshot.md"; then
             echo "stale Actions success was published after PR identity changed" >&2; exit 1
           fi
