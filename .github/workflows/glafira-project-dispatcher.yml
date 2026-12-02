@@ -904,6 +904,49 @@ jobs:
           grep -Fq "nested status-check page rejected for PR #101" "$tmp/oversized-checks.err"
           echo "status-check pagination rejects pages larger than 100 nodes: PASS"
 
+          # Oversized PR and status-check cursors must be rejected before they reach jq arguments.
+          mkdir -p "$tmp/cursor-bin"
+          cat > "$tmp/cursor-bin/jq" <<'JQ'
+          #!/usr/bin/env bash
+          for argument in "$@"; do
+            if [[ "$argument" == "cursor" ]]; then printf 'cursor-arg\n' >> "$CURSOR_ARG_LOG"; fi
+          done
+          exec /usr/bin/jq "$@"
+          JQ
+          chmod +x "$tmp/cursor-bin/jq"
+          cat > "$tmp/fake-bin/gh" <<'GH'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          cursor="$(head -c 5000 /dev/zero | tr '\\0' x)"
+          printf '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"%s"},"nodes":[{"number":102,"state":"OPEN","title":"oversized PR cursor","headRefName":"cursor","headRefOid":"cursor-head","baseRefOid":"cursor-base","isDraft":false,"url":"https://example.test/102"}]}}}}\\n' "$cursor"
+          GH
+          chmod +x "$tmp/fake-bin/gh"
+          : > "$tmp/cursor-arg.log"
+          if CURSOR_ARG_LOG="$tmp/cursor-arg.log" PATH="$tmp/cursor-bin:$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/oversized-pr-cursor.out" 2>"$tmp/oversized-pr-cursor.err"; then
+            echo "oversized PR cursor was accepted" >&2; exit 1
+          fi
+          grep -Fq "PR continuation cursor exceeds the 4 KiB safety limit" "$tmp/oversized-pr-cursor.err"
+          [[ ! -s "$tmp/cursor-arg.log" && ! -s "$tmp/oversized-pr-cursor.out" ]]
+
+          cat > "$tmp/fake-bin/gh" <<'GH'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          cursor="$(head -c 5000 /dev/zero | tr '\\0' x)"
+          if [[ "$*" == *"object(oid:"* ]]; then
+            printf '{"data":{"repository":{"object":{"oid":"status-cursor-head","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":true,"endCursor":"%s"},"nodes":[{"__typename":"CheckRun","databaseId":1,"name":"check","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":""}]}}}}}}\\n' "$cursor"
+          else
+            printf '%s\\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":103,"state":"OPEN","title":"oversized check cursor","headRefName":"check-cursor","headRefOid":"status-cursor-head","baseRefOid":"check-base","isDraft":false,"url":"https://example.test/103"}]}}}}'
+          fi
+          GH
+          chmod +x "$tmp/fake-bin/gh"
+          : > "$tmp/cursor-arg.log"
+          if CURSOR_ARG_LOG="$tmp/cursor-arg.log" PATH="$tmp/cursor-bin:$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/oversized-check-cursor.out" 2>"$tmp/oversized-check-cursor.err"; then
+            echo "oversized status-check cursor was accepted" >&2; exit 1
+          fi
+          grep -Fq "status-check continuation cursor exceeds the 4 KiB safety limit" "$tmp/oversized-check-cursor.err"
+          [[ ! -s "$tmp/cursor-arg.log" && ! -s "$tmp/oversized-check-cursor.out" ]]
+          echo "oversized PR and status-check cursors fail before jq argument passing: PASS"
+
           # A later-page GraphQL failure must discard partial stdout and never call REST.
           cat > "$tmp/fake-bin/gh" <<'GH'
           #!/usr/bin/env bash
