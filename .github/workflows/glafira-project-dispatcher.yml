@@ -1312,6 +1312,37 @@ printf '%s\n' "$normalized_pr" >> "$normalized_prs_file"
           chmod +x "$tmp/fake-bin/gh"
           gql_prs="$(PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub)"
           jq -e 'length == 2 and .[0].baseRefOid == "b1" and .[0].statusCheckRollup[0].name == "Android CI" and .[0].statusCheckRollup[0].databaseId == 101 and .[1].number == 2 and .[1].statusCheckRollup[0].name == "Windows CI" and .[1].statusCheckRollup[0].databaseId == null' <<< "$gql_prs" >/dev/null
+
+          # PR identity/render fields are validated before any nested status-check query.
+          for invalid_pr_case in fractional-number missing-title non-https-url; do
+            case "$invalid_pr_case" in
+              fractional-number) invalid_number='1.5'; invalid_title='invalid number'; invalid_url='https://example.test/1' ;;
+              missing-title) invalid_number='1'; invalid_title=''; invalid_url='https://example.test/1' ;;
+              non-https-url) invalid_number='1'; invalid_title='invalid URL'; invalid_url='http://example.test/1' ;;
+            esac
+            jq -cn --arg case "$invalid_pr_case" --argjson number "$invalid_number" --arg title "$invalid_title" --arg url "$invalid_url" '
+              {number:$number,state:"OPEN",title:$title,headRefName:"fixture",headRefOid:"fixture-head",baseRefOid:"fixture-base",isDraft:false,url:$url}
+              | if $case == "missing-title" then del(.title) else . end
+              | {data:{repository:{pullRequests:{pageInfo:{hasNextPage:false,endCursor:null},nodes:[.]}}}}
+            ' > "$tmp/$invalid_pr_case-page.json"
+            cat > "$tmp/fake-bin/gh" <<'GH_INVALID_PR_NODE'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          echo request >> "$CALL_LOG"
+          cat "$PR_PAGE"
+          GH_INVALID_PR_NODE
+            chmod +x "$tmp/fake-bin/gh"
+            : > "$tmp/$invalid_pr_case.calls"
+            if invalid_pr_output="$(CALL_LOG="$tmp/$invalid_pr_case.calls" PR_PAGE="$tmp/$invalid_pr_case-page.json" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub 2>"$tmp/$invalid_pr_case.err")"; then
+              echo "invalid PR GraphQL node '$invalid_pr_case' was accepted" >&2; exit 1
+            else
+              [[ "$?" -eq 1 ]]
+            fi
+            [[ -z "$invalid_pr_output" ]]
+            grep -Fq "GraphQL PR page rejected before aggregation" "$tmp/$invalid_pr_case.err"
+            [[ "$(wc -l < "$tmp/$invalid_pr_case.calls")" -eq 1 ]]
+          done
+          echo "PR GraphQL node identity/title/HTTPS validation fixtures: PASS"
           mkdir -p "$tmp/failing-final-count-jq"
           cat > "$tmp/failing-final-count-jq/jq" <<'JQ'
           #!/usr/bin/env bash
