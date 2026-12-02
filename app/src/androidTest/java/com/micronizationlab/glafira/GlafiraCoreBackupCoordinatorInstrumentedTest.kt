@@ -625,6 +625,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         beforeFixtureHandleValidation: () -> Unit = {},
         beforeJournalPathValidation: () -> Unit = {},
         beforeJournalDelete: () -> Unit = {},
+        beforeJournalEntryRemoval: (Path) -> Unit = {},
+        afterRetryMarkerRemoval: () -> Unit = {},
         fixtureOwnerRunId: String = runId,
         additionalAllowedNames: Set<String> = emptySet()
     ) {
@@ -795,6 +797,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                             }
                             for ((name, expectedEntryKey) in validatedEntryKeys) {
                                 if (name.toString() != "test-owner") {
+                                    beforeJournalEntryRemoval(name)
                                     removeValidatedJournalEntry(journalDirectory, name, expectedEntryKey, runId)
                                 }
                             }
@@ -889,6 +892,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 removeValidatedJournalEntry(
                     journalDirectory, markerName, markerKey, runId, expectedContents = runId
                 )
+                afterRetryMarkerRemoval()
                 checkDirectoryDescriptorIdentity(expectedJournal, journalDirectoryFd, expectedJournalKey, expectedJournalStat.st_dev, expectedJournalStat.st_ino)
                 Os.fsync(journalDirectoryFd)
                 checkDirectoryDescriptorIdentity(expectedJournal, journalDirectoryFd, expectedJournalKey, expectedJournalStat.st_dev, expectedJournalStat.st_ino)
@@ -1407,6 +1411,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         beforeFixtureHandleValidation: () -> Unit = {},
         beforeJournalPathValidation: () -> Unit = {},
         beforeJournalDelete: () -> Unit = {},
+        beforeJournalEntryRemoval: (Path) -> Unit = {},
+        afterRetryMarkerRemoval: () -> Unit = {},
         block: suspend () -> T
     ): T {
         assertNoActiveCoreWork()
@@ -1459,7 +1465,9 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                         },
                                         beforeFixtureHandleValidation = beforeFixtureHandleValidation,
                                         beforeJournalPathValidation = beforeJournalPathValidation,
-                                        beforeJournalDelete = beforeJournalDelete
+                                        beforeJournalDelete = beforeJournalDelete,
+                                        beforeJournalEntryRemoval = beforeJournalEntryRemoval,
+                                        afterRetryMarkerRemoval = afterRetryMarkerRemoval
                                     )
                                 } else if (rollbackKeyExists()) {
                                     throw IllegalStateException(
