@@ -1169,3 +1169,13 @@ Owner directive: “Удалить все найденные дефекты из
 - **Fix:** commit `bba650a1a4e428ba82bdcedc7e741ba0be52586d` changes the registry to a synchronized `WeakHashMap`. A revision remains shared while a live screen or queued operation retains its chat key; abandoned keys can be reclaimed after their last strong reference disappears. The registry value does not retain the key.
 - **History:** prior review threads and lifecycle records remain unchanged. This is an additive correction, not a rewrite of earlier evidence.
 - **Verification:** source diff inspected at exact commit `bba650a1a4e428ba82bdcedc7e741ba0be52586d`; exact-head CI has not yet run. No test pass is claimed. PR #868 remains Draft and blocked by its stale Main base, size policy, ownership rescan and #547 overlap.
+
+
+### W14 defect-removal correction 0009 — append-only — 2026-12-02
+
+- **Work item:** `GLAFIRA-S000-W14`; **PR:** #868; **branch:** `fix/W14-bounded-file-maintenance-lock-20261202`.
+- **Finding:** `DurableJsonFile` kept one monitor per canonical file path in a process-wide `ConcurrentHashMap`. The entries were never removed. As chat/history files were created and deleted over time, their lock objects and path strings could remain reachable until process exit. The process-wide fair `GlafiraFileMaintenance` lock is already acquired by every `DurableJsonFile` public operation, so the per-file monitor added no additional mutual-exclusion guarantee.
+- **Fix:** commit `eba42d4e79fa5a9cc0e158cb8664cd5480e1d788` removes the redundant per-file monitor and unbounded map. Read, write, update and delete remain serialized by the existing reentrant maintenance gate; atomic file replacement and backup-generation behavior are unchanged.
+- **History:** append-only correction; no prior commits, review history or PR ancestry rewritten.
+- **Verification:** source change inspected after commit. Exact-head CI and Android JVM tests have not yet run for this SHA; no test pass is claimed.
+- **Owner policy update:** the owner explicitly granted a one-time ordinary-size-limit exception for PR #868 while instructing that it remain Draft. This waives only the size threshold; it does not authorize merge, does not resolve the out-of-reservation `SettingsScreen.kt` path gate, stale Main ancestry, ownership rescan or legacy #547 overlap. Keep Draft until those separate gates are reconciled.
