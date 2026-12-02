@@ -473,8 +473,10 @@ PUBLISH
                 else true end
               )
               and all(.[0].data.repository.pullRequests.nodes[];
-                (.number | type) == "number" and .number > 0
+                (.number | type) == "number" and .number > 0 and .number == (.number | floor)
                 and .state == "OPEN"
+                and (.title | type) == "string"
+                and (.url | type) == "string" and (.url | startswith("https://github.com/"))
                 and (.headRefName | type) == "string" and .headRefName != ""
                 and (.headRefOid | type) == "string" and (.headRefOid | length) > 0 and (.headRefOid | explode | all(.[]; . >= 33 and . <= 126))
                 and (.baseRefOid | type) == "string" and (.baseRefOid | length) > 0 and (.baseRefOid | explode | all(.[]; . >= 33 and . <= 126))
