@@ -887,3 +887,10 @@ A subsequent independent review against head `edc6edf4692eda8de2e30db40c5faad24c
 |---|---|---|---|---|---|
 | 0004 | `WBS-2026-11-27-GLAFIRA-S000-W06-IN_PROGRESS-IN_REVIEW-004` | IN_PROGRESS → IN_REVIEW | 2026-11-27T20:43:49Z | GLAFIRA | Follow-up PR #797 opened on Main base `fa4dd61c766b57d750bc5f08a10355866a9330c6`; review candidate head at opening `77b7ef9a5397df9da5e922155f3adf0445439ef7`. Scope is the existing W06 reservation: stable open-only inventory, bounded GraphQL-to-REST fallback, duplicate-page rejection, three-snapshot stabilization, empty-inventory confirmation, snapshot-preservation diagnostics and production failure-summary assertions. Exact final head and CI evidence must be refreshed after this ledger append. |
 
+
+
+### Backup defect-removal correction — PR #822 — 2026-12-02
+
+- **Finding:** Proofline review thread `PRRT_kwDOVx1ISc6-vN9f` identified that the malformed-archive test checked directory emptiness through a directory stream opened before restore. Such a stream need not reflect a newly created `restore.pending` marker.
+- **Fix:** commit `2bdf25bb125f44d08b74fb3ac9b97e0f282d6f9a` opens a new `SecureDirectoryStream` from the parent handle after the restore rejection and asserts that the fresh journal listing is empty before outer cleanup can remove entries. This makes a leftover marker fail the test rather than being silently deleted by cleanup.
+- **Verification:** source diff inspected. No exact-head CI run is available yet; the regression test is not claimed as executed. The branch remains stacked on its existing predecessor and is not mergeable pending ancestry reconciliation.
