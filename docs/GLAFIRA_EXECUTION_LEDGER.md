@@ -883,7 +883,7 @@ A subsequent independent review against head `edc6edf4692eda8de2e30db40c5faad24c
 
 | Work Item ID | Registered parent | Step / executable leaf | Owner | Scope | Status | Evidence / next action |
 |---|---|---|---|---|---|---|
-| GLAFIRA-S000-W06 | `1.7.2.1.1.1` | `1.7.2.1.1.1.1` | GLAFIRA | Dispatcher PR inventory reconciliation; bounded JSON transport, fail-closed comparison, pagination consistency and regression tests; issue #768 | IN_REVIEW | Implementation and regression-hardening PR #797 on Main base `fa4dd61c766b57d750bc5f08a10355866a9330c6`; exact-head CI, complete job logs and independent review remain mandatory |
+| GLAFIRA-S000-W06 | `1.7.2.1.1.1` | `1.7.2.1.1.1.1` | GLAFIRA | Dispatcher PR inventory reconciliation; bounded JSON transport, fail-closed comparison, pagination consistency and regression tests; issue #768 | IN_PROGRESS | Implementation and regression-hardening PR #797 on Main base `fa4dd61c766b57d750bc5f08a10355866a9330c6`; exact-head CI, complete job logs and independent review remain mandatory |
 
 ### W06 lifecycle event — PROPOSED → READY
 
@@ -1110,3 +1110,10 @@ W08 is separately reserved: PR #801 merged at `995c143c252fc93454c45c646af18a065
 - **Out of scope:** backup archive format, rollback-journal algorithm, Core queue/dispatcher, provider routing, unrelated storage APIs, UI redesign, new settings/features and files outside the five reserved paths.
 - **Status:** `READY` (reservation PR unmerged). This reservation does not authorize implementation edits. After merge, reread Main, rescan all open PRs/branches and reserved paths, append the `READY → RESERVED` event with exact merge SHA, then start the implementation branch from that resulting Main SHA.
 - **Historical reservation cleanup:** stale reservation drafts #778 and #800 were closed unmerged by explicit owner authorization on 2026-12-02; #799 was already closed unmerged. Their PRs, comments, branches and commit histories are preserved. They are not the canonical reservation. The old #800 Work Item `GLAFIRA-S000-W07` is not reused because W07 is already registered under the Token/GCU parent; this replacement uses the unique W14 identity and a new WBS leaf. No old draft is represented as a merged reservation or completed implementation.
+
+
+### W06 lifecycle event — bounded Actions API rate-limit recovery
+
+| Sequence | Unique event ID | Transition | Timestamp | Actor | Reason / evidence |
+|---|---|---|---|---|---|
+| 0005 | `WBS-2026-12-02-GLAFIRA-S000-W06-IN_REVIEW-IN_PROGRESS-005` | IN_REVIEW → IN_PROGRESS | 2026-12-02T02:27:27.363Z | GLAFIRA | Follow-up correction after Dispatcher run `46794247748` failed closed during Actions history fetch with GitHub installation API HTTP 403 rate limit (report artifact confirms identity UNKNOWN). Add bounded exponential retry only for explicit rate-limit responses; persistent exhaustion remains UNKNOWN/non-green. Regression harness covers transient recovery with exact PR/head/base retention and persistent rate-limit failure without partial evidence. Branch `fix/dispatcher-api-rate-limit-retry-20261202` starts from Main `6e0ff8a1648cd762bdc71d66f6c68cffdb7b0361`. |
