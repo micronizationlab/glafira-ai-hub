@@ -12,11 +12,16 @@ private fun draftKey(projectId: String, agentName: String): String {
     return "draft_v2_" + encoder.encodeToString(projectId.toByteArray(Charsets.UTF_8)) + "." + encoder.encodeToString(agentName.toByteArray(Charsets.UTF_8))
 }
 
-/** Checks the supplied in-memory project list and throws when the project is absent. */
-internal fun requireActiveDraftProject(projectId: String, projects: List<Project>) {
-    if (projects.none { it.id == projectId }) {
+/** Shared production guard kept independently testable without Android preferences. */
+internal fun persistDraftIfProjectActive(
+    projectId: String,
+    deletedProjectIds: Set<String>,
+    persist: () -> Unit
+) {
+    if (projectId in deletedProjectIds) {
         throw java.io.IOException("Проект уже удалён. Черновик не сохранён.")
     }
+    persist()
 }
 
 /** Blocking storage API. Android callers must execute it on a worker dispatcher. */
@@ -24,13 +29,12 @@ fun saveDraft(context: Context, projectId: String, agentName: String, text: Stri
     // Project deletion writes this tombstone under the same maintenance lock. Checking
     // only the deletion index avoids reparsing both project catalog files on every keystroke.
     val deletedProjectIds = deletedProjectStore(context.filesDir).read { emptySet() }
-    if (projectId in deletedProjectIds) {
-        throw java.io.IOException("Проект уже удалён. Черновик не сохранён.")
-    }
-    val prefs = context.getSharedPreferences("glafira_prefs", Context.MODE_PRIVATE)
-    if (!prefs.edit().putString(draftKey(projectId, agentName), text).commit()) {
-        recordStorageDiagnostic(context.filesDir, "glafira_prefs", "draft_commit_failed")
-        throw java.io.IOException("Не удалось сохранить черновик: проверьте свободное место.")
+    persistDraftIfProjectActive(projectId, deletedProjectIds) {
+        val prefs = context.getSharedPreferences("glafira_prefs", Context.MODE_PRIVATE)
+        if (!prefs.edit().putString(draftKey(projectId, agentName), text).commit()) {
+            recordStorageDiagnostic(context.filesDir, "glafira_prefs", "draft_commit_failed")
+            throw java.io.IOException("Не удалось сохранить черновик: проверьте свободное место.")
+        }
     }
 }
 
@@ -108,10 +112,12 @@ fun deleteProjectHistory(context: Context, projectId: String): Int = GlafiraFile
 // ===== 6. Очистка чата =====
 fun clearChat(context: Context, historyKey: String): Boolean = try {
     GlafiraFileMaintenance.withExclusive {
-        historyStore(context.filesDir, historyKey).delete()
+        // Remove pins before history: if pin cleanup fails, keep the original history
+        // so stale pin indexes can never be applied to replacement messages.
         context.filesDir.listFiles().orEmpty().filter { it.name.startsWith("pinned_$historyKey.json") }.forEach {
             check(!it.exists() || it.delete()) { "Cannot delete ${it.name}" }
         }
+        historyStore(context.filesDir, historyKey).delete()
     }
     true
 } catch (error: Exception) {
