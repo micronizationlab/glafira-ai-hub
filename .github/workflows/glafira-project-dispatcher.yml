@@ -1968,16 +1968,16 @@ jobs:
           #!/usr/bin/env bash
           exit 73
           TAIL
-          chmod +x "$tmp/failing-tail-bin/tail"
-          cat > "$tmp/fake-bin/gh" <<'GH_TAIL_VALIDATION'
+          chmod +x "$tmp/failing-head-bin/tail"
+          cat > "$tmp/fake-bin/gh" <<'GH_HEAD_VALIDATION'
           #!/usr/bin/env bash
           set -euo pipefail
           printf '%s\n' 'graphql' >> "${CALL_LOG:?CALL_LOG must be set for diagnostic-read fixtures}"
           printf '%s\n' '{"data":{"repository":{"pullRequests":{"nodes":{}}}}}'
-          GH_TAIL_VALIDATION
+          GH_HEAD_VALIDATION
           chmod +x "$tmp/fake-bin/gh"
           : > "$tmp/tail-validation.calls"
-          if CALL_LOG="$tmp/tail-validation.calls" PATH="$tmp/failing-tail-bin:$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/tail-validation.stdout" 2>"$tmp/tail-validation.err"; then
+          if CALL_LOG="$tmp/tail-validation.calls" PATH="$tmp/failing-head-bin:$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/tail-validation.stdout" 2>"$tmp/tail-validation.err"; then
             echo "validation diagnostic read failure was incorrectly accepted" >&2; exit 1
           else
             [[ "$?" -eq 1 ]]
@@ -1994,7 +1994,7 @@ jobs:
           GH_TAIL_TRANSPORT
           chmod +x "$tmp/fake-bin/gh"
           : > "$tmp/tail-transport.calls"
-          if CALL_LOG="$tmp/tail-transport.calls" PATH="$tmp/failing-tail-bin:$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/tail-transport.stdout" 2>"$tmp/tail-transport.err"; then
+          if CALL_LOG="$tmp/tail-transport.calls" PATH="$tmp/failing-head-bin:$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/tail-transport.stdout" 2>"$tmp/tail-transport.err"; then
             echo "transport log read failure was incorrectly accepted" >&2; exit 1
           else
             [[ "$?" -eq 1 ]]
