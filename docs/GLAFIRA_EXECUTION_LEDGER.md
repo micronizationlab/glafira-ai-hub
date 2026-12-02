@@ -1161,3 +1161,11 @@ Owner directive: “Удалить все найденные дефекты из
 - **Ownership prerequisite:** the branch base SHA `6e0ff8a1648cd762bdc71d66f6c68cffdb7b0361` is the implementation baseline, not a dated ownership rescan. The ownership rescan/path pin is explicitly **UNVERIFIED** pending a record of inspected branches, PRs and reserved paths.
 - **Integration blockers:** legacy Draft PR #547 overlaps `MainActivity.kt` and requires reconciliation. PR #868 has 1,312 additions, 146 deletions and 7 files, exceeding ordinary limits; no size waiver exists for #868. Under the current no-new-PR cleanup mode, keep #868 Draft and do not merge or describe it as review-ready until a split is authorized and the resulting PRs satisfy policy.
 - **Review/validation:** nine current Proofline threads were corrected and resolved. Exact-head CI, Android JVM, APK, emulator and independent review remain unverified after these commits.
+
+### W14 defect-removal correction 0008 — append-only — 2026-12-02
+
+- **Work item:** `GLAFIRA-S000-W14`; **PR:** #868; **branch:** `fix/W14-bounded-file-maintenance-lock-20261202`.
+- **Finding:** `ChatDraftRevisionRegistry` retained every visited chat key and its `AtomicLong` in a process-wide strong `HashMap`. Repeatedly visiting and deleting projects could retain abandoned chat entries for the lifetime of the process.
+- **Fix:** commit `bba650a1a4e428ba82bdcedc7e741ba0be52586d` changes the registry to a synchronized `WeakHashMap`. A revision remains shared while a live screen or queued operation retains its chat key; abandoned keys can be reclaimed after their last strong reference disappears. The registry value does not retain the key.
+- **History:** prior review threads and lifecycle records remain unchanged. This is an additive correction, not a rewrite of earlier evidence.
+- **Verification:** source diff inspected at exact commit `bba650a1a4e428ba82bdcedc7e741ba0be52586d`; exact-head CI has not yet run. No test pass is claimed. PR #868 remains Draft and blocked by its stale Main base, size policy, ownership rescan and #547 overlap.
