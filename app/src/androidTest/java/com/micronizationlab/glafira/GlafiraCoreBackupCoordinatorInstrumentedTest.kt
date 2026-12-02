@@ -401,7 +401,6 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         }
         val temporary = File(parent, ".${marker.name}.$runId.${UUID.randomUUID()}.tmp")
         check(temporary.createNewFile()) { "Could not exclusively create temporary rollback owner marker." }
-        var published = false
         try {
             FileOutputStream(temporary, false).use { output ->
                 output.write(runId.toByteArray(Charsets.UTF_8))
@@ -410,9 +409,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             // Fault injection runs only after the complete temporary record is synced.
             beforePublish(temporary)
             // createLink is an atomic no-replace publication on the same filesystem.
-            beforePublish(temporary)
             Files.createLink(marker.toPath(), temporary.toPath())
-            published = true
             check(temporary.delete()) { "Could not remove temporary rollback owner marker." }
             syncMarkerDirectory(parent)
         } catch (error: Throwable) {
@@ -423,11 +420,6 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 }
             } catch (cleanup: Throwable) {
                 error.addSuppressed(cleanup)
-            }
-            // A published marker is complete and remains authoritative if its directory
-            // fsync fails; never remove it after the no-replace link has succeeded.
-            if (!published && marker.exists()) {
-                // A competing marker belongs to its creator and is deliberately preserved.
             }
             throw error
         }
@@ -467,14 +459,13 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         }
         val temporary = File(root, ".fixture.owner.$runId.${UUID.randomUUID()}.tmp")
         check(temporary.createNewFile()) { "Could not exclusively create temporary fixture owner marker." }
-        var published = false
         try {
             FileOutputStream(temporary, false).use { output ->
                 output.write("$runId\n$alias".toByteArray(Charsets.UTF_8))
                 output.fd.sync()
             }
+            beforePublish(temporary)
             Files.createLink(marker.toPath(), temporary.toPath())
-            published = true
             check(temporary.delete()) { "Could not remove temporary fixture owner marker." }
             syncMarkerDirectory(root)
         } catch (error: Throwable) {
@@ -485,10 +476,6 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 } catch (cleanup: Throwable) {
                     error.addSuppressed(cleanup)
                 }
-            }
-            // Do not remove a complete owner marker after publication if directory fsync fails.
-            if (!published && marker.exists()) {
-                // A competing marker belongs to its creator and is deliberately preserved.
             }
             throw error
         }
