@@ -4,9 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
-import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.TemporaryFolder
 import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -15,9 +13,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 class GlafiraFileMaintenanceTest {
-    @get:Rule
-    val temporary = TemporaryFolder()
-
     @Test
     fun reentrantMaintenanceCallsCompleteOnTheOwningThread() {
         var entered = false
@@ -99,7 +94,11 @@ class GlafiraFileMaintenanceTest {
             }
             waiter.start()
             assertTrue(waiterStarted.await(2, TimeUnit.SECONDS))
-            Thread.sleep(100)
+            val waitDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+            while (waiter.state != Thread.State.TIMED_WAITING && System.nanoTime() < waitDeadline) {
+                Thread.yield()
+            }
+            assertEquals("Waiter must be blocked in the timed lock acquisition", Thread.State.TIMED_WAITING, waiter.state)
             waiter.interrupt()
             waiter.join(2_000)
 
