@@ -2497,11 +2497,6 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                     withFixtureLocks {
                         if (owner.isFile && owner.readText(Charsets.UTF_8) == runId) {
                             if (rollbackJournalDirectoryPresent(journal)) {
-                                if (rollbackJournalPathPresent(journal)) {
-                                    check(journalOwner.isFile && journalOwner.readText(Charsets.UTF_8) == runId) {
-                                        "Refusing to delete a journal not proven to belong to this canary generation."
-                                    }
-                                }
                                 deleteOwnedRollbackJournalWithoutFollowingLinks(
                                     journal,
                                     runId,
@@ -2697,9 +2692,6 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                         if (owner.exists()) {
                             val previous = owner.readText(Charsets.UTF_8)
                             if (rollbackJournalDirectoryPresent(journal)) {
-                                if (rollbackJournalPathPresent(journal)) {
-                                    check(journalOwner.isFile && journalOwner.readText(Charsets.UTF_8) == previous)
-                                }
                                 deleteOwnedRollbackJournalWithoutFollowingLinks(
                                     journal,
                                     previous,
@@ -2786,9 +2778,6 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                     )
                                 }
                                 if (rollbackJournalDirectoryPresent(journal)) {
-                                    if (rollbackJournalPathPresent(journal)) {
-                                        check(journalOwner.isFile && journalOwner.readText(Charsets.UTF_8) == runId)
-                                    }
                                     deleteOwnedRollbackJournalWithoutFollowingLinks(
                                         journal,
                                         runId,
