@@ -3054,7 +3054,7 @@ jobs:
             count=$((count + 1))
             printf '%s\n' "$count" > "$SCAN_COUNTER"
             if [[ "$count" -lt 3 ]]; then head="head-one"; base="base-one"; else head="new-head-000000"; base="new-base-000000"; fi
-            printf '%s\n' "{\"data\":{\"repository\":{\"pullRequests\":{\"totalCount\":1,\"pageInfo\":{\"hasNextPage\":false,\"endCursor\":\"cursor-terminal\"},\"nodes\":[{\"number\":1,\"title\":\"snapshot-race\",\"headRefName\":\"main\",\"headRefOid\":\"$head\",\"baseRefOid\":\"$base\",\"isDraft\":false,\"url\":\"https://example.test/1\",\"statusCheckRollup\":{\"contexts\":{\"nodes\":[]}}}]}}}}"
+            printf '%s\n' "{\"data\":{\"repository\":{\"pullRequests\":{\"totalCount\":1,\"pageInfo\":{\"hasNextPage\":false,\"endCursor\":\"cursor-terminal\"},\"nodes\":[{\"number\":1,\"state\":\"OPEN\",\"title\":\"snapshot-race\",\"headRefName\":\"main\",\"headRefOid\":\"$head\",\"baseRefName\":\"main\",\"baseRefOid\":\"$base\",\"isDraft\":false,\"url\":\"https://example.test/1\",\"statusCheckRollup\":{\"contexts\":{\"nodes\":[]}}}]}}}}"
             exit 0
           elif [[ "$1" == "api" && "$2" == "graphql" && "$3" == "-f" ]]; then
             printf '%s\n' '{"data":{"repository":{"pullRequests":{"totalCount":1,"nodes":[{"number":1}]}}}}'
