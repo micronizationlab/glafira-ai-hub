@@ -1387,7 +1387,7 @@ jobs:
               cat "$summary_file" >> "$step_summary"
             else
               head -c 899500 "$summary_file" >> "$step_summary"
-              printf '\\n\\n[Dispatcher report truncated in Step Summary; the complete report is available as the workflow artifact.]\\n' >> "$step_summary"
+              printf '\n\n[Dispatcher report truncated in Step Summary; the complete report is available as the workflow artifact.]\n' >> "$step_summary"
             fi
           }
           runner_temp="${RUNNER_TEMP:?RUNNER_TEMP is required}"
