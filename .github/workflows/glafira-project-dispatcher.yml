@@ -1389,7 +1389,28 @@ jobs:
           [[ ! -s "$tmp/reset-too-far-runs.json" ]]
           echo "dispatcher refuses unbounded API quota waits: PASS"
 
-          # Multiple server-provided waits share one cumulative 120-second budget.
+          # An oversized reset timestamp is rejected before Bash arithmetic can overflow.
+          cat > "$tmp/fake-bin/gh" <<'GH_RESET_OVERSIZED'
+          #!/usr/bin/env bash
+          printf 'HTTP/2.0 403 Forbidden\\r\\nX-RateLimit-Remaining: 0\\r\\nX-RateLimit-Reset: 999999999999999999999999\\r\\n\\r\\n{"message":"API rate limit exceeded"}\\n'
+          echo "gh: API rate limit exceeded for installation (HTTP 403)" >&2
+          exit 1
+          GH_RESET_OVERSIZED
+          cat > "$tmp/fake-bin/sleep" <<'SLEEP_RESET_OVERSIZED'
+          #!/usr/bin/env bash
+          printf '%s\\n' "$1" >> "$DISPATCHER_RESET_OVERSIZED_SLEEP_LOG"
+          SLEEP_RESET_OVERSIZED
+          chmod +x "$tmp/fake-bin/gh" "$tmp/fake-bin/sleep"
+          if DISPATCHER_RESET_OVERSIZED_SLEEP_LOG="$tmp/reset-oversized-sleeps" PATH="$tmp/fake-bin:$PATH" \
+            bash "$fetch_runs" micronizationlab/glafira-ai-hub "$tmp/rate-limit-prs.json" > "$tmp/reset-oversized-runs.json" 2> "$tmp/reset-oversized-error.log"; then
+            echo "oversized X-RateLimit-Reset was incorrectly accepted" >&2; exit 1
+          fi
+          grep -Fq "out-of-range X-RateLimit-Reset" "$tmp/reset-oversized-error.log"
+          [[ ! -e "$tmp/reset-oversized-sleeps" ]]
+          [[ ! -s "$tmp/reset-oversized-runs.json" ]]
+          echo "dispatcher rejects oversized reset timestamps without one-second retry: PASS"
+
+          # A global-page retry and a targeted-page retry share one cumulative 120-second budget.
           cat > "$tmp/fake-bin/gh" <<'GH_RESET_BUDGET'
           #!/usr/bin/env bash
           set -euo pipefail
@@ -1398,8 +1419,16 @@ jobs:
           [[ ! -f "$DISPATCHER_RESET_BUDGET_COUNTER" ]] || count="$(cat "$DISPATCHER_RESET_BUDGET_COUNTER")"
           count=$((count + 1))
           printf '%s' "$count" > "$DISPATCHER_RESET_BUDGET_COUNTER"
-          printf 'HTTP/2.0 429 Too Many Requests\r\nRetry-After: 60\r\n\r\n{"message":"secondary rate limit"}\n'
-          echo "gh: secondary rate limit exceeded (HTTP 429)" >&2
+          if [[ "$count" -eq 1 ]]; then
+            printf 'HTTP/2.0 429 Too Many Requests\\r\\nRetry-After: 90\\r\\n\\r\\n{"message":"API rate limit exceeded"}\\n'
+            echo "gh: API rate limit exceeded (HTTP 429)" >&2
+            exit 1
+          elif [[ "$count" -eq 2 ]]; then
+            printf 'HTTP/2.0 200 OK\\r\\nContent-Type: application/json\\r\\n\\r\\n{"total_count":0,"workflow_runs":[]}\\n'
+            exit 0
+          fi
+          printf 'HTTP/2.0 429 Too Many Requests\\r\\nRetry-After: 60\\r\\n\\r\\n{"message":"API rate limit exceeded"}\\n'
+          echo "gh: API rate limit exceeded (HTTP 429)" >&2
           exit 1
           GH_RESET_BUDGET
           chmod +x "$tmp/fake-bin/gh"
@@ -1408,10 +1437,10 @@ jobs:
             echo "cumulative API quota wait exceeded the configured budget" >&2; exit 1
           fi
           [[ "$(cat "$tmp/reset-budget-count")" -eq 3 ]]
-          [[ "$(paste -sd, "$tmp/reset-budget-sleeps")" == "60,60" ]]
+          [[ "$(cat "$tmp/reset-budget-sleeps")" == "90" ]]
           grep -Fq "cumulative 120s retry budget" "$tmp/reset-budget-error.log"
           [[ ! -s "$tmp/reset-budget-runs.json" ]]
-          echo "dispatcher enforces cumulative API retry wait budget: PASS"
+          echo "dispatcher shares the retry budget across global and targeted pages: PASS"
           cat > "$tmp/fake-bin/gh" <<'GH_RATE_LIMIT_ALWAYS'
           #!/usr/bin/env bash
           echo "gh: API rate limit exceeded for installation (HTTP 403)" >&2
