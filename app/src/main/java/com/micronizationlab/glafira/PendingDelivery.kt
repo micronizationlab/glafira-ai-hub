@@ -87,19 +87,17 @@ internal suspend fun executePendingMessage(
     networkCheckPassed: Boolean = false,
     recoveryCheckPassed: Boolean = false
 ) {
-    // Check connectivity before a full filesystem recovery scan for direct/offline dispatch.
-    if (!networkCheckPassed) {
-        if (!networkAvailableProvider(context)) return
-    }
-    val recoveryBlocked = if (recoveryCheckPassed) {
-        GlafiraBackupRecoveryStatus.hasInterruptedRestoreFast(context)
-    } else {
-        isPendingDispatchBlocked(context)
-    }
-    if (recoveryBlocked) return
     val store = PendingMessageStore(context.filesDir)
-    val claimed = claimPending(store, pending.id) ?: return
     try {
+        // Check connectivity before a full filesystem recovery scan for direct/offline dispatch.
+        if (!networkCheckPassed && !networkAvailableProvider(context)) return
+        val recoveryBlocked = if (recoveryCheckPassed) {
+            GlafiraBackupRecoveryStatus.hasInterruptedRestoreFast(context)
+        } else {
+            isPendingDispatchBlocked(context)
+        }
+        if (recoveryBlocked) return
+        val claimed = claimPending(store, pending.id) ?: return
         val history = withContext(Dispatchers.IO) { appendPendingUserMessage(context, claimed) }
         val provider = runCatching { ProviderId.valueOf(claimed.providerId) }.getOrDefault(ProviderId.GIGACHAT)
         val reply = providerCall(context, claimed, provider, history, claimed.systemPrompt ?: prompt)
@@ -122,15 +120,26 @@ internal suspend fun executePendingMessage(
         }
     } catch (cancelled: CancellationException) {
         withContext(NonCancellable + Dispatchers.IO) {
-            markPendingCancellationUncertain(store, claimed.id)
+            runCatching { markPendingCancellationUncertain(store, pending.id) }
         }
         throw cancelled
     } catch (error: Exception) {
         withContext(NonCancellable + Dispatchers.IO) {
-            // Do not downgrade a saved result if rendering/acknowledgement failed.
-            if (store.all().firstOrNull { it.id == claimed.id }?.state == PendingDeliveryState.IN_FLIGHT)
-                store.failed(claimed.id, "Не удалось подтвердить результат. Проверьте запрос перед повтором.", false, true)
-            recordStorageDiagnostic(context.filesDir, "pending_queue.json", "delivery_${error.javaClass.simpleName}")
+            // A bounded-lock failure before claim leaves the item queued; after claim,
+            // preserve the existing unknown-outcome fence instead of replaying blindly.
+            runCatching {
+                if (store.all().firstOrNull { it.id == pending.id }?.state == PendingDeliveryState.IN_FLIGHT) {
+                    store.failed(
+                        pending.id,
+                        "Не удалось подтвердить результат. Проверьте запрос перед повтором.",
+                        retryable = false,
+                        unknown = true
+                    )
+                }
+            }
+            runCatching {
+                recordStorageDiagnostic(context.filesDir, "pending_queue.json", "delivery_${error.javaClass.simpleName}")
+            }
         }
     }
 }
