@@ -676,10 +676,11 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
      * secure directory handles protect against accidental replacement and symlink
      * traversal by cooperating fixture operations. Before moving entries, cleanup
      * fsyncs an in-journal manifest of their original names and file keys; retries
-     * accept deterministic entry and directory quarantines only when those identities
-     * still match. They do not make a pathname-based rename/unlink sequence atomic
-     * against a process that deliberately ignores the fixture lock and mutates the
-     * same parent directory concurrently.
+     * accept deterministic entry quarantines only when those file keys still match.
+     * The final empty-directory quarantine also uses a deterministic retry name and
+     * verifies the opened inode. These checks do not make pathname-based rename/unlink
+     * atomic against a process that deliberately ignores the fixture lock and mutates
+     * the same parent directory concurrently.
      */
     private fun deleteOwnedRollbackJournalWithoutFollowingLinks(
         journal: File,
