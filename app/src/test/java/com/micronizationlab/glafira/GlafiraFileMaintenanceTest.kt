@@ -14,6 +14,21 @@ import java.util.concurrent.atomic.AtomicReference
 
 class GlafiraFileMaintenanceTest {
     @Test
+    fun draftWriteRejectsDeletedProject() {
+        val activeProjects = listOf(Project("active", "Активный"))
+        val failure = runCatching {
+            requireActiveDraftProject("deleted", activeProjects)
+        }.exceptionOrNull()
+
+        assertTrue("A deleted project must not accept a queued draft write", failure is IOException)
+    }
+
+    @Test
+    fun draftWriteAcceptsAnActiveProject() {
+        requireActiveDraftProject("active", listOf(Project("active", "Активный")))
+    }
+
+    @Test
     fun reentrantMaintenanceCallsCompleteOnTheOwningThread() {
         var entered = false
 
