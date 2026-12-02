@@ -3905,7 +3905,8 @@ jobs:
           fi
 
           TEST
-          if ! bash -x "$RUNNER_TEMP/test-renderer.sh" >"$RUNNER_TEMP/test-renderer.log" 2>&1; then
+          # Bound the regression harness so a blocked fixture cannot occupy a runner indefinitely.
+          if ! timeout --signal=TERM --kill-after=30s 10m bash -x "$RUNNER_TEMP/test-renderer.sh" >"$RUNNER_TEMP/test-renderer.log" 2>&1; then
             echo "Dispatcher regression harness failed; last 160 log lines follow:" >&2
             tail -n 160 "$RUNNER_TEMP/test-renderer.log" >&2
             exit 1
