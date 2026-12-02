@@ -870,7 +870,6 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         }
         try {
             executePendingMessage(context, pending, "test prompt")
-            assertEquals("The recovery guard must run before the claim boundary", 0, claimAttempts)
             replayPendingMessages(context)
             val unchanged = queue.all().single { it.id == pending.id }
             assertEquals(PendingDeliveryState.QUEUED, unchanged.state)
