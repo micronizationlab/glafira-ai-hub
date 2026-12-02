@@ -149,9 +149,12 @@ internal suspend fun <T> awaitChatStorage(future: Future<T>): T = try {
     throw error.cause ?: error
 }
 
-/** Strongly held per-chat edit generations stay shared across screens and queued work. */
+/**
+ * Weak keys bound registry memory to chats that are still composed or have queued work.
+ * Callers keep the historyKey strongly reachable while an operation can still use its generation.
+ */
 internal object ChatDraftRevisionRegistry {
-    private val revisions = HashMap<String, AtomicLong>()
+    private val revisions = WeakHashMap<String, AtomicLong>()
 
     @Synchronized
     fun forChat(historyKey: String): AtomicLong =
