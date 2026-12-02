@@ -1765,10 +1765,10 @@ jobs:
           if PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/unfinished-page.stdout" 2>"$tmp/unfinished-page.err"; then
             echo "unfinished GraphQL pagination was incorrectly accepted" >&2; exit 1
           else
-            [[ "$?" -eq 1 ]]
+            [[ "$?" -eq 2 ]]
           fi
           [[ ! -s "$tmp/unfinished-page.stdout" ]]
-          grep -Fq "GraphQL response validation failed" "$tmp/unfinished-page.err"
+          grep -Fq "REST open-PR inventory contains malformed pages or records" "$tmp/unfinished-page.err"
 
           # A successful transport with an empty response is still invalid GraphQL inventory.
           cat > "$tmp/fake-bin/gh" <<'GH_EMPTY'
