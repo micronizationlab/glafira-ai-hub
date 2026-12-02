@@ -70,7 +70,7 @@ jobs:
           runs_file="$2"
           jq_bin="$(type -P jq || true)"
           [[ -n "$jq_bin" && -x "$jq_bin" ]] || { echo "jq executable is unavailable" >&2; exit 2; }
-          trap 'status=$?; failed_command="$BASH_COMMAND"; printf "dispatcher renderer failed (exit %s): %s\\n" "$status" "$failed_command" >&2; exit "$status"' ERR
+          trap 'status=$?; failed_command="$BASH_COMMAND"; printf "dispatcher renderer failed (exit %s): %s\n" "$status" "$failed_command" >&2; exit "$status"' ERR
           if ! "$jq_bin" -s -e 'length == 1 and (.[0] | type == "array")' "$prs_file" >/dev/null 2>&1; then
             echo "pull request input must be a JSON array" >&2
             exit 2
@@ -1456,18 +1456,18 @@ jobs:
           unset -f gh jq 2>/dev/null || true
           # Exercise the exact production summary publisher with normal, >1 MiB,
           # and UNKNOWN reports; the full artifact must remain untouched.
-          printf 'ordinary report\\n' > "$RUNNER_TEMP/summary-small.md"
+          printf 'ordinary report\n' > "$RUNNER_TEMP/summary-small.md"
           : > "$RUNNER_TEMP/summary-small.out"
           bash "$RUNNER_TEMP/publish-dispatcher-summary.sh" "$RUNNER_TEMP/summary-small.md" "$RUNNER_TEMP/summary-small.out"
           cmp -s "$RUNNER_TEMP/summary-small.md" "$RUNNER_TEMP/summary-small.out"
-          head -c 1048577 /dev/zero | tr '\\0' x > "$RUNNER_TEMP/summary-large.md"
+          head -c 1048577 /dev/zero | tr '\0' x > "$RUNNER_TEMP/summary-large.md"
           : > "$RUNNER_TEMP/summary-large.out"
           bash "$RUNNER_TEMP/publish-dispatcher-summary.sh" "$RUNNER_TEMP/summary-large.md" "$RUNNER_TEMP/summary-large.out"
           summary_large_bytes="$(wc -c < "$RUNNER_TEMP/summary-large.out" | tr -d '[:space:]')"
           [[ "$summary_large_bytes" -le 900000 ]]
           grep -Fq 'complete report is available as the workflow artifact' "$RUNNER_TEMP/summary-large.out"
           [[ "$(wc -c < "$RUNNER_TEMP/summary-large.md" | tr -d '[:space:]')" -eq 1048577 ]]
-          printf '## ERROR: Dispatcher reconciliation UNKNOWN\\n' > "$RUNNER_TEMP/summary-unknown.md"
+          printf '## ERROR: Dispatcher reconciliation UNKNOWN\n' > "$RUNNER_TEMP/summary-unknown.md"
           : > "$RUNNER_TEMP/summary-unknown.out"
           bash "$RUNNER_TEMP/publish-dispatcher-summary.sh" "$RUNNER_TEMP/summary-unknown.md" "$RUNNER_TEMP/summary-unknown.out"
           cmp -s "$RUNNER_TEMP/summary-unknown.md" "$RUNNER_TEMP/summary-unknown.out"
@@ -3722,7 +3722,7 @@ jobs:
           echo "dispatcher production fetcher: mixed-state filtering, malformed GraphQL/Draft fallback, malformed REST/Draft fail-closed, cursor validation and bounded stabilization: PASS"
           echo "dispatcher exact-match, newest-run, metadata, Markdown, pagination, null-association and history-cap fixtures: PASS"
           # Keep the primary REST failure visible even when secondary GraphQL warnings are huge.
-          { printf 'ERROR: REST PR inventory request failed (exit 22): primary-rest-error-label\\n'; printf '%200000s' ' ' | tr ' ' 'W'; } > "$tmp/oversized-reconciliation-error.log"
+          { printf 'ERROR: REST PR inventory request failed (exit 22): primary-rest-error-label\n'; printf '%200000s' ' ' | tr ' ' 'W'; } > "$tmp/oversized-reconciliation-error.log"
           : > "$tmp/oversized-reconciliation-summary.md"
           bash "$RUNNER_TEMP/write-reconciliation-failure-summary.sh" "$tmp/oversized-reconciliation-summary.md" "$tmp/oversized-reconciliation-error.log"
           [[ "$(wc -c < "$tmp/oversized-reconciliation-summary.md")" -lt 2000 ]]
