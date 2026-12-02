@@ -2856,7 +2856,20 @@ jobs:
           set -euo pipefail
           exit 23
           FETCH_FAIL
-          chmod +x "$tmp/fetch-same-prs.sh" "$tmp/fetch-failed-prs.sh"
+          cat > "$tmp/fetch-fails-second-prs.sh" <<'FETCH_FAIL_SECOND'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          count=0
+          if [[ -f "${FETCH_FAIL_COUNT_FILE:?}" ]]; then count="$(cat "$FETCH_FAIL_COUNT_FILE")"; fi
+          count=$((count + 1))
+          printf '%s\n' "$count" > "$FETCH_FAIL_COUNT_FILE"
+          if [[ "$count" -eq 1 ]]; then
+            cat "$FETCH_FIRST_SNAPSHOT"
+          else
+            exit 23
+          fi
+          FETCH_FAIL_SECOND
+          chmod +x "$tmp/fetch-same-prs.sh" "$tmp/fetch-failed-prs.sh" "$tmp/fetch-fails-second-prs.sh"
           : > "$tmp/fetch-calls.log"
           reconcile_result="$(FETCH_CALL_LOG="$tmp/fetch-calls.log" bash "$reconcile" "$tmp/large-prs.json" "$tmp/reconcile-latest.json" "$tmp/fetch-same-prs.sh" "$comparator" "$tmp/large-prs.json")"
           [[ "$reconcile_result" == "UNCHANGED" ]]
@@ -2904,12 +2917,14 @@ jobs:
           [[ ${#deep_latest} -eq 4072 ]]
           deep_result="$(FETCH_CALL_LOG="$tmp/fetch-calls.log" bash "$reconcile" "$tmp/large-prs.json" "$deep_latest" "$tmp/fetch-same-prs.sh" "$comparator" "$tmp/large-prs.json")"
           [[ "$deep_result" == "UNCHANGED" && -f "$deep_latest" ]]
-          if bash "$reconcile" "$tmp/large-prs.json" "$tmp/reconcile-fetch-failed.json" "$tmp/fetch-failed-prs.sh" "$comparator" "$tmp/large-prs.json" 2>"$tmp/second-fetch-error.log"; then
+          : > "$tmp/fetch-fail-count"
+          if FETCH_FAIL_COUNT_FILE="$tmp/fetch-fail-count" FETCH_FIRST_SNAPSHOT="$tmp/large-prs-head-delta.json" bash "$reconcile" "$tmp/large-prs.json" "$tmp/reconcile-fetch-failed.json" "$tmp/fetch-fails-second-prs.sh" "$comparator" "$tmp/large-prs.json" 2>"$tmp/second-fetch-error.log"; then
             echo "second PR inventory fetch failure was incorrectly accepted" >&2; exit 1
           else
             [[ "$?" -eq 1 ]]
           fi
-          grep -Fq "second PR inventory fetch failed" "$tmp/second-fetch-error.log"
+          [[ "$(cat "$tmp/fetch-fail-count")" -eq 2 ]]
+          grep -Fq "PR inventory fetch failed on reconciliation attempt 2" "$tmp/second-fetch-error.log"
           fetch_count_before="$(wc -l < "$tmp/fetch-calls.log")"
           if FETCH_CALL_LOG="$tmp/fetch-calls.log" bash "$reconcile" "$tmp/large-prs.json" "$tmp/missing-comparator-latest.json" "$tmp/fetch-same-prs.sh" "$tmp/missing-comparator.sh" "$tmp/large-prs.json" 2>"$tmp/missing-comparator.err"; then
             echo "missing comparator was incorrectly accepted" >&2; exit 1
