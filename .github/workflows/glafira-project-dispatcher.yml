@@ -1980,7 +1980,7 @@ jobs:
 
           # A failed tail must not erase the original UNKNOWN state or command exit status.
           mkdir -p "$tmp/failing-head-bin"
-          cat > "$tmp/failing-head-bin/tail" <<'HEAD'
+          cat > "$tmp/failing-head-bin/head" <<'HEAD'
           #!/usr/bin/env bash
           exit 73
           HEAD
