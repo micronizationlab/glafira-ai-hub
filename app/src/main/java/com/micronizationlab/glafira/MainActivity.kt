@@ -707,19 +707,6 @@ fun ChatScreen(
             draftInitialized = true
         }
     }
-    LaunchedEffect(historyKey, inputText, draftInitialized) {
-        if (!draftInitialized) return@LaunchedEffect
-        delay(250)
-        try {
-            withContext(draftIoDispatcher) {
-                saveDraft(context, project.id, agent.n, inputText)
-            }
-        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            ToastHelper.short(context, error.message ?: "Не удалось сохранить черновик.")
-        }
-    }
     var selectedPhotoUri by remember(historyKey) { mutableStateOf<Uri?>(null) }
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -779,6 +766,20 @@ fun ChatScreen(
     var showDeleteProjectDialog by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+
+    fun enqueueDraftSave(value: String) {
+        try {
+            draftIoDispatcher.executor.execute {
+                try {
+                    saveDraft(context, project.id, agent.n, value)
+                } catch (error: Exception) {
+                    ToastHelper.short(context, error.message ?: "Не удалось сохранить черновик.")
+                }
+            }
+        } catch (error: Exception) {
+            ToastHelper.short(context, error.message ?: "Не удалось поставить черновик в очередь сохранения.")
+        }
+    }
 
     fun updatePendingQueue(action: () -> Unit, onSuccess: () -> Unit = {}) {
         scope.launch {
@@ -841,6 +842,7 @@ fun ChatScreen(
             val text = spoken?.firstOrNull().orEmpty()
             if (text.isNotBlank()) {
                 inputText = (inputText + " " + text).trim()
+                enqueueDraftSave(inputText)
             }
         }
     }
@@ -1357,7 +1359,10 @@ fun ChatScreen(
                     TextField(
                         value = inputText,
                         enabled = draftInitialized,
-                        onValueChange = { inputText = it },
+                        onValueChange = {
+                            inputText = it
+                            enqueueDraftSave(it)
+                        },
                         placeholder = { Text("Введите сообщение...", color = Tx, fontSize = 12.sp) },
                         modifier = Modifier.weight(1f).padding(end = 6.dp),
                         colors = TextFieldDefaults.colors(focusedContainerColor = Color.White, unfocusedContainerColor = Color.White, focusedTextColor = Color(0xFF202020), unfocusedTextColor = Color(0xFF202020), focusedIndicatorColor = Gr, unfocusedIndicatorColor = Line)
