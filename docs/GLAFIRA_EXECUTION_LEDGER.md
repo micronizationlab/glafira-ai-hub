@@ -1113,3 +1113,13 @@ W08 is separately reserved: PR #801 merged at `995c143c252fc93454c45c646af18a065
 - **Out of scope:** backup archive format, rollback-journal algorithm, Core queue/dispatcher, provider routing, unrelated storage APIs, UI redesign, new settings/features and files outside the five reserved paths.
 - **Status:** `READY` (reservation PR unmerged). This reservation does not authorize implementation edits. After merge, reread Main, rescan all open PRs/branches and reserved paths, append the `READY → RESERVED` event with exact merge SHA, then start the implementation branch from that resulting Main SHA.
 - **Historical reservation cleanup:** stale reservation drafts #778 and #800 were closed unmerged by explicit owner authorization on 2026-12-02; #799 was already closed unmerged. Their PRs, comments, branches and commit histories are preserved. They are not the canonical reservation. The old #800 Work Item `GLAFIRA-S000-W07` is not reused because W07 is already registered under the Token/GCU parent; this replacement uses the unique W14 identity and a new WBS leaf. No old draft is represented as a merged reservation or completed implementation.
+
+
+## Append-only correction — Bridge / Windows Agent enrollment state crosswalk — 2026-12-02
+
+- **PR / branch:** #871, `design/GLAFIRA-S000-W08-bridge-pairing-ux-20261202`; the existing W08 reservation and history are preserved.
+- **Changed deliverable:** `docs/design/BRIDGE_PAIRING_UX.md`.
+- **Correction:** W08 now preserves distinct terminal outcomes introduced by W09 Windows Agent UX: denied, cancelled, replay rejected, approval conflict, enrollment blocked, proof rejected, invitation locked and revoked rejected. The crosswalk maps detailed W09 states to the shared Bridge state while retaining the exact reason and operation identity.
+- **Security invariant:** no generic ERROR may erase a terminal reason; no success/revocation state is shown before authenticated owning-Core acknowledgement; unknown outcomes are reconciled and never blindly replayed.
+- **Boundaries:** documentation-only; no Bridge protocol, Core runtime or Agent implementation is claimed.
+- **Evidence:** Bridge UX commit `095383fed9eb02da3b394df796890a6cc2dd20e4`; exact-head Docs CI, Security Scan and Java format succeeded.
