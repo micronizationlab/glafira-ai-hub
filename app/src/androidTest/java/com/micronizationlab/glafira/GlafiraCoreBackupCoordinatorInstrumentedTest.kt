@@ -2171,9 +2171,16 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             assertFalse("The rollback key was deleted only after all journal entries drained", rollbackKeyExists())
             assertTrue("External owner proof remains until the quarantined directory is removed", rollbackOwnerMarker().isFile)
 
+            // Recreate the previous release's random final-quarantine name. Recovery
+            // must recognize one empty legacy quarantine without guessing at its contents.
+            val legacyQuarantine = File(context.noBackupFilesDir, ".cleanup-" + testRunId + "-journal-legacy")
+            assertTrue(quarantinedJournal.renameTo(legacyQuarantine))
+            assertTrue("Legacy final quarantine remains visible to cleanup-only recovery",
+                rollbackJournalDirectoryPresent(journal))
+
             retryOwnedRollbackCleanup()
 
-            assertFalse("Retry removes the deterministic quarantined journal", quarantinedJournal.exists())
+            assertFalse("Retry removes the legacy quarantined journal", legacyQuarantine.exists())
             assertFalse("Retry clears external ownership after directory removal", rollbackOwnerMarker().exists())
         } finally {
             source.delete()
