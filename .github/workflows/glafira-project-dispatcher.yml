@@ -682,22 +682,26 @@ jobs:
           #!/usr/bin/env bash
           set -euo pipefail
           if [[ "$1" == "api" && "$2" == "graphql" && "$3" == "--paginate" ]]; then
+            echo scan >> "$CALL_LOG"
             printf '%s\n' '{"data":{"repository":{"pullRequests":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":1,"title":"one","headRefName":"a","headRefOid":"head-a","baseRefOid":"base-a","isDraft":false,"url":"https://example.test/1","headRef":{"target":{"oid":"head-a","statusCheckRollup":{"contexts":{"nodes":[]}}}}}]}}}}'
             exit 0
           elif [[ "$1" == "api" && "$2" == "graphql" && "$3" == "-f" ]]; then
+            echo boundary >> "$CALL_LOG"
             printf '%s\n' '{"data":{"repository":{"pullRequests":{"totalCount":1,"nodes":[{"number":"1"}]}}}}'
             exit 0
           fi
           exit 99
           GH_BAD_BOUNDARY
           chmod +x "$tmp/fake-bin/gh"
-          if bad_boundary="$(GLAFIRA_GH_BIN="$tmp/fake-bin/gh" env -u 'BASH_FUNC_gh%%' PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub 2>"$tmp/bad-boundary.err")"; then
+          : > "$tmp/bad-boundary.log"
+          if bad_boundary="$(CALL_LOG="$tmp/bad-boundary.log" GLAFIRA_GH_BIN="$tmp/fake-bin/gh" env -u 'BASH_FUNC_gh%%' PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub 2>"$tmp/bad-boundary.err")"; then
             echo "string PR number incorrectly confirmed GraphQL boundary" >&2; exit 1
           else
             [[ "$?" -eq 1 ]]
           fi
           [[ -z "$bad_boundary" ]]
           grep -Fq "GraphQL open-PR boundary response has an invalid schema" "$tmp/bad-boundary.err"
+          [[ "$(wc -l < "$tmp/bad-boundary.log")" -eq 2 ]]
 
           # A new PR inserted ahead of the cursor during the first scan changes the
           # stable boundary; the complete inventory must be retried and include it.
