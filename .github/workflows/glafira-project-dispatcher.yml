@@ -154,7 +154,7 @@ jobs:
                 if ! validation_detail="$(tail -n 3 "$graphql_validation_error" 2>/dev/null | tr '\n' ' ' | sed -E 's/(gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_-]{20,}|[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+[^[:space:]]+)/[REDACTED]/g' | sed -E 's/[[:space:]]+$//')"; then
                   validation_detail="Unable to read GraphQL projection diagnostic."
                 fi
-                printf 'UNKNOWN: GraphQL response projection failed (jq exit %s); REST offset fallback is disabled. %s\\n' \
+                printf 'UNKNOWN: GraphQL response projection failed (jq exit %s); REST offset fallback is disabled. %s\n' \
                   "$validation_status" "${validation_detail:-No jq projection diagnostic was captured.}" >&2
                 exit 1
               fi
@@ -450,6 +450,31 @@ jobs:
           fi
           [[ ! -s "$tmp/invalid-rollup.stdout" ]]
           grep -Fq "GraphQL response validation failed (jq exit 1)" "$tmp/invalid-rollup.err"
+          # Projection failures must use the same redacted diagnostic channel and publish no JSON.
+          mkdir -p "$tmp/failing-projection-jq"
+          cat > "$tmp/failing-projection-jq/jq" <<'JQ'
+          #!/usr/bin/env bash
+          if [[ "$*" == *'contexts.nodes[]?'* ]]; then
+            echo "synthetic projection failure" >&2
+            exit 42
+          fi
+          exec /usr/bin/jq "$@"
+          JQ
+          chmod +x "$tmp/failing-projection-jq/jq"
+          cat > "$tmp/fake-bin/gh" <<'GH_VALID_PROJECTION'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          printf '%s\n' '{"data":{"repository":{"pullRequests":{"nodes":[{"number":1,"statusCheckRollup":{"contexts":{"nodes":[]}}}]}}}}'
+          GH_VALID_PROJECTION
+          chmod +x "$tmp/fake-bin/gh"
+          if PATH="$tmp/failing-projection-jq:$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/projection-failure.stdout" 2>"$tmp/projection-failure.err"; then
+            echo "GraphQL projection failure was incorrectly accepted" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          [[ ! -s "$tmp/projection-failure.stdout" ]]
+          grep -Fq "GraphQL response projection failed (jq exit 42)" "$tmp/projection-failure.err"
+          grep -Fq "synthetic projection failure" "$tmp/projection-failure.err"
 
           # Unreadable diagnostic paths must not suppress the fail-closed UNKNOWN report.
           mkdir -p "$tmp/unreadable-runner-temp/glafira-open-prs-graphql-error.log"
