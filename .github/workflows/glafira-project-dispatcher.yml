@@ -685,6 +685,28 @@ jobs:
           ]
           JSON
           output="$(bash "$renderer" "$tmp/prs.json" "$tmp/runs.json")"
+          mkdir -p "$tmp/failing-cat-bin"
+          cat > "$tmp/failing-cat-bin/cat" <<'CAT'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          for argument in "$@"; do
+            case "$argument" in
+              *dispatcher-pr-rows-copy.*)
+                /bin/cat "$argument" | /usr/bin/head -n 1
+                exit 23
+                ;;
+            esac
+          done
+          exec /bin/cat "$@"
+          CAT
+          chmod +x "$tmp/failing-cat-bin/cat"
+          if PATH="$tmp/failing-cat-bin:$PATH" bash "$renderer" "$tmp/prs.json" "$tmp/runs.json" >"$tmp/renderer-read-failure.out" 2>"$tmp/renderer-read-failure.err"; then
+            echo "renderer accepted a failed read after partial row delivery" >&2; exit 1
+          fi
+          [[ ! -s "$tmp/renderer-read-failure.out" ]]
+          grep -Fq "pull request rows could not be read completely" "$tmp/renderer-read-failure.err"
+          echo "renderer fails closed on a late staged-row read error: PASS"
+
           row553="$(grep -F '| [#553]' <<< "$output")"
           [[ "$row553" == *'Android CI: COMPLETED/success ([run](https://example.test/run/android-new))'* && "$row553" != *'android-old'* && "$row553" != *'wrong-base'* ]]
           grep -q 'NO MATCHING RUN FOR EXACT PR/HEAD/BASE' <<< "$(grep -F '| [#554]' <<< "$output")"
@@ -859,6 +881,28 @@ jobs:
           grep -Fq "nested status-check page rejected for PR #9" "$tmp/partial-checks.err"
           [[ "$(wc -l < "$tmp/truncated-check-calls.log")" -eq 1 ]]
 
+
+          # An oversized status-check page is rejected even when every node is otherwise valid.
+          cat > "$tmp/fake-bin/gh" <<'GH'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          if [[ "$1" == "api" && "$2" == "graphql" ]]; then
+            if [[ "$*" == *"object(oid:"* ]]; then
+              jq -n '{data:{repository:{object:{oid:"over-checks",statusCheckRollup:{contexts:{pageInfo:{hasNextPage:false,endCursor:null},nodes:[range(0;101) as $i | {__typename:"CheckRun",databaseId:($i+1),name:("check-"+($i|tostring)),status:"COMPLETED",conclusion:"SUCCESS",detailsUrl:""}]}}}}}}'
+            else
+              printf '%s\\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":101,"state":"OPEN","title":"oversized checks","headRefName":"checks","headRefOid":"over-checks","baseRefOid":"over-base","isDraft":false,"url":"https://example.test/101"}]}}}}'
+            fi
+            exit 0
+          fi
+          exit 2
+          GH
+          chmod +x "$tmp/fake-bin/gh"
+          if oversized_checks="$(PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub 2>"$tmp/oversized-checks.err")"; then
+            echo "status-check page with 101 nodes was accepted" >&2; exit 1
+          fi
+          [[ -z "$oversized_checks" ]]
+          grep -Fq "nested status-check page rejected for PR #101" "$tmp/oversized-checks.err"
+          echo "status-check pagination rejects pages larger than 100 nodes: PASS"
 
           # A later-page GraphQL failure must discard partial stdout and never call REST.
           cat > "$tmp/fake-bin/gh" <<'GH'
