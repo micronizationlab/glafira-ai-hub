@@ -145,30 +145,41 @@ class PendingDeliveryInstrumentedTest {
         val store = PendingMessageStore(files).apply { add(pending) }
         val acquired = CountDownLatch(1)
         val release = CountDownLatch(1)
+        val claimStarted = CountDownLatch(1)
         val holder = Executors.newSingleThreadExecutor()
         var providerCalls = 0
         try {
             val holderFuture = holder.submit {
                 GlafiraFileMaintenance.withExclusive {
                     acquired.countDown()
-                    // Release shortly after the 5-second waiter timeout so diagnostic I/O can finish.
-                    release.await(5_100, TimeUnit.MILLISECONDS)
+                    check(release.await(12, TimeUnit.SECONDS))
                 }
             }
             assertTrue(acquired.await(2, TimeUnit.SECONDS))
 
-            executePendingMessage(
-                context = context,
-                pending = pending,
-                prompt = "test",
-                networkCheckPassed = true,
-                providerCall = { _, _, _, _, _ ->
-                    providerCalls++
-                    AiProviderResult.Success("must-not-be-produced")
-                }
-            )
-
+            val dispatch = kotlinx.coroutines.async(kotlinx.coroutines.Dispatchers.IO) {
+                executePendingMessage(
+                    context = context,
+                    pending = pending,
+                    prompt = "test",
+                    networkCheckPassed = true,
+                    claimPending = { queue, id ->
+                        claimStarted.countDown()
+                        withContext(kotlinx.coroutines.Dispatchers.IO) { queue.claim(id) }
+                    },
+                    providerCall = { _, _, _, _, _ ->
+                        providerCalls++
+                        AiProviderResult.Success("must-not-be-produced")
+                    }
+                )
+            }
+            assertTrue("dispatch must reach the claim boundary", claimStarted.await(2, TimeUnit.SECONDS))
+            // Start the five-second lock timeout only after the claim callback is reached.
+            Thread.sleep(5_250)
+            release.countDown()
+            dispatch.await()
             holderFuture.get(2, TimeUnit.SECONDS)
+
             assertEquals("provider must not run when queue claim cannot acquire the file lock", 0, providerCalls)
             assertEquals("timeout before claim must leave the durable item queued", PendingDeliveryState.QUEUED, store.all().single().state)
         } finally {
