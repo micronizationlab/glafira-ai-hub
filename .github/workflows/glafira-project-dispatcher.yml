@@ -2135,7 +2135,7 @@ jobs:
           grep -Fq "mktemp" "$tmp/unreadable-transport.err"
 
           # Failure to allocate the validation diagnostic file also prevents requests.
-          mkdir -p "$tmp/unreadable-validation-tmpdir"
+          mkdir -p "$tmp/unreadable-validation-tmpdir" "$tmp/failing-mktemp-bin"
           cat > "$tmp/failing-mktemp-bin/mktemp" <<'MKTEMP_FAIL'
           #!/usr/bin/env bash
           set -euo pipefail
