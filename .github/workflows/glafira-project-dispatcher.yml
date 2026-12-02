@@ -326,7 +326,7 @@ jobs:
           prs_file="$2"
           tmp="$(mktemp)"
           fetch_error="$tmp.fetch-error"
-          trap 'rm -f "$tmp" "$fetch_error" "$tmp.missing-prs" "$tmp.missing-groups"' EXIT
+          trap 'rm -f "$tmp" "$fetch_error" "$tmp.api-request-error" "$tmp.missing-prs" "$tmp.missing-groups"' EXIT
           : > "$tmp"
           project_runs() {
             jq -c '.workflow_runs[]?
@@ -401,12 +401,12 @@ jobs:
             while (( attempt <= max_attempts )); do
               : > "$request_error"
               if response="$(gh api "$@" 2>"$request_error")"; then
-                printf '%s\\n' "$response"
+                printf '%s\n' "$response"
                 return 0
               else
                 status=$?
               fi
-              diagnostic="$(head -c 1200 "$request_error" 2>/dev/null | tr '\\n' ' ' || true)"
+              diagnostic="$(head -c 1200 "$request_error" 2>/dev/null | tr '\n' ' ' || true)"
               if [[ "$diagnostic" =~ [Rr]ate[[:space:]]limit[[:space:]]exceeded|secondary[[:space:]]rate[[:space:]]limit|HTTP[[:space:]]429 ]] &&
                  (( attempt < max_attempts )); then
                 echo "WARN: GitHub Actions API rate limit; retry $((attempt + 1))/$max_attempts after ${delay_seconds}s." >&2
@@ -448,7 +448,7 @@ jobs:
               | flatten
               | map(select(type == "object"));
             def eligible($run):
-              (($run.workflowPath // "") | tostring | split("@") | .[0] // "" | safe_gsub("^\\s+|\\s+$"; "")) as $path
+              (($run.workflowPath // "") | tostring | split("@") | .[0] // "" | safe_gsub("^\s+|\s+$"; "")) as $path
               | ($run.workflowName // $run.name // "") as $name
               | $path != ".github/workflows/glafira-project-dispatcher.yml"
                 and ($path != "" or $name != "GLAFIRA Project Dispatcher")
@@ -1074,7 +1074,7 @@ jobs:
             and all(.[]; .headSha != "old-head" or all(.pullRequests[]; .number != 779))' "$tmp/targeted-runs.json" >/dev/null
 
           # Explicit installation API rate limits get bounded exponential retries.
-          printf '%s\\n' '[{"number":7009,"headRefOid":"rate-limit-head","baseRefOid":"rate-limit-base"}]' > "$tmp/rate-limit-prs.json"
+          printf '%s\n' '[{"number":7009,"headRefOid":"rate-limit-head","baseRefOid":"rate-limit-base"}]' > "$tmp/rate-limit-prs.json"
           cat > "$tmp/fake-bin/gh" <<'GH_RATE_LIMIT'
           #!/usr/bin/env bash
           set -euo pipefail
@@ -1086,14 +1086,14 @@ jobs:
             echo "gh: API rate limit exceeded for installation (HTTP 403)" >&2
             exit 1
           fi
-          printf '%s\\n' '{"total_count":1,"workflow_runs":[{"head_sha":"rate-limit-head","name":"CI","path":".github/workflows/ci.yml","workflow_id":19,"display_title":"rate-limit fixture","status":"completed","conclusion":"success","created_at":"2026-12-02T00:00:00Z","html_url":"https://example.test/run/rate-limit","pull_requests":[{"number":7009,"base":{"sha":"rate-limit-base"}}]}]}'
+          printf '%s\n' '{"total_count":1,"workflow_runs":[{"head_sha":"rate-limit-head","name":"CI","path":".github/workflows/ci.yml","workflow_id":19,"display_title":"rate-limit fixture","status":"completed","conclusion":"success","created_at":"2026-12-02T00:00:00Z","html_url":"https://example.test/run/rate-limit","pull_requests":[{"number":7009,"base":{"sha":"rate-limit-base"}}]}]}'
           GH_RATE_LIMIT
           cat > "$tmp/fake-bin/sleep" <<'SLEEP_RATE_LIMIT'
           #!/usr/bin/env bash
-          printf '%s\\n' "$1" >> "$DISPATCHER_RATE_LIMIT_SLEEP_LOG"
+          printf '%s\n' "$1" >> "$DISPATCHER_RATE_LIMIT_SLEEP_LOG"
           SLEEP_RATE_LIMIT
           chmod +x "$tmp/fake-bin/gh" "$tmp/fake-bin/sleep"
-          DISPATCHER_RATE_LIMIT_COUNTER="$tmp/rate-limit-count" DISPATCHER_RATE_LIMIT_SLEEP_LOG="$tmp/rate-limit-sleeps" PATH="$tmp/fake-bin:$PATH" \\
+          DISPATCHER_RATE_LIMIT_COUNTER="$tmp/rate-limit-count" DISPATCHER_RATE_LIMIT_SLEEP_LOG="$tmp/rate-limit-sleeps" PATH="$tmp/fake-bin:$PATH" \
             bash "$fetch_runs" micronizationlab/glafira-ai-hub "$tmp/rate-limit-prs.json" > "$tmp/rate-limit-runs.json"
           [[ "$(cat "$tmp/rate-limit-count")" -eq 3 ]]
           [[ "$(paste -sd, "$tmp/rate-limit-sleeps")" == "5,10" ]]
@@ -1107,7 +1107,7 @@ jobs:
           exit 1
           GH_RATE_LIMIT_ALWAYS
           chmod +x "$tmp/fake-bin/gh"
-          if DISPATCHER_RATE_LIMIT_COUNTER="$tmp/persistent-rate-limit-count" DISPATCHER_RATE_LIMIT_SLEEP_LOG="$tmp/persistent-rate-limit-sleeps" PATH="$tmp/fake-bin:$PATH" \\
+          if DISPATCHER_RATE_LIMIT_COUNTER="$tmp/persistent-rate-limit-count" DISPATCHER_RATE_LIMIT_SLEEP_LOG="$tmp/persistent-rate-limit-sleeps" PATH="$tmp/fake-bin:$PATH" \
             bash "$fetch_runs" micronizationlab/glafira-ai-hub "$tmp/rate-limit-prs.json" > "$tmp/persistent-rate-limit-runs.json" 2> "$tmp/persistent-rate-limit-error.log"; then
             echo "persistent Actions API rate limit was incorrectly accepted" >&2; exit 1
           else
