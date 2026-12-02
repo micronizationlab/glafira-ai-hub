@@ -903,7 +903,7 @@ A subsequent independent review against head `edc6edf4692eda8de2e30db40c5faad24c
 ### W06 reservation identity supplement — append-only
 
 | Event ID | Reservation key | Work Item ID | Registered parent | Executable leaf | Tracker | Reserved paths |
-|---|---|---|---|---|---|
+|---|---|---|---|---|---|---|
 | `WBS-2026-11-27-GLAFIRA-S000-W06-PROPOSED-READY-001` | `W06-768-1.7.2.1.1.1.1` | `GLAFIRA-S000-W06` | `1.7.2.1.1.1` | `1.7.2.1.1.1.1` | `#768` | workflow, Dispatcher contract, shared project context, W06 ledger sub-scope |
 | `WBS-2026-11-27-GLAFIRA-S000-W06-READY-RESERVED-002` | `W06-768-1.7.2.1.1.1.1` | `GLAFIRA-S000-W06` | `1.7.2.1.1.1` | `1.7.2.1.1.1.1` | `#768` | workflow, Dispatcher contract, shared project context, W06 ledger sub-scope |
 | `WBS-2026-11-27-GLAFIRA-S000-W06-RESERVED-IN-PROGRESS-003` | `W06-768-1.7.2.1.1.1.1` | `GLAFIRA-S000-W06` | `1.7.2.1.1.1` | `1.7.2.1.1.1.1` | `#768` | workflow, Dispatcher contract, shared project context, W06 ledger sub-scope |
