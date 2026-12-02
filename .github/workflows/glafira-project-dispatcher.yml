@@ -102,8 +102,15 @@ jobs:
             exit 2
           }
           trap 'rm -f -- "$prs_rows_file" "$prs_rows_copy_file" "$rendered_rows_file" "$processed_rows_file" "$rendered_bytes_file" "$rendered_readback_file"' EXIT
-          if ! jq -c '.[]' "$prs_file" > "$prs_rows_file"; then
+          if ! jq -c '.[]' "$prs_file" > "$prs_rows_file" 2>"$prs_rows_file.error"; then
             echo "pull request inventory iterator failed; refusing partial rendering" >&2
+            if [[ -s "$prs_rows_file.error" ]]; then
+              head -c 700 "$prs_rows_file.error" >&2 || true
+              echo >&2
+            else
+              printf 'jq executable: %s; input: %s; bytes: ' "$(command -v jq || echo unavailable)" "$prs_file" >&2
+              wc -c < "$prs_file" >&2 || true
+            fi
             exit 2
           fi
           expected_rows="$(jq 'length' "$prs_file")"
@@ -1250,8 +1257,8 @@ jobs:
           cat > "$RUNNER_TEMP/test-renderer.sh" <<'TEST'
           #!/usr/bin/env bash
           set -euo pipefail
-          # An exported gh shell function would override PATH-based fake executables in child Bash processes.
-          unset -f gh 2>/dev/null || true
+          # Exported shell helpers must not shadow PATH-based test executables.
+          unset -f gh jq 2>/dev/null || true
           trap 'status=$?; failed_command="$(printf "%s" "$BASH_COMMAND" | sed -E "s/(gh[pousr]_[A-Za-z0-9_-]{10,}|github_pat_[A-Za-z0-9_-]{10,}|[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+[^[:space:]]+)/[REDACTED]/g")"; printf "dispatcher renderer fixture failed (exit %s): %s\n" "$status" "$failed_command" >&2' ERR
           print_probe_diagnostic() {
             local diagnostic_file="$1"
