@@ -159,6 +159,12 @@ Additional rules:
 |---|---|---|
 | Not enrolled | No authenticated enrollment record | Start enrollment |
 | Enrollment pending | Signed invitation/proof awaits approval | Review identity/scopes or cancel |
+| Owner consent denied | Owner explicitly rejects the displayed identity/scopes | No grant; issue a new invitation only after a new owner decision |
+| Invitation expired | Invitation TTL elapsed before authenticated proof | Start a new invitation with a fresh nonce |
+| Proof rejected / locked | Pairing code or fingerprint does not match; attempt limit may lock the invitation | Do not retry the same code; owner must issue a fresh invitation |
+| Replay rejected | Invitation nonce or proof is reused by a different identity or terminal attempt | No worker/lease is created; investigate or start a new owner-approved enrollment |
+| Already enrolled | Same authenticated Agent repeats an idempotent request | Open the existing device record; never create a duplicate worker |
+| Revoked rejected | Previously revoked identity attempts to reconnect | Reject the old identity; require a fresh enrollment and owner consent |
 | Connected / idle | Authenticated heartbeat and current trust | Inspect, pause, revoke |
 | Running | Active valid lease and handler status | Inspect; pause/cancel only if supported |
 | Paused | Explicit pause acknowledgement | Resume or revoke |
