@@ -1010,6 +1010,11 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             "Orphan fixture reclamation requires the lifetime lock held from setup through teardown."
         }
         val ownerDirectory = appContext.noBackupFilesDir
+        // Both marker and root passes can encounter the same alias. Reuse each
+        // Keystore lookup during this locked sweep instead of loading it twice.
+        val rollbackKeyPresence = mutableMapOf<String, Boolean>()
+        fun hasRollbackKey(alias: String): Boolean =
+            rollbackKeyPresence.getOrPut(alias) { hasRollbackKey(alias) }
         val temporaryMarkerPattern = Regex(
             """\.glafira-test-key-owner-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})-(primary|second|third)\.([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.tmp"""
         )
@@ -1078,16 +1083,16 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             // Secondary aliases never own the fixture tree. Reclaim their marker
             // independently; only the primary pass may remove the root and its proof.
             if (kind != "primary") {
-                if (GlafiraRollbackSnapshotCipher(alias).keyExists()) return@forEach
+                if (hasRollbackKey(alias)) return@forEach
                 check(marker.delete()) { "Could not remove stale secondary fixture-key owner marker." }
                 syncMarkerDirectory(ownerDirectory)
                 return@forEach
             }
             // An external owner marker alone is not proof that rollback cleanup was
             // validated. Preserve a surviving primary key when its journal is absent.
-            if (GlafiraRollbackSnapshotCipher(alias).keyExists()) return@forEach
+            if (hasRollbackKey(alias)) return@forEach
             val secondaryAliases = listOf(expected + "_second", expected + "_third")
-            if (secondaryAliases.any { GlafiraRollbackSnapshotCipher(it).keyExists() }) return@forEach
+            if (secondaryAliases.any { hasRollbackKey(it) }) return@forEach
             if (root.exists()) {
                 deleteTreeWithoutFollowingLinks(root.toPath())
                 syncMarkerDirectory(appContext.cacheDir)
@@ -1132,9 +1137,9 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             }
             if (journalPresent) return@forEach
             // Do not infer permission to delete a Keystore key from a missing journal.
-            if (GlafiraRollbackSnapshotCipher(alias).keyExists()) return@forEach
+            if (hasRollbackKey(alias)) return@forEach
             val secondaryAliases = listOf(alias + "_second", alias + "_third")
-            if (secondaryAliases.any { GlafiraRollbackSnapshotCipher(it).keyExists() }) return@forEach
+            if (secondaryAliases.any { hasRollbackKey(it) }) return@forEach
             deleteTreeWithoutFollowingLinks(root.toPath())
             syncMarkerDirectory(appContext.cacheDir)
         }
@@ -1607,27 +1612,41 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     @Test
     fun directoryFsyncDescriptorMustMatchTheOriginallyCapturedInode() {
         val validated = Files.createTempDirectory(appContext.cacheDir.toPath(), "rollback-fsync-validated-$testRunId")
-        val replacement = Files.createTempDirectory(appContext.cacheDir.toPath(), "rollback-fsync-replacement-$testRunId")
-        val expectedKey = Files.readAttributes(
-            validated, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS
-        ).fileKey() ?: throw IOException("Test filesystem did not expose directory identity.")
-        val expectedStat = Os.lstat(validated.toString())
-        val descriptor = Os.open(
-            replacement.toString(),
-            OsConstants.O_RDONLY or OsConstants.O_DIRECTORY or OsConstants.O_NOFOLLOW,
-            0
-        )
         try {
-            val failure = assertThrows(IOException::class.java) {
-                checkDirectoryDescriptorIdentity(
-                    validated, descriptor, expectedKey, expectedStat.st_dev, expectedStat.st_ino
+            val replacement = Files.createTempDirectory(appContext.cacheDir.toPath(), "rollback-fsync-replacement-$testRunId")
+            try {
+                val expectedKey = Files.readAttributes(
+                    validated, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS
+                ).fileKey() ?: throw IOException("Test filesystem did not expose directory identity.")
+                val expectedStat = Os.lstat(validated.toString())
+                val descriptor = Os.open(
+                    replacement.toString(),
+                    OsConstants.O_RDONLY or OsConstants.O_DIRECTORY or OsConstants.O_NOFOLLOW,
+                    0
                 )
+                var primaryFailure: Throwable? = null
+                try {
+                    val failure = assertThrows(IOException::class.java) {
+                        checkDirectoryDescriptorIdentity(
+                            validated, descriptor, expectedKey, expectedStat.st_dev, expectedStat.st_ino
+                        )
+                    }
+                    assertTrue(failure.message.orEmpty().contains("originally validated directory inode"))
+                } catch (failure: Throwable) {
+                    primaryFailure = failure
+                    throw failure
+                } finally {
+                    try {
+                        Os.close(descriptor)
+                    } catch (closeFailure: Throwable) {
+                        if (primaryFailure != null) primaryFailure.addSuppressed(closeFailure) else throw closeFailure
+                    }
+                }
+            } finally {
+                deleteTreeWithoutFollowingLinks(replacement)
             }
-            assertTrue(failure.message.orEmpty().contains("originally validated directory inode"))
         } finally {
-            Os.close(descriptor)
             deleteTreeWithoutFollowingLinks(validated)
-            deleteTreeWithoutFollowingLinks(replacement)
         }
     }
 
