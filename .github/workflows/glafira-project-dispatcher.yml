@@ -1803,6 +1803,7 @@ jobs:
           else
             [[ "$?" -eq 2 ]]
           fi
+          cat "$tmp/unfinished-page.err" >&2
           [[ ! -s "$tmp/unfinished-page.stdout" ]]
           grep -Fq "REST open-PR inventory contains malformed pages or records" "$tmp/unfinished-page.err"
 
