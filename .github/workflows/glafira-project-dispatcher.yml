@@ -3017,7 +3017,7 @@ jobs:
           fi
           grep -Fq "Second PR inventory fetch or exact PR/head/base comparison failed" "$tmp/report-second-failure.md"
           grep -Fq "Current identity is UNKNOWN" "$tmp/report-second-failure.md"
-          grep -Fq "injected second inventory failure" "$tmp/report-second-failure.err"
+          grep -Fq "injected second inventory failure" "$tmp/report-second-failure.md"
           if grep -Fq "| PR |" "$tmp/report-second-failure.md"; then
             echo "PR status table appeared after reconciliation failure" >&2; exit 1
           fi
