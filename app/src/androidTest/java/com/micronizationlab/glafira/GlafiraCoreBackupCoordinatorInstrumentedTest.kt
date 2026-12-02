@@ -525,6 +525,15 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val absent = Files.notExists(path, LinkOption.NOFOLLOW_LINKS)
         if (!exists && !absent) throw IOException("Cannot determine whether the rollback journal directory exists.")
         val parent = path.parent ?: throw IOException("Rollback journal path has no parent directory.")
+        val parentExists = Files.exists(parent, LinkOption.NOFOLLOW_LINKS)
+        val parentAbsent = Files.notExists(parent, LinkOption.NOFOLLOW_LINKS)
+        if (!parentExists && parentAbsent) {
+            if (exists) throw IOException("Rollback journal exists while its parent is reported absent.")
+            return false
+        }
+        if (!parentExists || !Files.isDirectory(parent, LinkOption.NOFOLLOW_LINKS)) {
+            throw IOException("Cannot safely inspect the rollback journal parent directory.")
+        }
         val deterministicQuarantines = Files.newDirectoryStream(parent, ".cleanup-*-journal").use { it.toList() }
         val legacyQuarantines = Files.newDirectoryStream(parent, ".cleanup-*-journal-*").use { it.toList() }
         val quarantines = (deterministicQuarantines + legacyQuarantines).distinct()
@@ -934,9 +943,9 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                 val planChannel = journalDirectory.newByteChannel(
                                     cleanupPlanName, setOf<OpenOption>(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
                                 )
-                                val planContents = Channels.newInputStream(planChannel)
-                                    .bufferedReader(Charsets.UTF_8).use { it.readText() }
-                                val planLines = planContents.lineSequence().toList()
+                                val planLines = Channels.newInputStream(planChannel)
+                                    .bufferedReader(Charsets.UTF_8).use { it.readLines() }
+                                val planContents = planLines.joinToString(separator = "\n", postfix = "\n")
                                 check(planLines.size >= 3 &&
                                     planLines[0] == "GLAFIRA-ROLLBACK-CLEANUP-PLAN-V2" &&
                                     planLines[1] == runId &&
