@@ -803,14 +803,16 @@ fun ChatScreen(
 
     fun persistPinned(updated: Set<Int>) {
         pinned = updated
-        scope.launch {
-            try {
-                withContext(draftIoDispatcher) { savePinned(context, historyKey, updated) }
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                ToastHelper.short(context, error.message ?: "Не удалось сохранить закрепления.")
+        try {
+            draftIoDispatcher.executor.execute {
+                try {
+                    savePinned(context, historyKey, updated)
+                } catch (error: Exception) {
+                    ToastHelper.short(context, error.message ?: "Не удалось сохранить закрепления.")
+                }
             }
+        } catch (error: Exception) {
+            ToastHelper.short(context, error.message ?: "Не удалось поставить закрепления в очередь сохранения.")
         }
     }
 
