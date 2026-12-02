@@ -149,7 +149,6 @@ internal suspend fun <T> awaitChatStorage(future: Future<T>): T = try {
     throw error.cause ?: error
 }
 
-/** Coalesces pending edits per chat while preserving the last submitted draft value. */
 /** Strongly held per-chat edit generations stay shared across screens and queued work. */
 internal object ChatDraftRevisionRegistry {
     private val revisions = HashMap<String, AtomicLong>()
@@ -434,7 +433,7 @@ private fun WorkspaceApp() {
                         try {
                             ProjectCatalogMutationGate.withExclusive {
                                 val (selectedProject, loaded) = withContext(Dispatchers.IO) {
-                                    createOrSelectProject(context, name) to loadProjects(context)
+                                    createOrSelectProjectWithCatalog(context, name).let { it.selected to it.projects }
                                 }
                                 projectCatalogRevision++
                                 projects = loaded
