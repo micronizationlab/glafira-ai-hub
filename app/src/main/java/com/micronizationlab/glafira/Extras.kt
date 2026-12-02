@@ -16,7 +16,7 @@ fun saveDraft(context: Context, projectId: String, agentName: String, text: Stri
     val prefs = context.getSharedPreferences("glafira_prefs", Context.MODE_PRIVATE)
     if (!prefs.edit().putString(draftKey(projectId, agentName), text).commit()) {
         recordStorageDiagnostic(context.filesDir, "glafira_prefs", "draft_commit_failed")
-        ToastHelper.short(context, "Не удалось сохранить черновик: проверьте свободное место.")
+        throw java.io.IOException("Не удалось сохранить черновик: проверьте свободное место.")
     }
 }
 
