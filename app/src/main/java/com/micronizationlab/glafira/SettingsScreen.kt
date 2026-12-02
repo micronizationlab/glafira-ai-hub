@@ -28,7 +28,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 fun saveApiKey(context: Context, key: String): Boolean =
     EncryptedApiKeyStore.save(context, "gigachat_api_key", key)
@@ -39,6 +41,7 @@ fun loadApiKey(context: Context): String =
 @Composable
 fun SettingsScreen(onBack: () -> Unit, currentProject: Project? = null) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val peerConsultationKey = currentProject?.id?.let { "peer_consultation_enabled_$it" } ?: "peer_consultation_enabled"
     val peerProvidersKey = currentProject?.id?.let { "peer_consultation_providers_$it" } ?: "peer_consultation_providers"
     // Keep decrypted provider secrets out of Compose state; blank input means keep existing.
@@ -61,6 +64,7 @@ fun SettingsScreen(onBack: () -> Unit, currentProject: Project? = null) {
     var workingExpanded by remember { mutableStateOf(true) }
     var pendingExpanded by remember { mutableStateOf(true) }
     var showDeleteProjectConfirm by remember { mutableStateOf(false) }
+    var deleteHistoryInProgress by remember { mutableStateOf(false) }
     var exportResult by remember { mutableStateOf<String?>(null) }
     var biometricEnabled by remember { mutableStateOf(isBiometricEnabled(context)) }
     var showPasswordVault by remember { mutableStateOf(false) }
@@ -667,18 +671,50 @@ fun SettingsScreen(onBack: () -> Unit, currentProject: Project? = null) {
     }
 
     if (showDeleteProjectConfirm && currentProject != null) {
+        val targetProject = currentProject
         AlertDialog(
-            onDismissRequest = { showDeleteProjectConfirm = false },
+            onDismissRequest = { if (!deleteHistoryInProgress) showDeleteProjectConfirm = false },
             title = { Text("Удалить историю проекта?", color = Color(0xFF202020)) },
-            text = { Text("Все чаты и закрепления проекта «${currentProject.name}» будут удалены безвозвратно. Сам проект останется.", color = Tx, fontSize = 12.sp) },
+            text = {
+                Column {
+                    Text("Все чаты и закрепления проекта «${targetProject.name}» будут удалены безвозвратно. Сам проект останется.", color = Tx, fontSize = 12.sp)
+                    if (deleteHistoryInProgress) {
+                        Spacer(Modifier.height(8.dp))
+                        CircularProgressIndicator()
+                    }
+                }
+            },
             confirmButton = {
-                TextButton(onClick = {
-                    deleteProjectHistory(context, currentProject.id)
-                    showDeleteProjectConfirm = false
-                }) { Text("УДАЛИТЬ", color = Red) }
+                TextButton(
+                    enabled = !deleteHistoryInProgress,
+                    onClick = {
+                        val projectId = targetProject.id
+                        deleteHistoryInProgress = true
+                        scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) {
+                                    deleteProjectHistory(context, projectId)
+                                }
+                                showDeleteProjectConfirm = false
+                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                throw cancelled
+                            } catch (error: Exception) {
+                                ToastHelper.short(
+                                    context,
+                                    error.message ?: "Не удалось удалить историю проекта. Данные не следует считать полностью удалёнными."
+                                )
+                            } finally {
+                                deleteHistoryInProgress = false
+                            }
+                        }
+                    }
+                ) { Text("УДАЛИТЬ", color = Red) }
             },
             dismissButton = {
-                TextButton(onClick = { showDeleteProjectConfirm = false }) { Text("ОТМЕНА", color = Tx) }
+                TextButton(
+                    enabled = !deleteHistoryInProgress,
+                    onClick = { showDeleteProjectConfirm = false }
+                ) { Text("ОТМЕНА", color = Tx) }
             }
         )
     }

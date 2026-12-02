@@ -1,0 +1,281 @@
+package com.micronizationlab.glafira
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
+import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+
+class GlafiraFileMaintenanceTest {
+    @Test
+    fun projectCatalogGateSerializesMutationThroughUiPublication() = runBlocking {
+        val firstEntered = CompletableDeferred<Unit>()
+        val releaseFirst = CompletableDeferred<Unit>()
+        val events = mutableListOf<String>()
+
+        val first = async {
+            ProjectCatalogMutationGate.withExclusive {
+                events += "first-mutation"
+                firstEntered.complete(Unit)
+                releaseFirst.await()
+                events += "first-published"
+            }
+        }
+        firstEntered.await()
+        val second = async {
+            ProjectCatalogMutationGate.withExclusive {
+                events += "second-mutation"
+                events += "second-published"
+            }
+        }
+        yield()
+
+        assertEquals(listOf("first-mutation"), events)
+        releaseFirst.complete(Unit)
+        first.await()
+        second.await()
+
+        assertEquals(
+            listOf("first-mutation", "first-published", "second-mutation", "second-published"),
+            events
+        )
+    }
+
+    @Test
+    fun draftRevisionIsSharedAcrossChatScreenLifetimes() {
+        val historyKey = "draft-revision-test-${System.nanoTime()}"
+        val firstScreen = ChatDraftRevisionRegistry.forChat(historyKey)
+        val reopenedScreen = ChatDraftRevisionRegistry.forChat(historyKey)
+
+        firstScreen.incrementAndGet()
+
+        assertEquals(1L, reopenedScreen.get())
+    }
+
+    @Test
+    fun draftWriteRejectsDeletedProject() {
+        val activeProjects = listOf(Project("active", "Активный"))
+        val failure = runCatching {
+            requireActiveDraftProject("deleted", activeProjects)
+        }.exceptionOrNull()
+
+        assertTrue("A deleted project must not accept a queued draft write", failure is IOException)
+    }
+
+    @Test
+    fun draftWriteAcceptsAnActiveProject() {
+        requireActiveDraftProject("active", listOf(Project("active", "Активный")))
+    }
+
+    @Test
+    fun reentrantMaintenanceCallsCompleteOnTheOwningThread() {
+        var entered = false
+
+        GlafiraFileMaintenance.withExclusive {
+            GlafiraFileMaintenance.withExclusive {
+                entered = true
+            }
+        }
+
+        assertTrue(entered)
+    }
+
+    @Test
+    fun contendedLockTimesOutWithinBoundAndDoesNotEnterProtectedBlock() {
+        val pool = Executors.newSingleThreadExecutor()
+        val acquired = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val enteredByWaiter = AtomicBoolean(false)
+        try {
+            val holder = pool.submit {
+                GlafiraFileMaintenance.withExclusive {
+                    acquired.countDown()
+                    check(release.await(10, TimeUnit.SECONDS))
+                }
+            }
+            assertTrue(acquired.await(2, TimeUnit.SECONDS))
+
+            val started = System.nanoTime()
+            val failure = runCatching {
+                GlafiraFileMaintenance.withExclusive {
+                    enteredByWaiter.set(true)
+                }
+            }.exceptionOrNull()
+            val elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+
+            assertTrue("Expected IOException but received $failure", failure is IOException)
+            assertTrue("Lock wait exceeded 5.5 seconds: ${elapsedMillis}ms", elapsedMillis <= 5_500)
+            assertFalse("Protected block must not run after timeout", enteredByWaiter.get())
+
+            release.countDown()
+            holder.get(2, TimeUnit.SECONDS)
+            GlafiraFileMaintenance.withExclusive { enteredByWaiter.set(true) }
+            assertTrue("Lock must remain usable after owner releases it", enteredByWaiter.get())
+        } finally {
+            release.countDown()
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun interruptionRestoresInterruptFlagAndDoesNotEnterProtectedBlock() {
+        val pool = Executors.newSingleThreadExecutor()
+        val acquired = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val waiterStarted = CountDownLatch(1)
+        val failure = AtomicReference<Throwable?>()
+        val interruptRestored = AtomicBoolean(false)
+        val enteredByWaiter = AtomicBoolean(false)
+        try {
+            val holder = pool.submit {
+                GlafiraFileMaintenance.withExclusive {
+                    acquired.countDown()
+                    check(release.await(10, TimeUnit.SECONDS))
+                }
+            }
+            assertTrue(acquired.await(2, TimeUnit.SECONDS))
+
+            val waiter = Thread {
+                waiterStarted.countDown()
+                try {
+                    GlafiraFileMaintenance.withExclusive {
+                        enteredByWaiter.set(true)
+                    }
+                } catch (error: Throwable) {
+                    failure.set(error)
+                    interruptRestored.set(Thread.currentThread().isInterrupted)
+                }
+            }
+            waiter.start()
+            assertTrue(waiterStarted.await(2, TimeUnit.SECONDS))
+            val waitDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+            while (waiter.state != Thread.State.TIMED_WAITING && System.nanoTime() < waitDeadline) {
+                Thread.yield()
+            }
+            assertEquals("Waiter must be blocked in the timed lock acquisition", Thread.State.TIMED_WAITING, waiter.state)
+            waiter.interrupt()
+            waiter.join(2_000)
+
+            assertFalse("Interrupted waiter should terminate promptly", waiter.isAlive)
+            assertTrue("Expected IOException", failure.get() is IOException)
+            assertNotNull(failure.get()?.cause)
+            assertTrue("Original InterruptedException must be retained", failure.get()?.cause is InterruptedException)
+            assertTrue("Interrupt status must be restored", interruptRestored.get())
+            assertFalse("Protected block must not run after interruption", enteredByWaiter.get())
+
+            release.countDown()
+            holder.get(2, TimeUnit.SECONDS)
+            GlafiraFileMaintenance.withExclusive { enteredByWaiter.set(true) }
+            assertTrue(enteredByWaiter.get())
+        } finally {
+            release.countDown()
+            pool.shutdownNow()
+        }
+    }
+
+
+    @Test
+    fun chatStorageQueuePreservesSubmissionOrderAcrossScreenLifetimes() {
+        val firstStarted = CountDownLatch(1)
+        val secondStarted = CountDownLatch(1)
+        val releaseFirst = CountDownLatch(1)
+        val order = java.util.Collections.synchronizedList(mutableListOf<String>())
+
+        val oldScreenWrite = ChatStorageQueue.submit {
+            firstStarted.countDown()
+            check(releaseFirst.await(2, TimeUnit.SECONDS))
+            order += "old-screen"
+        }
+        assertTrue(firstStarted.await(2, TimeUnit.SECONDS))
+
+        // A reopened screen submits after the disposed screen's already-queued write.
+        val reopenedScreenWrite = ChatStorageQueue.submit {
+            secondStarted.countDown()
+            order += "reopened-screen"
+        }
+
+        assertFalse("second task must not enter while the first task is blocked", secondStarted.await(100, TimeUnit.MILLISECONDS))
+        releaseFirst.countDown()
+        oldScreenWrite.get(2, TimeUnit.SECONDS)
+        reopenedScreenWrite.get(2, TimeUnit.SECONDS)
+        assertTrue(secondStarted.await(2, TimeUnit.SECONDS))
+
+        assertEquals(listOf("old-screen", "reopened-screen"), order.toList())
+    }
+
+    @Test
+    fun chatDraftSaveQueueCoalescesPendingEditsToTheLatestValue() {
+        val firstStarted = CountDownLatch(1)
+        val releaseFirst = CountDownLatch(1)
+        val latestSaved = CountDownLatch(1)
+        val saved = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val key = "draft-coalesce-${System.nanoTime()}"
+
+        ChatDraftSaveQueue.enqueue(key) {
+            firstStarted.countDown()
+            check(releaseFirst.await(2, TimeUnit.SECONDS))
+            saved += "first"
+        }
+        assertTrue(firstStarted.await(2, TimeUnit.SECONDS))
+
+        ChatDraftSaveQueue.enqueue(key) { saved += "intermediate" }
+        ChatDraftSaveQueue.enqueue(key) {
+            saved += "latest"
+            latestSaved.countDown()
+        }
+
+        releaseFirst.countDown()
+        assertTrue(latestSaved.await(2, TimeUnit.SECONDS))
+        assertEquals(listOf("first", "latest"), saved.toList())
+    }
+
+    @Test
+    fun cancellingChatStorageWaiterDoesNotCancelQueuedOperation() = runBlocking {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val completed = CountDownLatch(1)
+        val future = ChatStorageQueue.submit {
+            started.countDown()
+            check(release.await(2, TimeUnit.SECONDS))
+            completed.countDown()
+            true
+        }
+        assertTrue(started.await(2, TimeUnit.SECONDS))
+
+        val waiter = async(kotlinx.coroutines.Dispatchers.IO) { awaitChatStorage(future) }
+        yield()
+        waiter.cancel()
+        runCatching { waiter.await() }
+
+        release.countDown()
+        assertTrue("queued storage action must continue after its screen waiter is cancelled", completed.await(2, TimeUnit.SECONDS))
+        assertTrue(future.get(2, TimeUnit.SECONDS))
+    }
+
+    @Test
+    fun blockFailureStillReleasesMaintenanceLock() {
+        val expected = IllegalStateException("test failure")
+        val actual = runCatching {
+            GlafiraFileMaintenance.withExclusive { throw expected }
+        }.exceptionOrNull()
+
+        assertEquals(expected, actual)
+        val otherThread = Executors.newSingleThreadExecutor()
+        try {
+            // A different thread prevents reentrancy from hiding a leaked lock hold.
+            otherThread.submit { GlafiraFileMaintenance.withExclusive { } }.get(2, TimeUnit.SECONDS)
+        } finally {
+            otherThread.shutdownNow()
+        }
+    }
+}
