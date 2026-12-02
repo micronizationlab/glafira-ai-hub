@@ -684,11 +684,11 @@ fun ChatScreen(
         try {
             val savedDraft = withContext(draftIoDispatcher) { loadDraft(context, project.id, agent.n) }
             if (!draftInitialized) inputText = savedDraft
+            draftInitialized = true
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (error: Exception) {
             ToastHelper.short(context, error.message ?: "Не удалось загрузить черновик.")
-        } finally {
             draftInitialized = true
         }
     }
