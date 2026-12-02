@@ -1854,11 +1854,12 @@ jobs:
           if CALL_LOG="$tmp/missing-identity.calls" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/missing-identity.stdout" 2>"$tmp/missing-identity.err"; then
             echo "GraphQL inventory with a missing commit identity was incorrectly accepted" >&2; exit 1
           else
-            [[ "$?" -eq 1 ]]
+            [[ "$?" -eq 2 ]]
           fi
           [[ ! -s "$tmp/missing-identity.stdout" ]]
-          [[ "$(cat "$tmp/missing-identity.calls")" == "graphql" ]]
-          grep -Fq "GraphQL response validation failed (jq exit 1)" "$tmp/missing-identity.err"
+          [[ "$(wc -l < "$tmp/missing-identity.calls")" -eq 2 ]]
+          grep -Fxq "graphql" "$tmp/missing-identity.calls"
+          grep -Fq "malformed pages or records" "$tmp/missing-identity.err"
 
           # A positive fractional number must fail the integer predicate independently
           # of the positivity predicate.
@@ -1873,11 +1874,12 @@ jobs:
           if CALL_LOG="$tmp/fractional-row.calls" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/fractional-row.stdout" 2>"$tmp/fractional-row.err"; then
             echo "positive fractional GraphQL PR number was incorrectly accepted" >&2; exit 1
           else
-            [[ "$?" -eq 1 ]]
+            [[ "$?" -eq 2 ]]
           fi
           [[ ! -s "$tmp/fractional-row.stdout" ]]
-          [[ "$(cat "$tmp/fractional-row.calls")" == "graphql" ]]
-          grep -Fq "GraphQL response validation failed (jq exit 1)" "$tmp/fractional-row.err"
+          [[ "$(wc -l < "$tmp/fractional-row.calls")" -eq 2 ]]
+          grep -Fxq "graphql" "$tmp/fractional-row.calls"
+          grep -Fq "malformed pages or records" "$tmp/fractional-row.err"
 
           # Null check-context collections normalize to empty arrays; malformed non-null
           # collections still fail the schema validator.
@@ -1900,10 +1902,10 @@ jobs:
           if PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/numeric-check-name.stdout" 2>"$tmp/numeric-check-name.err"; then
             echo "numeric check name was incorrectly accepted" >&2; exit 1
           else
-            [[ "$?" -eq 1 ]]
+            [[ "$?" -eq 2 ]]
           fi
           [[ ! -s "$tmp/numeric-check-name.stdout" ]]
-          grep -Fq "GraphQL response validation failed" "$tmp/numeric-check-name.err"
+          grep -Fq "malformed pages or records" "$tmp/numeric-check-name.err"
 
           # Malformed nested check data is rejected through the same sanitized diagnostic path.
           cat > "$tmp/fake-bin/gh" <<'GH_INVALID_ROLLUP'
@@ -1917,11 +1919,12 @@ jobs:
           if CALL_LOG="$tmp/invalid-rollup.calls" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/invalid-rollup.stdout" 2>"$tmp/invalid-rollup.err"; then
             echo "malformed statusCheckRollup was incorrectly accepted" >&2; exit 1
           else
-            [[ "$?" -eq 1 ]]
+            [[ "$?" -eq 2 ]]
           fi
           [[ ! -s "$tmp/invalid-rollup.stdout" ]]
-          [[ "$(cat "$tmp/invalid-rollup.calls")" == "graphql" ]]
-          grep -Fq "GraphQL response validation failed (jq exit 1)" "$tmp/invalid-rollup.err"
+          [[ "$(wc -l < "$tmp/invalid-rollup.calls")" -eq 2 ]]
+          grep -Fxq "graphql" "$tmp/invalid-rollup.calls"
+          grep -Fq "malformed pages or records" "$tmp/invalid-rollup.err"
 
           # Validation stderr must redact fine-grained credentials, not only projection
           # and transport diagnostics.
@@ -1964,11 +1967,12 @@ jobs:
           if CALL_LOG="$tmp/invalid-json.calls" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/invalid-json.stdout" 2>"$tmp/invalid-json.err"; then
             echo "invalid GraphQL JSON was incorrectly accepted" >&2; exit 1
           else
-            [[ "$?" -eq 1 ]]
+            [[ "$?" -eq 2 ]]
           fi
           [[ ! -s "$tmp/invalid-json.stdout" ]]
-          [[ "$(cat "$tmp/invalid-json.calls")" == "graphql" ]]
-          grep -Fq "GraphQL response validation failed (jq exit 4)" "$tmp/invalid-json.err"
+          [[ "$(wc -l < "$tmp/invalid-json.calls")" -eq 2 ]]
+          grep -Fxq "graphql" "$tmp/invalid-json.calls"
+          grep -Fq "malformed pages or records" "$tmp/invalid-json.err"
 
           # A failed tail must not erase the original UNKNOWN state or command exit status.
           mkdir -p "$tmp/failing-tail-bin"
