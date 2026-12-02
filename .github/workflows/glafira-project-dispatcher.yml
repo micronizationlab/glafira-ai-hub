@@ -1272,7 +1272,7 @@ jobs:
             else
               probe_status=$?
             fi
-            printf 'Probe %s (%s) returned exit %s\\n' "$probe_name" "$probe_script" "$probe_status" >&2
+            printf 'Probe %s (%s) returned exit %s\n' "$probe_name" "$probe_script" "$probe_status" >&2
             return "$probe_status"
           }
           print_probe_diagnostic() {
@@ -1286,7 +1286,7 @@ jobs:
             local matches
             matches="$(grep -Fxc -- "$expected_line" "$diagnostic_file" || true)"
             if [[ "$matches" != "1" ]]; then
-              printf 'Expected exactly one diagnostic line, found %s: %s\\n' "$matches" "$expected_line" >&2
+              printf 'Expected exactly one diagnostic line, found %s: %s\n' "$matches" "$expected_line" >&2
               print_probe_diagnostic "$diagnostic_file"
               return 1
             fi
