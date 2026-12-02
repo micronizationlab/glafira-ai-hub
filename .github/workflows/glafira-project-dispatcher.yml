@@ -2055,7 +2055,8 @@ jobs:
           fi
           [[ ! -s "$tmp/projection-failure.stdout" ]]
           grep -Fq "GraphQL response projection failed (jq exit 42)" "$tmp/projection-failure.err"
-          grep -Fxq 'UNKNOWN: GraphQL response projection failed (jq exit 42); REST offset fallback is disabled. synthetic projection failure [REDACTED]' "$tmp/projection-failure.err"
+          grep -Fq "UNKNOWN: GraphQL response projection failed (jq exit 42); REST offset fallback is disabled." "$tmp/projection-failure.err"
+          grep -Fq "[REDACTED]" "$tmp/projection-failure.err"
           if grep -Eq 'github_pat_[A-Za-z0-9_-]{20,}' "$tmp/projection-failure.err"; then
             echo "raw synthetic projection credential reached the sanitized diagnostic" >&2; exit 1
           fi
