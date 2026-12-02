@@ -1148,6 +1148,58 @@ printf '%s\n' "$normalized_pr" >> "$normalized_prs_file"
           ! grep -Fq '# GLAFIRA Project Dispatcher' "$atomic_summary"
           echo "production publisher preserves the existing summary when final staging is shortened: PASS"
 
+          # A clean-EOF short read while assembling the report must not publish a
+          # table with its final PR rows silently omitted.
+          row_short_summary="$tmp/publisher-row-short.md"
+          printf '%s\n' 'preexisting row summary marker' > "$row_short_summary"
+          mkdir -p "$tmp/short-row-cat-bin"
+          cat > "$tmp/short-row-cat-bin/cat" <<'CAT'
+          #!/usr/bin/env bash
+          if [[ "${2:-}" == *glafira-dispatcher-readback.* ]]; then
+            /bin/cat "$1"
+            head -c 8 "$2"
+            /bin/cat "$3"
+            exit 0
+          fi
+          exec /bin/cat "$@"
+          CAT
+          chmod +x "$tmp/short-row-cat-bin/cat"
+          if PATH="$tmp/short-row-cat-bin:$PATH" bash "$RUNNER_TEMP/publish-dispatcher-status.sh" "$renderer" "$tmp/prs.json" "$tmp/runs.json" "$row_short_summary"; then
+            echo "production publisher accepted a shortened report-row copy" >&2; exit 1
+          fi
+          grep -Fq 'preexisting row summary marker' "$row_short_summary"
+          grep -Fq 'Status report staging was shortened' "$row_short_summary"
+          ! grep -Fq '| PR |' "$row_short_summary"
+          ! grep -Fq '# GLAFIRA Project Dispatcher' "$row_short_summary"
+          echo "production publisher rejects a clean-EOF short row copy: PASS"
+
+          # Best-effort cleanup failure must not hide the original temporary-file
+          # allocation error from the owner-facing summary.
+          allocation_summary="$tmp/publisher-allocation-failure.md"
+          printf '%s\n' 'preexisting allocation summary marker' > "$allocation_summary"
+          mkdir -p "$tmp/fail-second-mktemp-bin" "$tmp/fail-rm-bin"
+          cat > "$tmp/fail-second-mktemp-bin/mktemp" <<'MKTEMP'
+          #!/usr/bin/env bash
+          count=0
+          if [[ -f "${MK_TEMP_COUNT_FILE:?}" ]]; then IFS= read -r count < "$MK_TEMP_COUNT_FILE"; fi
+          count=$((count + 1))
+          printf '%s\n' "$count" > "$MK_TEMP_COUNT_FILE"
+          if (( count == 2 )); then exit 1; fi
+          exec /usr/bin/mktemp "$@"
+          MKTEMP
+          cat > "$tmp/fail-rm-bin/rm" <<'RM'
+          #!/usr/bin/env bash
+          exit 1
+          RM
+          chmod +x "$tmp/fail-second-mktemp-bin/mktemp" "$tmp/fail-rm-bin/rm"
+          if MK_TEMP_COUNT_FILE="$tmp/mktemp-count" PATH="$tmp/fail-second-mktemp-bin:$tmp/fail-rm-bin:$PATH" bash "$RUNNER_TEMP/publish-dispatcher-status.sh" "$renderer" "$tmp/prs.json" "$tmp/runs.json" "$allocation_summary"; then
+            echo "publisher accepted a failed readback-file allocation" >&2; exit 1
+          fi
+          grep -Fq 'preexisting allocation summary marker' "$allocation_summary"
+          grep -Fq 'Cannot allocate a verified readback file' "$allocation_summary"
+          ! grep -Fq '| PR |' "$allocation_summary"
+          echo "publisher reports allocation failure even when best-effort cleanup fails: PASS"
+
           mkdir -p "$tmp/fake-bin"
           # PR pagination and status-check pagination use independent GraphQL connections.
           cat > "$tmp/fake-bin/gh" <<'GH'
