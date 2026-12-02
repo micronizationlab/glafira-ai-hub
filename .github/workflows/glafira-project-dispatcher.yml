@@ -877,6 +877,27 @@ jobs:
           [[ ! -s "$tmp/renderer-read-failure.out" ]]
           grep -Fq "pull request rows could not be read or formatted completely" "$tmp/renderer-read-failure.err"
           echo "renderer fails closed on a late staged-row read error: PASS"
+          mkdir -p "$tmp/short-renderer-cat-bin"
+          cat > "$tmp/short-renderer-cat-bin/cat" <<'CAT'
+          #!/usr/bin/env bash
+          for argument in "$@"; do
+            case "$argument" in
+              *dispatcher-rendered-rows.*)
+                /usr/bin/truncate -s 1 "$argument"
+                /bin/cat "$argument"
+                exit 0
+                ;;
+            esac
+          done
+          exec /bin/cat "$@"
+          CAT
+          chmod +x "$tmp/short-renderer-cat-bin/cat"
+          if PATH="$tmp/short-renderer-cat-bin:$PATH" bash "$renderer" "$tmp/prs.json" "$tmp/runs.json" >"$tmp/renderer-shortened-read.out" 2>"$tmp/renderer-shortened-read.err"; then
+            echo "renderer accepted a shortened rendered Markdown staging file" >&2; exit 1
+          fi
+          [[ ! -s "$tmp/renderer-shortened-read.out" ]]
+          grep -Fq "rendered PR rows were shortened during staging" "$tmp/renderer-shortened-read.err"
+          echo "renderer rejects shortened rendered Markdown before stdout: PASS"
           mkdir -p "$tmp/failing-render-jq"
           cat > "$tmp/failing-render-jq/jq" <<'JQ'
           #!/usr/bin/env bash
