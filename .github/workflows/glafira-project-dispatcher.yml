@@ -2257,7 +2257,7 @@ jobs:
           set -euo pipefail
           if [[ "$1" == "api" && "$2" == "graphql" ]]; then exit 1; fi
           if [[ "$1" == "api" && "$2" == "--paginate" && "$3" == "--slurp" ]]; then
-            printf '%s\n' '[[{"number":1,"state":"open","title":"one","head":{"ref":"a","sha":"h1"},"base":{"ref":"main","sha":"b1"},"draft":false,"html_url":"https://example.test/1"}],[{"number":2,"state":"open","title":"two","head":{"ref":"b","sha":"h2"},"base":{"ref":"feature/root","sha":"b2"},"draft":true,"html_url":"https://example.test/2"}]]'
+            printf '%s\n' '[[{"number":1,"state":"open","title":"one","head":{"ref":"a","sha":"h1"},"base":{"ref":"main","sha":"b1"},"draft":false,"html_url":"https://example.test/1"},{"number":2,"state":"open","title":"two","head":{"ref":"b","sha":"h2"},"base":{"ref":"feature/root","sha":"b2"},"draft":true,"html_url":"https://example.test/2"}]]'
             exit 0
           fi
           echo unexpected-rest >> "$CALL_LOG"
