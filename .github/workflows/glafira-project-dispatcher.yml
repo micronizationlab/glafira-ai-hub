@@ -565,7 +565,6 @@ PUBLISH
                     echo "UNKNOWN: status-check query returned multiple or malformed JSON envelopes for PR #$number; jq exit $jq_status. ${validation_safe:-No parser diagnostic was captured.}" >&2
                     exit 1
                   fi
-fi
                   if jq -e --arg expected_head "$sha" --argjson first_page "$([[ "$check_page_is_initial" == "true" ]] && echo true || echo false)" '
                     ((.errors // []) | length) == 0
                     and .data.repository.object.oid == $expected_head
