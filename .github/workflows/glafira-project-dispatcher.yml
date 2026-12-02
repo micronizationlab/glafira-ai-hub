@@ -574,8 +574,12 @@ jobs:
             ' >/dev/null 2>"$diagnostic_file" || validation_status=$?
             case "$validation_status" in
               0) return 0 ;;
-              1|4) return 1 ;; # False schema predicate or malformed JSON input; allow validated REST fallback.
-              *) return 2 ;; # jq execution/compile/runtime failure; never hide it with REST fallback.
+              1) return 1 ;; # Valid jq execution, schema predicate evaluated false.
+              *)
+                # jq parser exit codes differ by release; identify malformed input by
+                # its parser diagnostic, not by assuming one version-specific status.
+                if grep -Fq 'parse error:' "$diagnostic_file"; then return 1; fi
+                return 2 ;; # jq execution/compile/runtime failure; never hide it with REST fallback.
             esac
           }
           if pages="$(gh_api_with_rate_limit_retry "$graphql_stderr" --graphql graphql -f query="$query")" && [[ -n "$pages" ]]; then
@@ -2135,7 +2139,7 @@ jobs:
             echo "validation diagnostic leaked a fine-grained credential" >&2; exit 1
           fi
 
-          # Invalid JSON must retain jq's parser exit status (4), not collapse to schema exit 1.
+          # Invalid JSON must be classified by jq's parser diagnostic, not a version-specific exit code.
           cat > "$tmp/fake-bin/gh" <<'GH_INVALID_JSON'
           #!/usr/bin/env bash
           set -euo pipefail
