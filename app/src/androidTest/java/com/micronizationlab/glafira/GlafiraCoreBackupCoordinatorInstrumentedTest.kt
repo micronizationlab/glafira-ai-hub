@@ -731,6 +731,59 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         }
     }
 
+    private suspend fun <T> withOwnedRollbackKey(block: suspend () -> T): T {
+        assertNoActiveCoreWork()
+        val runId = testRunId
+        var markerPublished = false
+        var primaryFailure: Throwable? = null
+        try {
+            // Set the flag inside the protected block: withTimeout can throw after the
+            // block publishes the marker but before withFixtureLocks returns to its caller.
+            withFixtureLocks {
+                writeRollbackOwnerMarker(runId)
+                markerPublished = true
+            }
+            return block()
+        } catch (error: Throwable) {
+            primaryFailure = error
+            throw error
+        } finally {
+            if (markerPublished) {
+                try {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                        withFixtureLocks {
+                            val marker = rollbackOwnerMarker()
+                            if (marker.isFile && marker.readText(Charsets.UTF_8) == runId) {
+                                val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
+                                val journalOwner = File(journal, "test-owner")
+                                if (primaryFailure != null && (journal.exists() || rollbackKeyExists())) {
+                                    throw IllegalStateException(
+                                        "Preserving fixture root, journal and fixture key after a failed test."
+                                    )
+                                }
+                                if (journal.exists()) {
+                                    check(journalOwner.isFile && journalOwner.readText(Charsets.UTF_8) == runId) {
+                                        "Refusing to claim or delete a rollback journal without matching fixture ownership."
+                                    }
+                                    // Keep the ownership journal until Keystore deletion succeeds.
+                                    if (rollbackKeyExists()) deleteFixtureRollbackKey()
+                                    check(journal.deleteRecursively()) { "Could not remove test-owned rollback journal." }
+                                } else {
+                                    check(!rollbackKeyExists()) {
+                                        "A fixture owner marker without its journal cannot authorize deletion of its fixture key."
+                                    }
+                                }
+                                clearRollbackOwnerMarker(runId)
+                            }
+                        }
+                    }
+                } catch (cleanup: Throwable) {
+                    if (primaryFailure != null) primaryFailure!!.addSuppressed(cleanup) else throw cleanup
+                }
+            }
+        }
+    }
+
     private suspend fun restoreOwned(
         coordinator: GlafiraCoreBackupCoordinator,
         archive: File,
