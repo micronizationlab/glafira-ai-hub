@@ -95,8 +95,9 @@ fun updateProjects(context: Context, transform: (List<Project>) -> List<Project>
  * Creates a workspace only when its normalized display name is not already in use.
  * Returning the existing stable-ID workspace prevents a user-created duplicate of
  * built-in projects such as "Личное" and "ВодородАктив".
+ *
+ * Blocking storage API. Android callers must execute it on a worker dispatcher.
  */
-/** Blocking storage API. Android callers must execute it on a worker dispatcher. */
 fun createOrSelectProject(context: Context, name: String): Project {
     val normalizedName = name.trim()
     require(normalizedName.isNotBlank()) { "Укажите название проекта." }
