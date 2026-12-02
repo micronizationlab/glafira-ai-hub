@@ -339,6 +339,9 @@ private fun WorkspaceApp() {
                             currentProject = selectedProject
                         } catch (cancelled: kotlinx.coroutines.CancellationException) {
                             projectCatalogRevision++
+                            throw cancelled
+                        } catch (error: Exception) {
+                            projectCatalogRevision++
                             ToastHelper.short(context, error.message ?: "Не удалось создать проект.")
                         }
                     }
@@ -373,30 +376,39 @@ private fun WorkspaceApp() {
                 projects = projects,
                 onProjectSelect = { currentProject = it },
                 onProjectAdd = { name ->
+                    projectCatalogRevision++
                     scope.launch {
                         try {
                             val (selected, loaded) = withContext(Dispatchers.IO) {
                                 createOrSelectProject(context, name) to loadProjects(context)
                             }
+                            projectCatalogRevision++
                             projects = loaded
                             currentProject = selected
                         } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                            projectCatalogRevision++
                             throw cancelled
                         } catch (error: Exception) {
+                            projectCatalogRevision++
                             ToastHelper.short(context, error.message ?: "Не удалось создать проект.")
                         }
                     }
                 },
                 onProjectDelete = { project ->
+                    projectCatalogRevision++
                     scope.launch {
                         try {
-                            projects = withContext(Dispatchers.IO) { deleteProject(context, project) }
+                            val updated = withContext(Dispatchers.IO) { deleteProject(context, project) }
+                            projectCatalogRevision++
+                            projects = updated
                             if (currentProject.id == project.id) {
                                 currentProject = projects.firstOrNull() ?: defaultProjects().first()
                             }
                         } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                            projectCatalogRevision++
                             throw cancelled
                         } catch (error: Exception) {
+                            projectCatalogRevision++
                             ToastHelper.short(context, error.message ?: "Не удалось удалить проект.")
                         }
                     }
