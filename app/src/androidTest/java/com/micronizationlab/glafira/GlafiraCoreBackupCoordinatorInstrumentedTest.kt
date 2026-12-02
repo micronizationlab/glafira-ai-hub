@@ -687,6 +687,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         beforeJournalDelete: () -> Unit = {},
         beforeJournalEntryRemoval: (Path) -> Unit = {},
         afterJournalEntryQuarantineMove: () -> Unit = {},
+        afterFinalJournalQuarantineMove: () -> Unit = {},
         afterRetryMarkerRemoval: () -> Unit = {},
         fixtureOwnerRunId: String = runId,
         additionalAllowedNames: Set<String> = emptySet()
@@ -1225,6 +1226,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             check(quarantinedAttributes.isDirectory && !quarantinedAttributes.isSymbolicLink &&
                 quarantinedAttributes.fileKey() == expectedJournalKey
             ) { "Rollback journal changed during final quarantine; preserving the moved directory." }
+            afterFinalJournalQuarantineMove()
             parent.newDirectoryStream(quarantineName, LinkOption.NOFOLLOW_LINKS).use { emptyJournal ->
                 val openedKey = emptyJournal.getFileAttributeView(BasicFileAttributeView::class.java)
                     ?.readAttributes()?.fileKey()
@@ -1878,6 +1880,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         beforeJournalDelete: () -> Unit = {},
         beforeJournalEntryRemoval: (Path) -> Unit = {},
         afterJournalEntryQuarantineMove: () -> Unit = {},
+        afterFinalJournalQuarantineMove: () -> Unit = {},
         afterRetryMarkerRemoval: () -> Unit = {},
         block: suspend () -> T
     ): T {
@@ -1938,6 +1941,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                         beforeJournalDelete = beforeJournalDelete,
                                         beforeJournalEntryRemoval = beforeJournalEntryRemoval,
                                         afterJournalEntryQuarantineMove = afterJournalEntryQuarantineMove,
+                                        afterFinalJournalQuarantineMove = afterFinalJournalQuarantineMove,
                                         afterRetryMarkerRemoval = afterRetryMarkerRemoval
                                     )
                                 } else if (rollbackKeyExists()) {
@@ -2122,6 +2126,43 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             assertFalse("Retry removes the journal after validating the persisted entry identity", journal.exists())
             assertFalse("Retry removes the rollback key only after journal cleanup", rollbackKeyExists())
             assertFalse("Retry clears external ownership only after successful cleanup", rollbackOwnerMarker().exists())
+        } finally {
+            source.delete()
+            encrypted.delete()
+        }
+    }
+
+    @Test
+    fun cleanupRetryReclaimsTheDeterministicFinalJournalQuarantineAfterInterruption() = runBlocking {
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
+        val quarantinedJournal = File(context.noBackupFilesDir, ".cleanup-" + testRunId + "-journal")
+        val source = File(context.cacheDir, "rollback-final-quarantine-source-$testRunId").apply { writeText("final-quarantine") }
+        val encrypted = File(context.cacheDir, "rollback-final-quarantine-encrypted-$testRunId")
+        try {
+            val failure = assertThrows(IOException::class.java) {
+                runBlocking {
+                    withOwnedRollbackKey(
+                        afterFinalJournalQuarantineMove = {
+                            throw IOException("simulated interruption after final journal quarantine move")
+                        }
+                    ) {
+                        check(journal.mkdir())
+                        writeTestJournalOwnerMarker(journal, testRunId)
+                        File(journal, "restore.pending").writeText("final-quarantine-owned-entry")
+                        rollbackCipher.encrypt(source, encrypted)
+                    }
+                }
+            }
+            assertTrue(failure.message.orEmpty().contains("simulated interruption"))
+            assertFalse("The canonical journal name is already moved", journal.exists())
+            assertTrue("The deterministic quarantine remains recoverable", quarantinedJournal.isDirectory)
+            assertFalse("The rollback key was deleted only after all journal entries drained", rollbackKeyExists())
+            assertTrue("External owner proof remains until the quarantined directory is removed", rollbackOwnerMarker().isFile)
+
+            retryOwnedRollbackCleanup()
+
+            assertFalse("Retry removes the deterministic quarantined journal", quarantinedJournal.exists())
+            assertFalse("Retry clears external ownership after directory removal", rollbackOwnerMarker().exists())
         } finally {
             source.delete()
             encrypted.delete()
