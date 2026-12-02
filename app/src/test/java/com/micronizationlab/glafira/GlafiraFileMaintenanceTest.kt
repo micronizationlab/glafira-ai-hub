@@ -127,6 +127,12 @@ class GlafiraFileMaintenanceTest {
         }.exceptionOrNull()
 
         assertEquals(expected, actual)
-        GlafiraFileMaintenance.withExclusive { assertTrue(true) }
+        val otherThread = Executors.newSingleThreadExecutor()
+        try {
+            // A different thread prevents reentrancy from hiding a leaked lock hold.
+            otherThread.submit { GlafiraFileMaintenance.withExclusive { } }.get(2, TimeUnit.SECONDS)
+        } finally {
+            otherThread.shutdownNow()
+        }
     }
 }
