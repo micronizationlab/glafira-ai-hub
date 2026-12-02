@@ -7,6 +7,9 @@ import java.io.File
 
 data class Project(val id: String, val name: String)
 
+internal fun activeProjectIds(projects: List<Project>, deletedIds: Set<String>): Set<String> =
+    projects.asSequence().filterNot { it.id in deletedIds }.mapTo(linkedSetOf()) { it.id }
+
 /**
  * Built-in GLAFIRA workspaces. Keep stable IDs so existing chat histories
  * remain attached to their projects across app upgrades.
@@ -64,7 +67,7 @@ private object ProjectIdIndex {
         val deletedFile = File(directory, "deleted_projects.json")
         val deleted = deletedProjectStore(directory).read { emptySet() }
         directoryPath = directory.absolutePath
-        activeIds = projects.asSequence().filterNot { it.id in deleted }.mapTo(linkedSetOf()) { it.id }
+        activeIds = activeProjectIds(projects, deleted)
         projectsModified = projectsFile.lastModified()
         projectsLength = projectsFile.length()
         deletedModified = deletedFile.lastModified()
