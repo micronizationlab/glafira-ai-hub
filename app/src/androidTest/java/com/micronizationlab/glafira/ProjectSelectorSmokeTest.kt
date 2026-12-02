@@ -11,9 +11,11 @@ import androidx.test.uiautomator.Until
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertThrows
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.io.IOException
 
 @RunWith(AndroidJUnit4::class)
 class ProjectSelectorSmokeTest {
@@ -41,6 +43,67 @@ class ProjectSelectorSmokeTest {
             check(!fixture.exists() || fixture.deleteRecursively()) {
                 "Could not remove the isolated project-file recovery fixture."
             }
+        }
+    }
+
+    @Test
+    fun unlistedProjectRestoreRecordBlocksRecoveryBeforeAnyProjectFileChanges() = withUiSmokePreferenceLock {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val fixture = File(context.cacheDir, "project-restore-unlisted-" + System.nanoTime()).apply {
+            check(mkdirs())
+        }
+        val manifest = File(fixture, ".android-ui-smoke-restore-manifest")
+        val listed = File(fixture, ".android-ui-smoke-restore-projects.json.tmp")
+        val unlisted = File(fixture, ".android-ui-smoke-restore-unlisted.json.tmp")
+        val current = File(fixture, "projects.json")
+        val created = File(fixture, "deleted_projects.json")
+        try {
+            manifest.writeText(
+                android.util.Base64.encodeToString(
+                    "projects.json".toByteArray(Charsets.UTF_8),
+                    android.util.Base64.NO_WRAP
+                ),
+                Charsets.UTF_8
+            )
+            listed.writeText("original-projects", Charsets.UTF_8)
+            unlisted.writeText("unlisted-recovery-record", Charsets.UTF_8)
+            current.writeText("current-projects-must-survive", Charsets.UTF_8)
+            created.writeText("new-file-must-survive", Charsets.UTF_8)
+
+            assertThrows(IOException::class.java) {
+                recoverInterruptedProjectFileRestores(fixture)
+            }
+
+            assertEquals("current-projects-must-survive", current.readText(Charsets.UTF_8))
+            assertEquals("new-file-must-survive", created.readText(Charsets.UTF_8))
+            assertTrue("The manifest remains available for safe retry", manifest.isFile)
+            assertTrue("The listed backup remains available", listed.isFile)
+            assertTrue("The unlisted record is retained for inspection", unlisted.isFile)
+        } finally {
+            check(!fixture.exists() || fixture.deleteRecursively())
+        }
+    }
+
+    @Test
+    fun oversizedProjectRestoreManifestIsRejectedBeforeProjectFilesChange() = withUiSmokePreferenceLock {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val fixture = File(context.cacheDir, "project-restore-oversized-" + System.nanoTime()).apply {
+            check(mkdirs())
+        }
+        val manifest = File(fixture, ".android-ui-smoke-restore-manifest")
+        val current = File(fixture, "projects.json")
+        try {
+            current.writeText("preserve-current-projects", Charsets.UTF_8)
+            manifest.writeBytes(ByteArray(64 * 1024 + 1) { 'x'.code.toByte() })
+
+            assertThrows(IOException::class.java) {
+                recoverInterruptedProjectFileRestores(fixture)
+            }
+
+            assertEquals("preserve-current-projects", current.readText(Charsets.UTF_8))
+            assertTrue("Oversized manifest evidence is retained", manifest.isFile)
+        } finally {
+            check(!fixture.exists() || fixture.deleteRecursively())
         }
     }
 
