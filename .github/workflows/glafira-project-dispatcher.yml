@@ -399,11 +399,16 @@ jobs:
           # Retry only explicit rate-limit responses; permission/validation failures
           # remain immediate failures. Exhaustion still fails closed as UNKNOWN.
           gh_api_with_rate_limit_retry() {
-            local attempt=1 max_attempts=4 delay_seconds=15 status=0 response diagnostic
+            local attempt=1 max_attempts=4 delay_seconds=15 max_wait_seconds=120
+            local status=0 response diagnostic retry_after reset_epoch wait_seconds now
             local request_error="$tmp.api-request-error"
             while (( attempt <= max_attempts )); do
               : > "$request_error"
-              if response="$(gh api "$@" 2>"$request_error")"; then
+              if response="$(gh api "$@" --include 2>"$request_error")"; then
+                # --include prepends HTTP headers. Strip them before strict JSON validation.
+                if [[ "$response" == HTTP/* ]]; then
+                  response="$(awk 'BEGIN { body = 0 } body { print } /^\r?$/ { body = 1 }' <<< "$response")"
+                fi
                 printf '%s\n' "$response"
                 return 0
               else
@@ -412,8 +417,24 @@ jobs:
               diagnostic="$(head -c 1200 "$request_error" 2>/dev/null | tr '\n' ' ' || true)"
               if [[ "$diagnostic" =~ [Rr]ate[[:space:]]limit[[:space:]]exceeded|secondary[[:space:]]rate[[:space:]]limit|HTTP[[:space:]]429 ]] &&
                  (( attempt < max_attempts )); then
-                echo "WARN: GitHub Actions API rate limit; retry $((attempt + 1))/$max_attempts after ${delay_seconds}s." >&2
-                sleep "$delay_seconds"
+                retry_after="$(awk 'BEGIN { IGNORECASE = 1 } tolower($1) == "retry-after:" { gsub(/\r/, "", $2); print $2; exit }' <<< "$response")"
+                reset_epoch="$(awk 'BEGIN { IGNORECASE = 1 } tolower($1) == "x-ratelimit-reset:" { gsub(/\r/, "", $2); print $2; exit }' <<< "$response")"
+                if [[ "$retry_after" =~ ^[0-9]+$ ]]; then
+                  wait_seconds="$retry_after"
+                elif [[ "$reset_epoch" =~ ^[0-9]+$ ]]; then
+                  now="$(date +%s)"
+                  wait_seconds=$((reset_epoch - now + 1))
+                  (( wait_seconds < 1 )) && wait_seconds=1
+                else
+                  wait_seconds="$delay_seconds"
+                fi
+                if (( wait_seconds > max_wait_seconds )); then
+                  echo "GitHub Actions API rate-limit reset requires ${wait_seconds}s, beyond the bounded ${max_wait_seconds}s retry budget." >&2
+                  [[ -z "$diagnostic" ]] || echo "$diagnostic" >&2
+                  return "$status"
+                fi
+                echo "WARN: GitHub Actions API rate limit; retry $((attempt + 1))/$max_attempts after ${wait_seconds}s." >&2
+                sleep "$wait_seconds"
                 delay_seconds=$((delay_seconds * 2))
                 attempt=$((attempt + 1))
                 continue
@@ -1104,6 +1125,33 @@ jobs:
           [[ "$(paste -sd, "$tmp/rate-limit-sleeps")" == "15,30" ]]
           jq -e 'length == 1 and .[0].headSha == "rate-limit-head" and any(.[0].pullRequests[]; .number == 7009 and .base.sha == "rate-limit-base")' "$tmp/rate-limit-runs.json" >/dev/null
           echo "dispatcher Actions API transient rate-limit retry and exact PR/head/base retention: PASS"
+
+          # Server-provided Retry-After takes precedence over local backoff.
+          cat > "$tmp/fake-bin/gh" <<'GH_RETRY_AFTER'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          count=0
+          [[ ! -f "$DISPATCHER_RETRY_AFTER_COUNTER" ]] || count="$(cat "$DISPATCHER_RETRY_AFTER_COUNTER")"
+          count=$((count + 1))
+          printf '%s' "$count" > "$DISPATCHER_RETRY_AFTER_COUNTER"
+          if [[ "$count" -eq 1 ]]; then
+            printf 'HTTP/2.0 429 Too Many Requests\\r\\nRetry-After: 9\\r\\n\\r\\n{"message":"secondary rate limit"}\\n'
+            echo "gh: secondary rate limit exceeded (HTTP 429)" >&2
+            exit 1
+          fi
+          printf '%s\\n' '{"total_count":1,"workflow_runs":[{"head_sha":"rate-limit-head","name":"CI","path":".github/workflows/ci.yml","workflow_id":19,"display_title":"retry-after fixture","status":"completed","conclusion":"success","created_at":"2026-12-02T00:00:00Z","html_url":"https://example.test/run/retry-after","pull_requests":[{"number":7009,"base":{"sha":"rate-limit-base"}}]}]}'
+          GH_RETRY_AFTER
+          cat > "$tmp/fake-bin/sleep" <<'SLEEP_RETRY_AFTER'
+          #!/usr/bin/env bash
+          printf '%s\\n' "$1" >> "$DISPATCHER_RETRY_AFTER_SLEEP_LOG"
+          SLEEP_RETRY_AFTER
+          chmod +x "$tmp/fake-bin/gh" "$tmp/fake-bin/sleep"
+          DISPATCHER_RETRY_AFTER_COUNTER="$tmp/retry-after-count" DISPATCHER_RETRY_AFTER_SLEEP_LOG="$tmp/retry-after-sleeps" PATH="$tmp/fake-bin:$PATH" \\
+            bash "$fetch_runs" micronizationlab/glafira-ai-hub "$tmp/rate-limit-prs.json" > "$tmp/retry-after-runs.json"
+          [[ "$(cat "$tmp/retry-after-count")" -eq 2 ]]
+          [[ "$(cat "$tmp/retry-after-sleeps")" == "9" ]]
+          jq -e 'length == 1 and .[0].headSha == "rate-limit-head" and any(.[0].pullRequests[]; .number == 7009 and .base.sha == "rate-limit-base")' "$tmp/retry-after-runs.json" >/dev/null
+          echo "dispatcher honors server-provided Retry-After without leaking response headers into JSON: PASS"
 
           # Persistent rate limits remain explicit failures; they never yield partial evidence.
           cat > "$tmp/fake-bin/gh" <<'GH_RATE_LIMIT_ALWAYS'
