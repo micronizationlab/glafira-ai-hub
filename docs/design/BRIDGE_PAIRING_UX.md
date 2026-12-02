@@ -145,8 +145,41 @@ A previously paired but unreachable device is **Нет связи**, not **От�
 | PAIRED_CONNECTED | Authenticated peer is reachable and grants are current | Inspect, revoke, supported rotation |
 | REVOKED | Owning authority confirms revocation | Start a new invitation |
 | EXPIRED | Invitation expired before approval | Start a new invitation |
-| ERROR | Explicit failure with known outcome | Retry only the failed safe step |
+| CANCELLED | Owner explicitly cancelled the invitation before enrollment | Start a new invitation |
+| DENIED | Owner explicitly denied the displayed identity or scopes | Start a new invitation only after a new owner decision |
+| REPLAY_REJECTED | Nonce/proof was reused by a different identity or terminal attempt | Investigate; issue a fresh invitation only after owner review |
+| APPROVAL_CONFLICT_REJECTED | Concurrent owner decisions supplied conflicting identity/scope payloads | Inspect the one committed result; do not create a second grant |
+| ENROLLMENT_BLOCKED | Trusted Hub descriptor or trust source is unavailable | Restore the trust source; never fall back to an arbitrary LAN endpoint |
+| PROOF_REJECTED | Pairing proof/fingerprint does not match | Cancel the attempt; require a fresh invitation and proof |
+| INVITATION_LOCKED | Proof attempt limit was reached | Owner must cancel and issue a new invitation/nonce |
+| REVOKED_REJECTED | A previously revoked identity attempted to reconnect | Reject the old identity; require fresh enrollment and owner consent |
+| ERROR | Explicit failure with known outcome not covered by a more specific state | Retry only the failed safe step |
 | OUTCOME_UNKNOWN | Request may have been applied but acknowledgement is missing | Reconcile; never blindly replay |
+
+### Windows Agent enrollment-state crosswalk
+
+The Windows Agent UX (#872 / W09) is more granular than this shared Bridge surface. Preserve its exact terminal reason in the operation/device record; do not collapse the following states into generic `ERROR`:
+
+| Windows Agent detail state | Shared Bridge state | Required invariant |
+|---|---|---|
+| `INVITATION_ISSUED` / `WAITING_FOR_AGENT` | `INVITATION_PENDING` | No worker, lease or grant exists yet |
+| `AWAITING_AGENT_PROOF` | `PROOF_REQUIRED` | Proof is bound to the same invitation nonce and authenticated identity |
+| `AWAITING_OWNER_REVIEW` / `APPROVAL_IN_PROGRESS` | `OWNER_APPROVAL_PENDING` | Consent is scoped and serialized by the owning Core |
+| `ENROLLED` | `PAIRED_CONNECTED` or `PAIRED_OFFLINE` | Select only from authenticated heartbeat/reachability, never process presence |
+| `ALREADY_ENROLLED` | Existing paired state | Return/open the existing device record; never create a second worker or lease |
+| `DENIED` | `DENIED` | No grant is created or inherited |
+| `INVITATION_EXPIRED` | `EXPIRED` | Old nonce is terminal; a new invitation is required |
+| `CANCELLED` | `CANCELLED` | Cancellation is distinct from expiry and technical failure |
+| `REPLAY_REJECTED` | `REPLAY_REJECTED` | Reused proof cannot create a grant, worker or lease |
+| `APPROVAL_CONFLICT_REJECTED` | `APPROVAL_CONFLICT_REJECTED` | One authoritative decision wins; conflicting payloads are rejected |
+| `TRUST_SOURCE_UNAVAILABLE` / `ENROLLMENT_BLOCKED` | `ENROLLMENT_BLOCKED` | No arbitrary LAN fallback and no consent prompt for an untrusted endpoint |
+| `PROOF_REJECTED` | `PROOF_REJECTED` | Mismatch grants no access and is not automatically retried |
+| `INVITATION_LOCKED` | `INVITATION_LOCKED` | Lockout requires owner cancellation and a fresh nonce |
+| `REVOKE_RECONCILIATION` | `OUTCOME_UNKNOWN` | Reconcile the same operation identity; do not claim revocation before authority acknowledgement |
+| `REVOKED` | `REVOKED` | Old credentials/leases remain invalid |
+| `REVOKED_REJECTED` | `REVOKED_REJECTED` | Old identity cannot reconnect; fresh owner-approved enrollment only |
+
+The Bridge UI may group presentation, but it must retain the exact Agent state, reason code and operation identity in diagnostics and audit. Only an authenticated owning-Core response can move an operation into a terminal success/revocation state.
 
 ## 5. Error and cancellation copy
 
