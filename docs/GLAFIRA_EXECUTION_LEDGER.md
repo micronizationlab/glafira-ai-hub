@@ -893,9 +893,9 @@ A subsequent independent review against head `edc6edf4692eda8de2e30db40c5faad24c
 
 ### W06 reservation PR #788 — final exact-head and post-merge evidence
 
-| PR | Final head | Base SHA | Merge / Main SHA | Dispatcher | Security | Java Format | Change-aware CI |
-|---|---|---|---|---|---|---|---|
-| #788 | `ad7771cc39738e51322947d2d17f0cf1b46b4ba6` | `8f0a8354434c031e1b6f331f2b69b15256d9d7c5` | `532c8051b87b13fc994706999d2deec8db9cd2be` | Run `46060665779` / job `140713846375`: GitHub SUCCESS, but log contains `/usr/bin/jq: Argument list too long`; NOT PASSED, waived only for this docs-only reservation | Run `46060665861` / job `140713846105`: SUCCESS | Run `46060665994` / job `140713847938`: SUCCESS | Run `46060665849` / job `140714179422`: SUCCESS summary; platform jobs SKIPPED for docs-only scope |
+| PR | PR exact-head SHA | Base SHA | Merge / Main SHA | PR Dispatcher check | PR Security check | PR Java Format check | PR Change-aware CI | Post-merge Main checks |
+|---|---|---|---|---|---|---|---|---|
+| #788 | `ad7771cc39738e51322947d2d17f0cf1b46b4ba6` | `8f0a8354434c031e1b6f331f2b69b15256d9d7c5` | `532c8051b87b13fc994706999d2deec8db9cd2be` | Run `46060665779` / job `140713846375`: GitHub SUCCESS, but log contains `/usr/bin/jq: Argument list too long`; NOT PASSED, waived only for this docs-only reservation | Run `46060665861` / job `140713846105`: SUCCESS | Run `46060665994` / job `140713847938`: SUCCESS | Run `46060665849` / job `140714179422`: SUCCESS summary; platform jobs SKIPPED for docs-only scope | UNVERIFIED: no distinct checks for merge/Main SHA `532c8051b87b13fc994706999d2deec8db9cd2be` are recorded; PR exact-head runs are not post-merge evidence |
 
 - The owner approved the narrow false-green exception for PR #788 only; no third-party human approval was required.
 - Three governance review threads remained unresolved at merge. They are addressed by the append-only reservation-key/path/evidence supplements and the W06-specific WBS-standard correction in this follow-up.
