@@ -25,7 +25,7 @@ jobs:
   project-status:
     # Job-level concurrency prevents skipped Draft events from replacing ready checks.
     concurrency:
-      group: ${{ github.event_name == 'pull_request' && format('glafira-project-dispatcher-pr-{0}', github.event.pull_request.number) || format('glafira-project-dispatcher-run-{0}', github.run_id) }}
+      group: ${{ github.event_name == 'pull_request' && format('glafira-project-dispatcher-pr-{0}', github.event.pull_request.number) || (github.event_name == 'workflow_run' && format('glafira-project-dispatcher-workflow-run-{0}', github.event.workflow_run.id)) || format('glafira-project-dispatcher-run-{0}', github.run_id) }}
       cancel-in-progress: false
     name: Reconcile all active GLAFIRA workstreams
     # Draft PRs are deferred in the report; skip their own PR events and run
@@ -117,8 +117,8 @@ jobs:
               elif .status == "waiting" or .status == "requested" or .status == "pending" then "PENDING/" + .status
               else "UNKNOWN/" + (.status // "missing") end;
             def matching_status($matching; $history_available; $is_draft):
-              if ($history_available | not) then "UNKNOWN / ACTIONS API UNAVAILABLE"
-              elif ($matching | length) == 0 and $is_draft then "DRAFT / NOT READY — exact CI deferred until marked ready"
+              if ($matching | length) == 0 and $is_draft then "DRAFT / NOT READY — targeted Actions lookup deferred until Ready; exact PR/head/base evidence required before merge"
+              elif ($history_available | not) then "UNKNOWN / ACTIONS API UNAVAILABLE"
               elif ($matching | length) == 0 then "NO EXACT PR/HEAD/BASE CI EVIDENCE"
               else ($matching | map("<code>" + ((.workflowName // .name // "workflow") | clean_workflow_name) + "</code>: " + run_status + " ([run](\(.url // "")))") | join("<br>")) end;
             . as $prs
@@ -146,6 +146,8 @@ jobs:
                     "| [#\($pr.number)](\($pr.url // "")) \($pr | clean_title) | <code>\($pr | clean_branch)</code> | <code>\(($pr.headRefOid // "")[0:12])</code> | STACKED / WAITING FOR BASE MERGE: `\($pr | clean_base)` — \(matching_status($matching; ($valid_runs != null); ($pr.isDraft == true))) | \($pr.isDraft // false) |"
                   elif ($checks | length) > 0 then
                     "| [#\($pr.number)](\($pr.url // "")) \($pr | clean_title) | <code>\($pr | clean_branch)</code> | <code>\(($pr.headRefOid // "")[0:12])</code> | HEAD-ONLY / BASE NOT VERIFIED: \($checks | map("\(.name // .context // "check"): \(.status // .state // "unknown")/\(.conclusion // "pending") ([check](\(.detailsUrl // .targetUrl // "")))") | join("<br>")) | \($pr.isDraft // false) |"
+                  elif $pr.isDraft == true and ($matching | length) == 0 then
+                    "| [#\($pr.number)](\($pr.url // "")) \($pr | clean_title) | <code>\($pr | clean_branch)</code> | <code>\(($pr.headRefOid // "")[0:12])</code> | DRAFT / NOT READY — targeted Actions lookup deferred until Ready; exact PR/head/base evidence required before merge | true |"
                   elif $valid_runs == null then
                     "| [#\($pr.number)](\($pr.url // "")) \($pr | clean_title) | <code>\($pr | clean_branch)</code> | <code>\(($pr.headRefOid // "")[0:12])</code> | UNKNOWN / ACTIONS API UNAVAILABLE | \($pr.isDraft // false) |"
                   else
