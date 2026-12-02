@@ -131,7 +131,7 @@ jobs:
                 )
               )
             ' >/dev/null 2>&"$graphql_validation_fd" <<< "$pages"; then
-              if jq -s '[
+              if projected_prs="$(jq -s '[
                 .[].data.repository.pullRequests.nodes[] |
                 {
                   number, title, headRefName, headRefOid, baseRefOid, isDraft, url,
@@ -145,8 +145,9 @@ jobs:
                     }
                   ]
                 }
-              ]' 2>&"$graphql_validation_fd" <<< "$pages"; then
+              ]' 2>&"$graphql_validation_fd" <<< "$pages")"; then
                 exec {graphql_validation_fd}>&-
+                printf '%s\\n' "$projected_prs"
                 exit 0
               else
                 validation_status=$?
@@ -455,7 +456,7 @@ jobs:
           cat > "$tmp/failing-projection-jq/jq" <<'JQ'
           #!/usr/bin/env bash
           if [[ "$*" == *'contexts.nodes[]?'* ]]; then
-            echo "synthetic projection failure" >&2
+            printf '%s\\n' 'synthetic projection failure github_pat_0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-0123456789' >&2
             exit 42
           fi
           exec /usr/bin/jq "$@"
@@ -474,7 +475,10 @@ jobs:
           fi
           [[ ! -s "$tmp/projection-failure.stdout" ]]
           grep -Fq "GraphQL response projection failed (jq exit 42)" "$tmp/projection-failure.err"
-          grep -Fq "synthetic projection failure" "$tmp/projection-failure.err"
+          grep -Fxq 'UNKNOWN: GraphQL response projection failed (jq exit 42); REST offset fallback is disabled. synthetic projection failure [REDACTED]' "$tmp/projection-failure.err"
+          if grep -Eq 'github_pat_[A-Za-z0-9_-]{20,}' "$tmp/projection-failure.err"; then
+            echo "raw synthetic projection credential reached the sanitized diagnostic" >&2; exit 1
+          fi
 
           # Unreadable diagnostic paths must not suppress the fail-closed UNKNOWN report.
           mkdir -p "$tmp/unreadable-runner-temp/glafira-open-prs-graphql-error.log"
