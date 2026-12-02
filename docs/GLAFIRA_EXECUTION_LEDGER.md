@@ -939,7 +939,7 @@ A subsequent independent review against head `edc6edf4692eda8de2e30db40c5faad24c
 
 | Work Item ID | Registered parent | Step / executable leaf | Owner | Scope | Status | Evidence / next action |
 |---|---|---|---|---|---|---|
-| GLAFIRA-S000-W10 | `1.1.7.1.1.1` | `1.1.7.1.1.1.1` (subtask `1.1.7.1.1.1`) | GLAFIRA (reservation steward; implementation inactive) | Core pending-delivery recovery guard; issue #828 | RESERVED | PR #834 reservation merged; implementation PR #870 is under technical review only and remains blocked pending #827 merge, exact source inspection and post-merge Main/path pin |
+| GLAFIRA-S000-W10 | `1.1.7.1.1.1` | `1.1.7.1.1.1.1` (subtask `1.1.7.1.1.1`) | GLAFIRA (reservation steward; implementation inactive) | Core pending-delivery recovery guard; issue #828 | RESERVED | PR #834 reservation merged at exact SHA `3ae8aaa600cda8bee5276de3ce95baa472b4d2bb`; W10 acceptance-test plan remains RESERVED; PR #870 is Draft and retains documentation/test-plan material only. No implementation source/test branch is authorized until #827 merges or the owner records an explicit exact-path amendment, followed by exact source inspection and a separate post-merge Main/path pin. |
 
 ### GLAFIRA-S000-W10 — detailed WBS record
 
