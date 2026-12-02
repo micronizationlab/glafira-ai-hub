@@ -195,7 +195,7 @@ jobs:
               : > "$error_file"
               if response="$(gh api "$@" 2>"$error_file")"; then
                 if [[ "$graphql" == "true" ]] && jq -e 'any(.errors[]?; ((.message // "") | test("rate limit"; "i")) or ((.type // "") | test("RATE_LIMITED"; "i")))' <<< "$response" >/dev/null 2>&1; then
-                  printf '%s\\n' "GraphQL API rate limit response" > "$error_file"
+                  printf '%s\\n' "GraphQL API rate limit exceeded" > "$error_file"
                   status=1
                 else
                   printf '%s' "$response"
