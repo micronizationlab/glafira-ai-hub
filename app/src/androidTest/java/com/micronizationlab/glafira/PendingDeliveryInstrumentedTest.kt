@@ -369,7 +369,7 @@ class PendingDeliveryInstrumentedTest {
             text = "Отмена при ошибке записи результата",
             time = "12:06"
         )
-        PendingMessageStore(files).add(pending)
+        val store = PendingMessageStore(files).apply { add(pending) }
         var caught: java.util.concurrent.CancellationException? = null
 
         try {
@@ -378,10 +378,10 @@ class PendingDeliveryInstrumentedTest {
                 pending = pending,
                 prompt = "test",
                 networkCheckPassed = true,
+                markCancellationOutcome = { _, _ ->
+                    throw java.io.IOException("injected unknown-outcome persistence failure")
+                },
                 providerCall = { _, _, _, _, _ ->
-                    val queueFile = File(files, "pending_queue.json")
-                    check(queueFile.delete())
-                    check(queueFile.mkdir())
                     throw java.util.concurrent.CancellationException("provider request cancelled after dispatch")
                 }
             )
@@ -391,12 +391,17 @@ class PendingDeliveryInstrumentedTest {
 
         val cancellation = checkNotNull(caught) { "The original provider cancellation must be preserved." }
         assertTrue(
-            "A failed unknown-outcome write is attached to the cancellation",
-            cancellation.suppressed.isNotEmpty()
+            "The persistence failure is attached to the original cancellation",
+            cancellation.suppressed.any { it is java.io.IOException }
         )
         val diagnostics = File(files, "storage_diagnostics.log")
         assertTrue("A best-effort diagnostic is recorded for the failed outcome write", diagnostics.isFile)
-        assertTrue(diagnostics.readText().contains("cancellation_outcome_"))
+        assertTrue(diagnostics.readText().contains("cancellation_outcome_IOException"))
+        assertEquals(
+            "The claimed delivery remains in-flight when its outcome cannot be persisted",
+            PendingDeliveryState.IN_FLIGHT,
+            store.all().single().state
+        )
     }
 
     @Test
