@@ -51,17 +51,17 @@ jobs:
             exit 2
           }
           prs_rows_copy_file="$(mktemp "$RUNNER_TEMP/dispatcher-pr-rows-copy.XXXXXX")" || {
-            rm -f -- "$prs_rows_file"
+            rm -f -- "$prs_rows_file" 2>/dev/null || true
             echo "cannot allocate verified pull request rows copy" >&2
             exit 2
           }
           rendered_rows_file="$(mktemp "$RUNNER_TEMP/dispatcher-rendered-rows.XXXXXX")" || {
-            rm -f -- "$prs_rows_file" "$prs_rows_copy_file"
+            rm -f -- "$prs_rows_file" "$prs_rows_copy_file" 2>/dev/null || true
             echo "cannot allocate rendered rows file" >&2
             exit 2
           }
           processed_rows_file="$(mktemp "$RUNNER_TEMP/dispatcher-processed-rows.XXXXXX")" || {
-            rm -f -- "$prs_rows_file" "$prs_rows_copy_file" "$rendered_rows_file"
+            rm -f -- "$prs_rows_file" "$prs_rows_copy_file" "$rendered_rows_file" 2>/dev/null || true
             echo "cannot allocate processed row count file" >&2
             exit 2
           }
@@ -77,7 +77,9 @@ jobs:
           fi
           # cat is the checked reader for the actual rendering input. pipefail makes
           # a late read error fail the whole render rather than looking like EOF.
-          if ! cat "$prs_rows_copy_file" | {
+          set +e
+          cat "$prs_rows_copy_file" | {
+            set -e
             processed_rows=0
           while IFS= read -r pr; do
             processed_rows=$((processed_rows + 1))
@@ -112,8 +114,11 @@ jobs:
             echo "| [#$number]($url) $title | <code>$branch</code> | <code>$short_sha</code> | $ci | $draft |"
           done
             printf '%s\n' "$processed_rows" > "$processed_rows_file"
-          } > "$rendered_rows_file"; then
-            echo "pull request rows could not be read completely; refusing partial rendering" >&2
+          } > "$rendered_rows_file"
+          render_status=$?
+          set -e
+          if [[ "$render_status" -ne 0 ]]; then
+            echo "pull request rows could not be read or formatted completely; refusing partial rendering (exit $render_status)" >&2
             exit 2
           fi
           actual_rows="$(cat "$processed_rows_file")" || {
@@ -429,6 +434,10 @@ jobs:
               done < "$pr_rows_file"
               if [[ "$processed_pr_rows" -ne "$expected_pr_rows" ]]; then
                 echo "UNKNOWN: validated PR row stream was read incompletely; refusing partial inventory." >&2
+                exit 1
+              fi
+              if ! jq -s -e --argjson expected "$expected_pr_rows" 'length == $expected' "$normalized_prs_file" >/dev/null; then
+                echo "UNKNOWN: normalized PR snapshot row count does not match the validated input count; refusing partial inventory." >&2
                 exit 1
               fi
               jq -s '.' "$normalized_prs_file"
@@ -778,7 +787,7 @@ jobs:
           set -euo pipefail
           if [[ "$1" == "api" && "$2" == "graphql" ]]; then
             if [[ "$*" == *"object(oid:"* ]]; then
-              [[ "$*" == *'object(oid: $headOid)'* ]] || { echo "check fixture omitted PR-number variable binding" >&2; exit 24; }
+              [[ "$*" == *'object(oid: $headOid)'* ]] || { echo "check fixture omitted commit OID variable binding" >&2; exit 24; }
               [[ "$*" == *'after: $cursor'* ]] || { echo "check fixture omitted nullable cursor variable binding" >&2; exit 24; }
               [[ "$*" == *"headOid=hm"* ]] || { echo "check fixture omitted requested head commit" >&2; exit 24; }
               [[ "$*" == *" oid "* && "$*" == *"databaseId"* ]] || { echo "check fixture omitted SHA or stable check identity" >&2; exit 24; }
@@ -918,7 +927,7 @@ jobs:
           #!/usr/bin/env bash
           set -euo pipefail
           cursor="$(head -c 5000 /dev/zero | tr '\0' x)"
-          printf '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"%s"},"nodes":[{"number":102,"state":"OPEN","title":"oversized PR cursor","headRefName":"cursor","headRefOid":"cursor-head","baseRefOid":"cursor-base","isDraft":false,"url":"https://example.test/102"}]}}}}\\n' "$cursor"
+          printf '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"%s"},"nodes":[{"number":102,"state":"OPEN","title":"oversized PR cursor","headRefName":"cursor","headRefOid":"cursor-head","baseRefOid":"cursor-base","isDraft":false,"url":"https://example.test/102"}]}}}}\n' "$cursor"
           GH
           chmod +x "$tmp/fake-bin/gh"
           : > "$tmp/cursor-arg.log"
@@ -933,7 +942,7 @@ jobs:
           set -euo pipefail
           cursor="$(head -c 5000 /dev/zero | tr '\0' x)"
           if [[ "$*" == *"object(oid:"* ]]; then
-            printf '{"data":{"repository":{"object":{"oid":"status-cursor-head","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":true,"endCursor":"%s"},"nodes":[{"__typename":"CheckRun","databaseId":1,"name":"check","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":""}]}}}}}}\\n' "$cursor"
+            printf '{"data":{"repository":{"object":{"oid":"status-cursor-head","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":true,"endCursor":"%s"},"nodes":[{"__typename":"CheckRun","databaseId":1,"name":"check","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":""}]}}}}}}\n' "$cursor"
           else
             printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":103,"state":"OPEN","title":"oversized check cursor","headRefName":"check-cursor","headRefOid":"status-cursor-head","baseRefOid":"check-base","isDraft":false,"url":"https://example.test/103"}]}}}}'
           fi
