@@ -120,11 +120,19 @@ class PendingDeliveryInstrumentedTest {
         )
         val store = PendingMessageStore(files).apply { add(pending) }
         val filesBefore = files.listFiles().orEmpty().associate { it.name to it.readBytes() }
+        var filesDirCalls = 0
+        val blockedContext = object : ContextWrapper(context) {
+            override fun getApplicationContext(): Context = this
+            override fun getFilesDir(): File {
+                filesDirCalls++
+                return files
+            }
+        }
         var claimCalls = 0
         var providerCalls = 0
 
         executePendingMessage(
-            context = context,
+            context = blockedContext,
             pending = pending,
             prompt = "test",
             networkCheckPassed = true,
@@ -139,6 +147,7 @@ class PendingDeliveryInstrumentedTest {
         )
 
         assertEquals("recovery guard must stop before queue claim/provider dispatch", 0, claimCalls)
+        assertEquals("recovery preflight must not resolve filesDir before blocking", 0, filesDirCalls)
         assertEquals("provider must not be called for unsafe recovery", 0, providerCalls)
         assertEquals(PendingDeliveryState.QUEUED, store.all().single().state)
         assertEquals("blocked dispatch must not create history/result files", filesBefore.keys, files.listFiles().orEmpty().map { it.name }.toSet())
@@ -296,11 +305,19 @@ class PendingDeliveryInstrumentedTest {
         )
         val store = PendingMessageStore(files).apply { add(pending) }
         val filesBefore = files.listFiles().orEmpty().associate { it.name to it.readBytes() }
+        var filesDirCalls = 0
+        val blockedContext = object : ContextWrapper(context) {
+            override fun getApplicationContext(): Context = this
+            override fun getFilesDir(): File {
+                filesDirCalls++
+                return files
+            }
+        }
         var claimCalls = 0
         var providerCalls = 0
 
         executePendingMessage(
-            context = context,
+            context = blockedContext,
             pending = pending,
             prompt = "test",
             networkCheckPassed = true,
@@ -315,6 +332,7 @@ class PendingDeliveryInstrumentedTest {
         )
 
         assertEquals("any existing journal directory blocks before queue claim", 0, claimCalls)
+        assertEquals("empty-journal recovery block must precede filesDir access", 0, filesDirCalls)
         assertEquals("provider must not run while a journal directory exists", 0, providerCalls)
         assertEquals(PendingDeliveryState.QUEUED, store.all().single().state)
         assertEquals(filesBefore.keys, files.listFiles().orEmpty().map { it.name }.toSet())
@@ -335,11 +353,19 @@ class PendingDeliveryInstrumentedTest {
         )
         val store = PendingMessageStore(files).apply { add(pending) }
         val filesBefore = files.listFiles().orEmpty().associate { it.name to it.readBytes() }
+        var filesDirCalls = 0
+        val blockedContext = object : ContextWrapper(context) {
+            override fun getApplicationContext(): Context = this
+            override fun getFilesDir(): File {
+                filesDirCalls++
+                return files
+            }
+        }
         var claimCalls = 0
         var providerCalls = 0
 
         executePendingMessage(
-            context = context,
+            context = blockedContext,
             pending = pending,
             prompt = "test",
             networkCheckPassed = true,
@@ -354,6 +380,7 @@ class PendingDeliveryInstrumentedTest {
         )
 
         assertEquals(0, claimCalls)
+        assertEquals("pending-marker recovery block must precede filesDir access", 0, filesDirCalls)
         assertEquals(0, providerCalls)
         assertEquals(PendingDeliveryState.QUEUED, store.all().single().state)
         assertEquals(filesBefore.keys, files.listFiles().orEmpty().map { it.name }.toSet())
