@@ -2203,7 +2203,7 @@ jobs:
           mkdir -p "$tmp/inventory-retry-bin"
           cat > "$tmp/inventory-retry-bin/sleep" <<'SLEEP_INVENTORY_RETRY'
           #!/usr/bin/env bash
-          printf '%s\\n' "$1" >> "$DISPATCHER_INVENTORY_SLEEP_LOG"
+          printf '%s\n' "$1" >> "$DISPATCHER_INVENTORY_SLEEP_LOG"
           SLEEP_INVENTORY_RETRY
           cat > "$tmp/inventory-retry-bin/gh" <<'GH_GRAPHQL_RATE_RETRY'
           #!/usr/bin/env bash
