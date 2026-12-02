@@ -461,7 +461,8 @@ jobs:
           }'
           graphql_stderr="$(mktemp)"
           rest_stderr="$(mktemp)"
-          trap 'rm -f "$graphql_stderr" "$rest_stderr"' EXIT
+          validation_stderr="$(mktemp)"
+          trap 'rm -f "$graphql_stderr" "$rest_stderr" "$validation_stderr"' EXIT
           gh_api_with_rate_limit_retry() {
             local error_file="$1"
             shift
@@ -495,6 +496,7 @@ jobs:
             return "$status"
           }
           valid_graphql_pages() {
+            : > "$validation_stderr"
             jq -s -e '
               length > 0
               and all(.[]; (.errors // [] | length) == 0
@@ -520,9 +522,10 @@ jobs:
                 [.[0].data.repository.pullRequests.nodes[].number] as $numbers
                 | ($numbers | length) == ($numbers | unique | length)
               )
-            ' >/dev/null
+            ' >/dev/null 2>"$validation_stderr"
           }
           valid_graphql_incomplete_page() {
+            : > "$validation_stderr"
             jq -s -e '
               length == 1
               and all(.[]; (.errors // [] | length) == 0
@@ -546,7 +549,7 @@ jobs:
                 [.[0].data.repository.pullRequests.nodes[].number] as $numbers
                 | ($numbers | length) == ($numbers | unique | length)
               )
-            ' >/dev/null
+            ' >/dev/null 2>"$validation_stderr"
           }
           graphql_status=0
           pages="$(gh_api_with_rate_limit_retry "$graphql_stderr" --graphql graphql -f query="$query")" || graphql_status=$?
@@ -556,6 +559,10 @@ jobs:
           fi
           if [[ "$graphql_status" -eq 0 ]] && ! valid_graphql_pages <<< "$pages" && ! valid_graphql_incomplete_page <<< "$pages"; then
             echo "GraphQL response validation failed; refusing malformed or empty inventory." >&2
+            validation_diagnostic="$(redact_diagnostic "$validation_stderr" 512)"
+            if [[ -n "$validation_diagnostic" ]]; then
+              echo "GraphQL validation detail: $validation_diagnostic" >&2
+            fi
             exit 1
           fi
           if [[ "$graphql_status" -eq 0 ]] && valid_graphql_pages <<< "$pages"; then
