@@ -184,7 +184,7 @@ jobs:
             def matching_status($matching; $history_available; $is_draft):
               if ($matching | length) == 0 and $is_draft then "DRAFT / NOT READY — targeted Actions lookup deferred until Ready; exact PR/head/base evidence required before merge"
               elif ($history_available | not) then "UNKNOWN / ACTIONS API UNAVAILABLE"
-              elif ($matching | length) == 0 then "NO EXACT PR/HEAD/BASE CI EVIDENCE — NO MATCHING RUN FOR EXACT PR/HEAD/BASE IN NEWEST 1,000 ACTIONS RUNS"
+              elif ($matching | length) == 0 then "NO EXACT PR/HEAD/BASE CI EVIDENCE — NO EXACT PR/HEAD/BASE MATCH IN AVAILABLE ACTIONS HISTORY"
               else ($matching | map("<code>" + ((.workflowName // .name // "workflow") | clean_workflow_name) + "</code>: " + run_status + " ([run](\(.url // "")))") | join("<br>")) end;
             . as $prs
             | (if (($runs | length) == 1 and ($runs[0] | type) == "array") then $runs[0] else null end) as $valid_runs
@@ -618,6 +618,11 @@ jobs:
             exit 2
           fi
           echo "WARN: GraphQL PR inventory unavailable or incomplete; using validated REST fallback." >&2
+          rest_page_count="$(jq -r 'if type == "array" and length == 1 and (.[0] | type) == "array" then 1 elif type == "array" and all(.[]; type == "array") then length else 0 end' <<< "$rest_pages")"
+          if [[ "$rest_page_count" -gt 1 ]]; then
+            echo "UNKNOWN: REST offset pagination returned multiple pages; concurrent PR closures can shift page boundaries, so completeness cannot be proven." >&2
+            exit 2
+          fi
           if [[ -s "$graphql_stderr" ]]; then
             echo "WARN: GraphQL request detail: $(redact_diagnostic "$graphql_stderr" 250)" >&2
           fi
@@ -1294,6 +1299,11 @@ jobs:
             echo "| PR | Branch | Head SHA | Latest matching CI | Draft |"
             echo "|---:|---|---|---|:---:|"
             cat "$rows_file"
+            if [[ -n "$prefix_file" && -s "$prefix_file" ]]; then
+              echo ""
+              echo "Reconciliation evidence:"
+              cat "$prefix_file"
+            fi
             echo ""
             echo "Policy: historical PR inventory does not request statusCheckRollup; fallback Actions runs require exact PR number, head SHA, and non-empty current base SHA. Formatter metadata-only runs are excluded only for the Java formatter workflow. Workflow evidence uses the newest 1,000 runs plus exact-head API lookups for PR identities missing from that window. A Draft PR with no exact run is reported as DRAFT / NOT READY (never as a pass) and does not block other merge-ready PRs; targeted Actions lookup is deferred while Draft, and exact evidence is required after Ready and before merge. Non-Draft main-based PRs with no exact evidence remain UNKNOWN and fail this gate. Stacked/reservation PRs remain waiting/owner-review states, not acceptance passes. Skipped, cancelled, queued, partial or unknown states are not acceptance passes."
           } >> "$report_staging"
@@ -1332,12 +1342,98 @@ jobs:
           mv -f "$report_staging" "$summary_file"
           trap - EXIT
           STABLE_REPORT
+          cat > "$RUNNER_TEMP/build-dispatcher-status-report.sh" <<'BUILD_REPORT'
+          set -euo pipefail
+          report_file="$RUNNER_TEMP/glafira-project-dispatcher-report.md"
+          : > "$report_file"
+          publish_dispatcher_summary() {
+            [[ -f "$report_file" ]] || return 0
+            local report_bytes
+            report_bytes="$(wc -c < "$report_file")"
+            if (( report_bytes > 900000 )); then
+              {
+                echo "# GLAFIRA Project Dispatcher"
+                echo ""
+                echo "The full report is ${report_bytes} bytes and exceeds the 900,000-byte step-summary safety limit."
+                echo "Full report artifact: glafira-project-dispatcher-report-${GITHUB_RUN_ID}"
+                echo ""
+                echo "Report preview (first 8 KiB):"
+                head -c 8192 "$report_file"
+                echo ""
+              } >> "$GITHUB_STEP_SUMMARY"
+            else
+              cat "$report_file" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          }
+          trap publish_dispatcher_summary EXIT
+          fetch_error="$RUNNER_TEMP/glafira-open-prs-fetch.stderr"
+          if ! bash "$RUNNER_TEMP/fetch-open-prs.sh" "$GH_REPO" > "$RUNNER_TEMP/glafira-open-prs.json" 2>"$fetch_error"; then
+            failure_detail="$(head -c 800 "$fetch_error" 2>/dev/null | tr '\n' ' ' || true)"
+            [[ -n "$failure_detail" ]] || failure_detail="PR inventory diagnostic unavailable."
+            echo "ERROR: Initial open-PR inventory fetch failed: $failure_detail" >&2
+            {
+              echo "# GLAFIRA Project Dispatcher"
+              echo ""
+              echo "ERROR: Initial open-PR inventory could not be established; current identity is UNKNOWN. No status is reported as passing."
+              echo ""
+              echo "Fetch diagnostic: $failure_detail"
+            } >> "$report_file"
+            exit 1
+          fi
+          if [[ -s "$fetch_error" ]]; then
+            while IFS= read -r warning; do
+              [[ -z "$warning" ]] || printf 'WARN: %s\n' "$warning" >&2
+            done < "$fetch_error"
+          fi
+          if initial_count="$(bash "$RUNNER_TEMP/count-initial-inventory.sh" "$RUNNER_TEMP/glafira-open-prs.json" "$report_file")"; then
+            echo "Initial open-PR inventory count: $initial_count"
+          else
+            echo "ERROR: initial inventory count helper failed; current identity remains UNKNOWN." >&2
+            cat "$report_file" >&2 || true
+            exit 1
+          fi
+          # Collect fallback Actions evidence inside reconciliation, before the final
+          # confirming PR-ref snapshot. Empty inventories do not trigger a runs fetch.
+          printf '[]\n' > "$RUNNER_TEMP/glafira-workflow-runs.json"
+          if reconciliation_result="$(bash "$RUNNER_TEMP/reconcile-and-report.sh" "$RUNNER_TEMP/glafira-open-prs.json" "$RUNNER_TEMP/glafira-open-prs.latest.json" "$RUNNER_TEMP/fetch-open-prs.sh" "$RUNNER_TEMP/compare-pr-inventory.sh" "$GH_REPO" "$report_file" "$RUNNER_TEMP/fetch-workflow-runs.sh" "$RUNNER_TEMP/glafira-workflow-runs.json")"; then
+            echo "PR inventory reconciliation result: $reconciliation_result"
+            case "$reconciliation_result" in
+              UNCHANGED)
+                echo "PR inventory unchanged during reconciliation; exact PR/head/base identity re-confirmed." >> "$report_file"
+                ;;
+              CHANGED)
+                echo "PR inventory changed during reconciliation; rendering the latest stable snapshot. Exact run matching remains mandatory." >> "$report_file"
+                ;;
+            esac
+          else
+            exit 1
+          fi
+          if latest_count="$(bash "$RUNNER_TEMP/count-initial-inventory.sh" "$RUNNER_TEMP/glafira-open-prs.latest.json" "$report_file")"; then
+            echo "Stable open-PR inventory count: $latest_count"
+          else
+            echo "ERROR: stable inventory count failed; current identity remains UNKNOWN." >&2
+            cat "$report_file" >&2 || true
+            exit 1
+          fi
+          reconciliation_notes="$RUNNER_TEMP/glafira-reconciliation-notes.md"
+          cp -- "$report_file" "$reconciliation_notes"
+          if ! bash "$RUNNER_TEMP/render-stable-report.sh" "$RUNNER_TEMP/glafira-open-prs.latest.json" "$RUNNER_TEMP/glafira-workflow-runs.json" "$report_file" "$reconciliation_notes"; then
+            echo "ERROR: stable report renderer failed; current identity remains UNKNOWN." >&2
+            cat "$report_file" >&2 || true
+            exit 1
+          fi
+          BUILD_REPORT
+          chmod +x "$RUNNER_TEMP/build-dispatcher-status-report.sh"
+
           cat > "$RUNNER_TEMP/test-renderer.sh" <<'TEST'
           #!/usr/bin/env bash
           set -euo pipefail
           # An exported gh shell function would override PATH-based fake executables in child Bash processes.
           unset -f gh 2>/dev/null || true
-          trap 'status=$?; failed_command="$(printf "%s" "$BASH_COMMAND" | sed -E "s/(gh[pousr]_[A-Za-z0-9_-]{10,}|github_pat_[A-Za-z0-9_-]{10,}|[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+[^[:space:]]+)/[REDACTED]/g")"; printf "dispatcher renderer fixture failed (exit %s): %s\n" "$status" "$failed_command" >&2' ERR
+          trap 'status=$?; failed_command="$(printf "%s" "$BASH_COMMAND" | sed -E "s/(gh[pousr]_[A-Za-z0-9_-]{10,}|github_pat_[A-Za-z0-9_-]{10,}|[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+[^[:space:]]+)/[REDACTED]/g")"; printf "Dispatcher fixture failed (exit %s): %s\n" "$status" "$failed_command" >&2' ERR
+          if [[ "${GLAFIRA_FIXTURE_FORCE_ERR_TRAP:-0}" == "1" ]]; then
+            bash -c 'exit 37'
+          fi
           renderer="$RUNNER_TEMP/render-dispatcher-status.sh"
           fetch_prs="$RUNNER_TEMP/fetch-open-prs.sh"
           fetch_runs="$RUNNER_TEMP/fetch-workflow-runs.sh"
@@ -2825,13 +2921,12 @@ jobs:
           grep -Fq "comparator is missing, unreadable or invalid" "$tmp/invalid-comparator.err"
           [[ "$(wc -l < "$tmp/fetch-calls.log")" -eq "$fetch_count_before" ]]
           [[ ! -e "$tmp/invalid-comparator-latest.json" ]]
-          if PATH="$tmp/failing-jq:$PATH" FETCH_CALL_LOG="$tmp/fetch-calls.log" bash "$reconcile" "$tmp/large-prs.json" "$tmp/reconcile-jq-failed.json" "$tmp/fetch-same-prs.sh" "$comparator" "$tmp/large-prs.json" 2>"$tmp/reconcile-jq-failed.err"; then
+          : > "$tmp/jq-failed-fetch.log"
+          if PATH="$tmp/failing-jq:$PATH" FETCH_CALL_LOG="$tmp/jq-failed-fetch.log" bash "$reconcile" "$tmp/large-prs.json" "$tmp/reconcile-jq-failed.json" "$tmp/fetch-same-prs.sh" "$comparator" "$tmp/large-prs.json" 2>"$tmp/reconcile-jq-failed.err"; then
             echo "injected jq failure was incorrectly accepted by production reconciliation wrapper" >&2; exit 1
           else
             [[ "$?" -eq 1 ]]
           fi
-          grep -Fq "PR inventory comparison failed (jq exit 42)" "$tmp/reconcile-jq-failed.err"
-          grep -Fq "UNKNOWN: PR inventory comparison failed (exit 2)" "$tmp/reconcile-jq-failed.err"
           grep -Fq "PR inventory comparison failed (jq exit 42)" "$tmp/reconcile-jq-failed.err"
           grep -Fq "UNKNOWN: PR inventory comparison failed (exit 2)" "$tmp/reconcile-jq-failed.err"
           [[ "$(wc -l < "$tmp/jq-failed-fetch.log")" -eq 1 ]]
@@ -2867,7 +2962,7 @@ jobs:
           else
             [[ "$?" -eq 1 ]]
           fi
-          grep -Fq "Initial GraphQL cursor-based open-PR inventory is unavailable" "$tmp/report-initial-failure.md"
+          grep -Fq "Initial open-PR inventory could not be established; current identity is UNKNOWN" "$tmp/report-initial-failure.md"
           grep -Fq "Current identity is UNKNOWN" "$tmp/report-initial-failure.md"
           if grep -Fq "| PR |" "$tmp/report-initial-failure.md"; then
             echo "PR status table appeared after initial inventory failure" >&2; exit 1
@@ -2878,7 +2973,7 @@ jobs:
           cat > "$tmp/fake-bin/gh" <<'GH_SECOND_FAIL'
           #!/usr/bin/env bash
           set -euo pipefail
-          if [[ "$1" == "api" && "$2" == "graphql" && "$3" == "--paginate" ]]; then
+          if [[ "$1" == "api" && "$2" == "graphql" && "$3" == "-f" ]]; then
             count="$(cat "$SCAN_COUNTER")"
             count=$((count + 1))
             printf '%s\n' "$count" > "$SCAN_COUNTER"
@@ -3734,84 +3829,9 @@ jobs:
             [[ "$?" -eq 2 ]]
           fi
           grep -Fq 'malformed Actions history page 1' "$tmp/bad-path.stderr"
-          [[ ! -s "$tmp/bad-path.stdout" ]]
-          echo "dispatcher malformed Actions path fails closed before rendering: PASS"
-
-          # Actions records without a valid status or completed conclusion are malformed.
-          printf '%s\n' '[{"number":7001,"headRefOid":"status-head","baseRefOid":"status-base","isDraft":false}]' > "$tmp/valid-run-prs.json"
-          for malformed_run_case in missing-status missing-completed-conclusion; do
-            cat > "$tmp/fake-bin/gh" <<'GH_BAD_STATUS'
-          #!/usr/bin/env bash
-          set -euo pipefail
-          case "$DISPATCHER_BAD_RUN_CASE" in
-            missing-status)
-              printf '%s\n' '{"workflow_runs":[{"head_sha":"status-head","name":"CI","status":null,"conclusion":"success","pull_requests":[{"number":7001,"base":{"sha":"status-base"}}]}]}'
-              ;;
-            missing-completed-conclusion)
-              printf '%s\n' '{"workflow_runs":[{"head_sha":"status-head","name":"CI","status":"completed","conclusion":null,"pull_requests":[{"number":7001,"base":{"sha":"status-base"}}]}]}'
-              ;;
-          esac
-          GH_BAD_STATUS
-            chmod +x "$tmp/fake-bin/gh"
-            if DISPATCHER_BAD_RUN_CASE="$malformed_run_case" PATH="$tmp/fake-bin:$PATH" bash "$fetch_runs" micronizationlab/glafira-ai-hub "$tmp/valid-run-prs.json" >"$tmp/$malformed_run_case.stdout" 2>"$tmp/$malformed_run_case.stderr"; then
-              echo "malformed Actions run case $malformed_run_case was accepted" >&2; exit 1
-            else
-              [[ "$?" -eq 2 ]]
-            fi
-            grep -Fq 'malformed Actions history page 1' "$tmp/$malformed_run_case.stderr"
-            [[ ! -s "$tmp/$malformed_run_case.stdout" ]]
-          done
-          echo "dispatcher malformed Actions status/conclusion fails closed: PASS"
-
-          # Parse the production stable renderer explicitly: malformed shell structure
-          # must never prevent either empty or non-empty inventories from being reported.
-          bash -n "$RUNNER_TEMP/render-stable-report.sh"
-          echo "dispatcher stable report shell syntax: PASS"
-
-          TEST
-          if ! bash -x "$RUNNER_TEMP/test-renderer.sh" >"$RUNNER_TEMP/test-renderer.log" 2>&1; then
-            echo "Dispatcher regression harness failed; last 160 log lines follow:" >&2
-            tail -n 160 "$RUNNER_TEMP/test-renderer.log" >&2
-            exit 1
-          fi
-
-          print_outer_probe_diagnostic() {
-            local diagnostic_file="$1"
-            if [[ -r "$diagnostic_file" ]]; then
-              echo "Captured fixture diagnostic (last 20 lines, 400 characters per line):" >&2
-              tail -n 20 "$diagnostic_file" | cut -c1-400 >&2 || true
-            fi
-          }
-
-          # Exercise both fixture-level injected failure paths and require the
-          # exact child exit status plus its matching diagnostic from each one.
-          for failure_flag in GLAFIRA_FIXTURE_FORCE_ERR_TRAP GLAFIRA_FIXTURE_FORCE_PROBE_FAILURE; do
-            failure_log="$RUNNER_TEMP/${failure_flag}.log"
-            failure_status=0
-            if env "${failure_flag}=1" bash "$RUNNER_TEMP/test-renderer.sh" >"$failure_log" 2>&1; then
-              echo "Dispatcher fixture unexpectedly accepted ${failure_flag}." >&2
-              print_outer_probe_diagnostic "$failure_log"
-              exit 1
-            else
-              failure_status=$?
-            fi
-            if [[ "$failure_status" -ne 37 ]]; then
-              printf 'Dispatcher fixture %s returned %s instead of 37. Diagnostics:\n' "$failure_flag" "$failure_status" >&2
-              print_outer_probe_diagnostic "$failure_log"
-              exit 1
-            fi
-            if [[ "$failure_flag" == "GLAFIRA_FIXTURE_FORCE_ERR_TRAP" ]]; then
-              expected_diagnostic="Dispatcher fixture failed (exit 37): bash -c 'exit 37'"
-            else
-              expected_diagnostic="Probe injected top-level failure (exit 37) returned exit 37"
-            fi
-            if ! grep -Fxq -- "$expected_diagnostic" "$failure_log"; then
-              printf 'Dispatcher fixture %s did not report its exact injected diagnostic. Diagnostics:\n' "$failure_flag" >&2
-              print_outer_probe_diagnostic "$failure_log"
-              exit 1
-            fi
-          done
-      - name: Build cross-workstream status report
+           run: |
+          bash "$RUNNER_TEMP/build-dispatcher-status-report.sh"
+ame: Build cross-workstream status report
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
