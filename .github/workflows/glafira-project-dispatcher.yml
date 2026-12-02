@@ -132,7 +132,7 @@ jobs:
                 ] | sort_by(.createdAt // "") | reverse | group_by(.workflowName // .name // "unknown") | map(.[0])
               ' <<< "$runs")"
               if [[ "$(jq 'length' <<< "$matching")" -eq 0 ]]; then
-                ci="NO MATCHING RUN FOR EXACT PR/HEAD/BASE"
+                ci="NO MATCHING RUN FOR EXACT PR/HEAD/BASE IN NEWEST 1,000 ACTIONS RUNS"
               else
                 ci="$(jq -r 'map((.workflowName // .name // "workflow") + ": " + (if .status == "queued" then "QUEUED" elif .status == "in_progress" then "IN_PROGRESS" elif .status == "completed" then ("COMPLETED/" + (.conclusion // "UNKNOWN")) else "UNKNOWN/" + (.status // "missing") end) + " ([run](\(.url // "")))") | join("<br>")' <<< "$matching")"
               fi
@@ -1110,7 +1110,7 @@ printf '%s\n' "$normalized_pr" >> "$normalized_prs_file"
 
           row553="$(grep -F '| [#553]' <<< "$output")"
           [[ "$row553" == *'Android CI: COMPLETED/success ([run](https://example.test/run/android-new))'* && "$row553" != *'android-old'* && "$row553" != *'wrong-base'* ]]
-          grep -q 'NO MATCHING RUN FOR EXACT PR/HEAD/BASE' <<< "$(grep -F '| [#554]' <<< "$output")"
+          grep -q 'NO MATCHING RUN FOR EXACT PR/HEAD/BASE IN NEWEST 1,000 ACTIONS RUNS' <<< "$(grep -F '| [#554]' <<< "$output")"
           row555="$(grep -F '| [#555]' <<< "$output")"
           [[ "$row555" == *'<code>required   injected next: COMPLETED/SUCCESS</code><br><code>build+linux: COMPLETED/SUCCESS</code><br><code>build=linux: COMPLETED/FAILURE</code>'* ]]
           if [[ "$row555" == *"evil.test"* || "$row555" == *"check-destination"* ]]; then
@@ -1125,8 +1125,8 @@ printf '%s\n' "$normalized_pr" >> "$normalized_prs_file"
           grep -q 'GLAFIRA Java Format Check: COMPLETED/failure' <<< "$row562"
           grep -q 'Security Scan: COMPLETED/success' <<< "$row562"
           ! grep -q 'metadata-skipped' <<< "$row562"
-          grep -q 'NO MATCHING RUN FOR EXACT PR/HEAD/BASE' <<< "$(grep -F '| [#563]' <<< "$output")"
-          grep -q 'NO MATCHING RUN FOR EXACT PR/HEAD/BASE' <<< "$(grep -F '| [#564]' <<< "$output")"
+          grep -q 'NO MATCHING RUN FOR EXACT PR/HEAD/BASE IN NEWEST 1,000 ACTIONS RUNS' <<< "$(grep -F '| [#563]' <<< "$output")"
+          grep -q 'NO MATCHING RUN FOR EXACT PR/HEAD/BASE IN NEWEST 1,000 ACTIONS RUNS' <<< "$(grep -F '| [#564]' <<< "$output")"
           row565="$(grep -F '| [#565]' <<< "$output")"
           grep -q 'Security Scan: COMPLETED/success' <<< "$row565"
           grep -q 'GLAFIRA Java Format Check: COMPLETED/success' <<< "$(grep -F '| [#566]' <<< "$output")"
