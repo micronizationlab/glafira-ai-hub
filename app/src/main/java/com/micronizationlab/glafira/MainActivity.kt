@@ -786,8 +786,10 @@ fun ChatScreen(
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (error: java.io.IOException) {
-                runCatching {
-                    recordStorageDiagnostic(context.filesDir, "chat_$historyKey.json", "poll_${error.javaClass.simpleName}")
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        recordStorageDiagnostic(context.filesDir, "chat_$historyKey.json", "poll_${error.javaClass.simpleName}")
+                    }
                 }
             }
             delay(1_000)
