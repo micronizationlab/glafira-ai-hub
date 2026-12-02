@@ -71,6 +71,30 @@ jobs:
             echo "pull request input must be a JSON array" >&2
             exit 2
           fi
+          rows_file="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/glafira-render-rows.XXXXXX")" || { echo "cannot create renderer row workspace" >&2; exit 2; }
+          workflow_paths_file="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/glafira-workflow-paths.XXXXXX")" || { rm -f "$rows_file"; echo "cannot create workflow path index workspace" >&2; exit 2; }
+          workflow_paths_error_file="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/glafira-workflow-paths-error.XXXXXX")" || { rm -f "$rows_file" "$workflow_paths_file"; echo "cannot create workflow path diagnostic workspace" >&2; exit 2; }
+          trap 'rm -f "$rows_file" "$workflow_paths_file" "$workflow_paths_error_file"' EXIT
+          if ! jq -c '.[]' <<< "$prs" > "$rows_file"; then
+            echo "cannot materialize validated PR rows" >&2
+            exit 2
+          fi
+          # Build the history-wide workflow path index once per report and keep it
+          # in a file so a large Actions history never becomes one jq argv argument.
+          if workflow_runs_type="$(jq -r 'type' 2>"$workflow_paths_error_file" <<< "$runs")"; then
+            if [[ "$workflow_runs_type" == "array" ]]; then
+              if ! jq -c '[.[] | select((.workflowId // "") != "" and ((.workflowPath // "") | type) == "string" and (.workflowPath // "") != "")] | map({key: (.workflowId | tostring), value: (.workflowPath | sub("@refs/.*$"; ""))}) | from_entries' <<< "$runs" > "$workflow_paths_file"; then
+                echo "cannot build workflow path index" >&2
+                exit 2
+              fi
+            else
+              printf '{}\n' > "$workflow_paths_file" || { echo "cannot stage empty workflow path index" >&2; exit 2; }
+            fi
+          else
+            workflow_paths_status=$?
+            echo "cannot validate Actions history for workflow path indexing (jq exit $workflow_paths_status)" >&2
+            exit 2
+          fi
           if ! jq -s -e 'length == 1 and (.[0] | type == "array" and all(.[]; type == "object" and (.number | type == "number" and . > 0 and . == floor) and (.headRefOid | type == "string" and length > 0) and (.baseRefOid | type == "string" and length > 0) and ((.baseRefName // "") | tostring | length > 0)))' "$prs_file" >/dev/null 2>&1; then
             echo "pull request inventory contains invalid PR identity fields" >&2
             exit 2
@@ -168,6 +192,16 @@ jobs:
           #!/usr/bin/env bash
           set -euo pipefail
           repo="$1"
+          gh_bin="${GLAFIRA_GH_BIN:-gh}"
+          redact_diagnostic() {
+            local source="$1"
+            local limit="${2:-512}"
+            # Read a bounded prefix, redact even truncated credential values, then cap output.
+            head -c 8192 "$source" 2>/dev/null |
+              tr '\n' ' ' |
+              sed -E 's/(gh[pousr]_[A-Za-z0-9_-]*|github_pat_[A-Za-z0-9_-]*|[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+[^[:space:]]*)/[REDACTED]/g' |
+              cut -c1-"$limit" || true
+          }
           # One bounded GraphQL request only. If more than 100 open PRs exist,
           # fall back to REST pagination rather than letting gh --paginate follow
           # an untrusted/repeated endCursor indefinitely.
@@ -356,6 +390,7 @@ jobs:
               ]
           ' <<< "$rest_pages"
           FETCH
+
           cat > "$RUNNER_TEMP/fetch-workflow-runs.sh" <<'RUNS'
           #!/usr/bin/env bash
           set -euo pipefail
@@ -753,6 +788,12 @@ jobs:
             echo "UNKNOWN: previous PR inventory snapshot is missing or unreadable: $previous_file" >&2
             exit 1
           fi
+          [[ -f "$latest_tmp" && ! -L "$latest_tmp" ]] ||
+            { echo "UNKNOWN: second PR snapshot staging output is not a regular file." >&2; exit 1; }
+          mv -nT -- "$latest_tmp" "$latest_file_name" ||
+            { echo "UNKNOWN: could not atomically publish the second PR snapshot." >&2; exit 1; }
+          [[ ! -e "$latest_tmp" && -f "$latest_file_name" && ! -L "$latest_file_name" ]] ||
+            { echo "UNKNOWN: second PR snapshot destination changed during publication." >&2; exit 1; }
           # Preserve the caller's initial snapshot; only the private working copy
           # advances between attempts, so UNKNOWN never mutates the original input.
           cp "$previous_file" "$comparison_file"
@@ -933,6 +974,10 @@ jobs:
           report_staging="$(mktemp "$RUNNER_TEMP/dispatcher-report.XXXXXX")"
           trap 'rm -f "$report_staging"' EXIT
           {
+            if [[ -s "$prefix_file" ]]; then
+              cat "$prefix_file"
+              echo ""
+            fi
             echo "# GLAFIRA Project Dispatcher"
             echo ""
             echo "Generated: $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
@@ -981,6 +1026,9 @@ jobs:
           cat > "$RUNNER_TEMP/test-renderer.sh" <<'TEST'
           #!/usr/bin/env bash
           set -euo pipefail
+          # An exported gh shell function would override PATH-based fake executables in child Bash processes.
+          unset -f gh 2>/dev/null || true
+          trap 'status=$?; failed_command="$(printf "%s" "$BASH_COMMAND" | sed -E "s/(gh[pousr]_[A-Za-z0-9_-]{10,}|github_pat_[A-Za-z0-9_-]{10,}|[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+[^[:space:]]+)/[REDACTED]/g")"; printf "dispatcher renderer fixture failed (exit %s): %s\n" "$status" "$failed_command" >&2' ERR
           renderer="$RUNNER_TEMP/render-dispatcher-status.sh"
           fetch_prs="$RUNNER_TEMP/fetch-open-prs.sh"
           fetch_runs="$RUNNER_TEMP/fetch-workflow-runs.sh"
@@ -1027,6 +1075,17 @@ jobs:
             {"headSha":"sha-meta","workflowName":"Security Scan","displayTitle":"METADATA_ONLY - commit subject","status":"completed","conclusion":"success","createdAt":"2026-11-24T12:09:00Z","url":"https://example.test/run/security-valid","pullRequests":[{"number":562,"base":{"sha":"base-meta-562"}}]},
             {"headSha":"sha-title","workflowName":"Security Scan","displayTitle":"METADATA_ONLY - ordinary commit title","status":"completed","conclusion":"success","createdAt":"2026-11-24T12:10:00Z","url":"https://example.test/run/title-valid","pullRequests":[{"number":565,"base":{"sha":"base-title"}}]},
             {"headSha":"sha-meta-rollup","workflowName":"GLAFIRA Java Format Check","displayTitle":"VALIDATION - Java format","status":"completed","conclusion":"success","createdAt":"2026-11-24T12:11:00Z","url":"https://example.test/run/format-rollup-fallback","pullRequests":[{"number":566,"base":{"sha":"base-meta-rollup"}}]},
+            {"headSha":"sha-path","workflowName":"Android CI","workflowPath":".github/workflows/android.yml@refs/heads/main","displayTitle":"older path-only success","status":"completed","conclusion":"success","createdAt":"2026-11-24T12:12:00Z","url":"https://example.test/run/path-old","pullRequests":[{"number":567,"base":{"sha":"base-path"}}]},
+            {"headSha":"sha-path","workflowName":"Android CI","workflowPath":null,"workflowId":77,"displayTitle":"newer ID-only failure","status":"completed","conclusion":"failure","createdAt":"2026-11-24T12:13:00Z","url":"https://example.test/run/path-new","pullRequests":[{"number":567,"base":{"sha":"base-path"}}]},
+            {"headSha":"sha-history","workflowName":"Android CI","workflowPath":".github/workflows/android.yml@refs/heads/main","workflowId":77,"displayTitle":"history record maps workflow ID to path","status":"completed","conclusion":"success","createdAt":"2026-11-24T12:18:00Z","url":"https://example.test/run/path-history","pullRequests":[]},
+            {"headSha":"sha-distinct","workflowName":"Shared CI","workflowPath":".github/workflows/alpha.yml@refs/heads/main","workflowId":81,"status":"completed","conclusion":"success","createdAt":"2026-11-24T12:14:00Z","url":"https://example.test/run/alpha","pullRequests":[{"number":568,"base":{"sha":"base-distinct"}}]},
+            {"headSha":"sha-distinct","workflowName":"Shared CI","workflowPath":".github/workflows/beta.yml@refs/heads/main","workflowId":82,"status":"completed","conclusion":"failure","createdAt":"2026-11-24T12:15:00Z","url":"https://example.test/run/beta","pullRequests":[{"number":568,"base":{"sha":"base-distinct"}}]},
+            {"headSha":"sha-no-id","workflowName":"Renamed Workflow","workflowPath":".github/workflows/shared.yml@refs/heads/main","status":"completed","conclusion":"success","createdAt":"2026-11-24T12:16:00Z","url":"https://example.test/run/no-id-old","pullRequests":[{"number":569,"base":{"sha":"base-no-id"}}]},
+            {"headSha":"sha-no-id","workflowName":"New Display Name","workflowPath":".github/workflows/shared.yml@refs/pull/569/merge","status":"completed","conclusion":"failure","createdAt":"2026-11-24T12:17:00Z","url":"https://example.test/run/no-id-new","pullRequests":[{"number":569,"base":{"sha":"base-no-id"}}]},
+            {"headSha":"sha-mixed-id","workflowName":"Shared Workflow","workflowPath":".github/workflows/mixed.yml@refs/heads/main","status":"completed","conclusion":"success","createdAt":"2026-11-24T12:18:00Z","url":"https://example.test/run/mixed-old","pullRequests":[{"number":570,"base":{"sha":"base-mixed-id"}}]},
+            {"headSha":"sha-mixed-id","workflowName":"Shared Workflow","workflowPath":".github/workflows/mixed.yml@refs/pull/570/merge","workflowId":91,"status":"completed","conclusion":"failure","createdAt":"2026-11-24T12:19:00Z","url":"https://example.test/run/mixed-new","pullRequests":[{"number":570,"base":{"sha":"base-mixed-id"}}]},
+            {"headSha":"sha-at-sign","workflowName":"Shared CI","workflowPath":".github/workflows/check@linux.yml@refs/heads/main","workflowId":92,"status":"completed","conclusion":"success","createdAt":"2026-11-24T12:20:00Z","url":"https://example.test/run/check-linux","pullRequests":[{"number":571,"base":{"sha":"base-at-sign"}}]},
+            {"headSha":"sha-at-sign","workflowName":"Shared CI","workflowPath":".github/workflows/check@windows.yml@refs/heads/main","workflowId":93,"status":"completed","conclusion":"failure","createdAt":"2026-11-24T12:21:00Z","url":"https://example.test/run/check-windows","pullRequests":[{"number":571,"base":{"sha":"base-at-sign"}}]},
             {"headSha":"sha-pipe","workflowName":"Windows | Agent CI","displayTitle":"Windows CI","status":"completed","conclusion":"success","createdAt":"2026-11-24T12:12:00Z","url":"https://example.test/run/pipe","pullRequests":[{"number":567,"base":{"sha":"base-pipe"}}]},
             {"headSha":"sha-bad-title","workflowName":"GLAFIRA Java Format Check","displayTitle":42,"status":"completed","conclusion":"success","createdAt":"2026-11-24T12:13:00Z","url":"https://example.test/run/bad-title","pullRequests":[{"number":568,"base":{"sha":"base-bad-title"}}]},
             {"headSha":"sha-bad-title","workflowName":"GLAFIRA Java Format Check","displayTitle":"VALIDATION - Java format","status":"completed","conclusion":"failure","createdAt":"2026-11-24T12:12:00Z","url":"https://example.test/run/format-older-failure","pullRequests":[{"number":568,"base":{"sha":"base-bad-title"}}]},
@@ -1120,10 +1179,16 @@ jobs:
           cat > "$tmp/fake-bin/gh" <<'GH'
           #!/usr/bin/env bash
           set -euo pipefail
-          if [[ "$1" == "api" && "$2" == "graphql" ]]; then
+          if [[ "$1" == "api" && "$2" == "graphql" && "$3" == "--paginate" ]]; then
+            [[ "$4" == "-f" && "$5" == query=* ]] || exit 90
+            [[ "$5" == *"pageInfo"* && "$5" == *"endCursor"* ]] || exit 91
             cat <<'JSON'
           {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":1,"state":"OPEN","title":"one","headRefName":"a","baseRefName":"main","headRefOid":"h1","baseRefOid":"b1","isDraft":false,"url":"https://example.test/1","statusCheckRollup":{"contexts":{"nodes":[{"__typename":"CheckRun","name":"Android CI","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check"}]}}},{"number":2,"state":"OPEN","title":"two","headRefName":"b","baseRefName":"feature/root","headRefOid":"h2","baseRefOid":"b2","isDraft":true,"url":"https://example.test/2","statusCheckRollup":{"contexts":{"nodes":[{"__typename":"CheckRun","name":"Windows CI","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check-2"}]}}}]}}}}
           JSON
+            exit 0
+          elif [[ "$1" == "api" && "$2" == "graphql" && "$3" == "-f" ]]; then
+            [[ "$4" == query=* ]] || exit 92
+            printf '%s\n' '{"data":{"repository":{"pullRequests":{"totalCount":2,"nodes":[{"number":1}]}}}}'
             exit 0
           fi
           exit 2
@@ -1132,7 +1197,7 @@ jobs:
           gql_prs="$(PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub)"
           jq -e 'length == 2 and .[0].baseRefOid == "b1" and .[0].baseRefName == "main" and .[1].baseRefName == "feature/root" and all(.[]; .statusCheckRollup == []) and .[0].isDraft == false and .[1].isDraft == true' <<< "$gql_prs" >/dev/null
 
-          # REST fallback also paginates the open PR inventory.
+          # A later-page GraphQL failure must discard partial stdout and never call REST.
           cat > "$tmp/fake-bin/gh" <<'GH'
           #!/usr/bin/env bash
           set -euo pipefail
@@ -1141,7 +1206,8 @@ jobs:
             printf '%s\n' '[[{"number":1,"state":"open","title":"one","head":{"ref":"a","sha":"h1"},"base":{"ref":"main","sha":"b1"},"draft":false,"html_url":"https://example.test/1"}],[{"number":2,"state":"open","title":"two","head":{"ref":"b","sha":"h2"},"base":{"ref":"feature/root","sha":"b2"},"draft":true,"html_url":"https://example.test/2"}]]'
             exit 0
           fi
-          exit 2
+          echo unexpected-rest >> "$CALL_LOG"
+          exit 99
           GH
           chmod +x "$tmp/fake-bin/gh"
           rest_prs="$(PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub)"
@@ -1551,6 +1617,54 @@ jobs:
           else
             [[ "$?" -eq 1 ]]
           fi
+          jq '.[4999].number = 6000' "$tmp/large-prs.json" > "$tmp/large-prs-number-delta.json"
+          if bash "$comparator" "$tmp/large-prs.json" "$tmp/large-prs-number-delta.json"; then
+            echo "changed PR number was incorrectly ignored" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          printf '{' > "$tmp/malformed-prs.json"
+          if bash "$comparator" "$tmp/malformed-prs.json" "$tmp/large-prs.json"; then
+            echo "malformed JSON was incorrectly accepted" >&2; exit 1
+          else
+            [[ "$?" -eq 2 ]]
+          fi
+          printf '%s\n' '[{"number":1,"headRefOid":"head"}]' > "$tmp/missing-identity-prs.json"
+          if bash "$comparator" "$tmp/missing-identity-prs.json" "$tmp/large-prs.json"; then
+            echo "incomplete PR identity was incorrectly accepted" >&2; exit 1
+          else
+            [[ "$?" -eq 2 ]]
+          fi
+          printf '%s\n' '[{"number":1,"headRefOid":"head"}]' > "$tmp/missing-latest-identity-prs.json"
+          if bash "$comparator" "$tmp/large-prs.json" "$tmp/missing-latest-identity-prs.json"; then
+            echo "incomplete latest PR identity was incorrectly accepted" >&2; exit 1
+          else
+            [[ "$?" -eq 2 ]]
+          fi
+          if bash "$comparator" - "$tmp/large-prs.json"; then
+            echo "stdin marker was incorrectly accepted as a snapshot path" >&2; exit 1
+          else
+            [[ "$?" -eq 2 ]]
+          fi
+          mkdir -p "$tmp/recording-jq"
+          cat > "$tmp/recording-jq/jq" <<'JQ_RECORD'
+          #!/usr/bin/env bash
+          echo invoked >> "$JQ_CALL_LOG"
+          exit 99
+          JQ_RECORD
+          chmod +x "$tmp/recording-jq/jq"
+          : > "$tmp/stdin-guard-jq.calls"
+          if printf '%s\n' '[]' | JQ_CALL_LOG="$tmp/stdin-guard-jq.calls" PATH="$tmp/recording-jq:$PATH" bash "$comparator" - "$tmp/large-prs.json"; then
+            echo "previous stdin marker passed the valid-stdin guard" >&2; exit 1
+          else
+            [[ "$?" -eq 2 ]]
+          fi
+          if printf '%s\n' '[]' | JQ_CALL_LOG="$tmp/stdin-guard-jq.calls" PATH="$tmp/recording-jq:$PATH" bash "$comparator" "$tmp/large-prs.json" -; then
+            echo "latest stdin marker passed the valid-stdin guard" >&2; exit 1
+          else
+            [[ "$?" -eq 2 ]]
+          fi
+          [[ ! -s "$tmp/stdin-guard-jq.calls" ]]
           jq '. + [{number: 5001, headRefName: "feature/new", baseRefName: "main", headRefOid: "head-new", baseRefOid: "base", isDraft: false}]' "$tmp/large-prs.json" > "$tmp/large-prs-added.json"
           if bash "$comparator" "$tmp/large-prs.json" "$tmp/large-prs-added.json"; then
             echo "added PR was incorrectly ignored" >&2; exit 1
@@ -1671,26 +1785,281 @@ jobs:
           rm -rf "$unprivileged_tmp"
           cat > "$tmp/fetch-same-prs.sh" <<'FETCH_SAME'
           #!/usr/bin/env bash
+          set -euo pipefail
+          if [[ -n "${FETCH_CALL_LOG:-}" ]]; then printf '%s\n' "$1" >> "$FETCH_CALL_LOG"; fi
           cat "$1"
           FETCH_SAME
           cat > "$tmp/fetch-failed-prs.sh" <<'FETCH_FAIL'
           #!/usr/bin/env bash
+          set -euo pipefail
           exit 23
           FETCH_FAIL
           chmod +x "$tmp/fetch-same-prs.sh" "$tmp/fetch-failed-prs.sh"
-          reconcile_result="$(bash "$reconcile" "$tmp/large-prs.json" "$tmp/reconcile-latest.json" "$tmp/fetch-same-prs.sh" "$comparator" "$tmp/large-prs.json")"
+          : > "$tmp/fetch-calls.log"
+          reconcile_result="$(FETCH_CALL_LOG="$tmp/fetch-calls.log" bash "$reconcile" "$tmp/large-prs.json" "$tmp/reconcile-latest.json" "$tmp/fetch-same-prs.sh" "$comparator" "$tmp/large-prs.json")"
           [[ "$reconcile_result" == "UNCHANGED" ]]
-          if bash "$reconcile" "$tmp/large-prs.json" "$tmp/reconcile-fetch-failed.json" "$tmp/fetch-failed-prs.sh" "$comparator" unused; then
+          dash_dir="$tmp/dash-destination"
+          mkdir -p "$dash_dir"
+          dash_result="$(bash "$reconcile" "$tmp/large-prs.json" "$dash_dir/-" "$tmp/fetch-same-prs.sh" "$comparator" "$tmp/large-prs.json")"
+          [[ "$dash_result" == "UNCHANGED" && -f "$dash_dir/-" ]]
+          symlink_target="$tmp/symlink-target"
+          mkdir -p "$symlink_target/subdir"
+          ln -s "$symlink_target/subdir" "$tmp/symlink-parent"
+          symlink_result="$(bash "$reconcile" "$tmp/large-prs.json" "$tmp/symlink-parent/../physical-snapshot.json" "$tmp/fetch-same-prs.sh" "$comparator" "$tmp/large-prs.json")"
+          [[ "$symlink_result" == "UNCHANGED" && -f "$symlink_target/physical-snapshot.json" && ! -e "$tmp/physical-snapshot.json" ]]
+          mkdir -p "$tmp/reconcile-dash-cwd"
+          cp "$tmp/large-prs.json" "$tmp/reconcile-dash-cwd/-"
+          fetch_count_before="$(wc -l < "$tmp/fetch-calls.log")"
+          if (cd "$tmp/reconcile-dash-cwd" && bash "$reconcile" - "$tmp/reconcile-dash-latest.json" "$tmp/fetch-same-prs.sh" "$comparator" "$tmp/large-prs.json") 2>"$tmp/reconcile-dash-previous.err"; then
+            echo "previous stdin marker was accepted by reconciliation" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          grep -Fq "previous PR snapshot must be a file path" "$tmp/reconcile-dash-previous.err"
+          [[ "$(wc -l < "$tmp/fetch-calls.log")" -eq "$fetch_count_before" ]]
+          changed_result="$(FETCH_CALL_LOG="$tmp/fetch-calls.log" bash "$reconcile" "$tmp/large-prs.json" "$tmp/reconcile-changed.json" "$tmp/fetch-same-prs.sh" "$comparator" "$tmp/large-prs-head-delta.json")"
+          [[ "$changed_result" == "CHANGED" ]]
+          [[ "$(wc -l < "$tmp/fetch-calls.log")" -eq 2 ]]
+          # A valid near-limit destination basename must not be extended for staging.
+          long_basename="$(printf 'x%.0s' {1..245}).json"
+          long_latest="$tmp/$long_basename"
+          long_result="$(FETCH_CALL_LOG="$tmp/fetch-calls.log" bash "$reconcile" "$tmp/large-prs.json" "$long_latest" "$tmp/fetch-same-prs.sh" "$comparator" "$tmp/large-prs.json")"
+          [[ "$long_result" == "UNCHANGED" && -f "$long_latest" ]]
+          # A destination with a near-PATH_MAX parent is valid even though adding
+          # a staging suffix to that parent would make the staging path too long.
+          deep_dir="$tmp/deep"
+          mkdir -p "$deep_dir"
+          while (( ${#deep_dir} < 4070 )); do
+            remaining=$((4070 - ${#deep_dir} - 1))
+            component_length=$((remaining > 200 ? 200 : remaining))
+            printf -v component '%*s' "$component_length" ''
+            component="${component// /x}"
+            deep_dir="$deep_dir/$component"
+            mkdir -- "$deep_dir"
+          done
+          [[ ${#deep_dir} -eq 4070 ]]
+          deep_latest="$deep_dir/x"
+          [[ ${#deep_latest} -eq 4072 ]]
+          deep_result="$(FETCH_CALL_LOG="$tmp/fetch-calls.log" bash "$reconcile" "$tmp/large-prs.json" "$deep_latest" "$tmp/fetch-same-prs.sh" "$comparator" "$tmp/large-prs.json")"
+          [[ "$deep_result" == "UNCHANGED" && -f "$deep_latest" ]]
+          if bash "$reconcile" "$tmp/large-prs.json" "$tmp/reconcile-fetch-failed.json" "$tmp/fetch-failed-prs.sh" "$comparator" "$tmp/large-prs.json" 2>"$tmp/second-fetch-error.log"; then
             echo "second PR inventory fetch failure was incorrectly accepted" >&2; exit 1
           else
             [[ "$?" -eq 1 ]]
           fi
-          if PATH="$tmp/failing-jq:$PATH" bash "$reconcile" "$tmp/large-prs.json" "$tmp/reconcile-jq-failed.json" "$tmp/fetch-same-prs.sh" "$comparator" "$tmp/large-prs.json"; then
+          grep -Fq "second PR inventory fetch failed" "$tmp/second-fetch-error.log"
+          fetch_count_before="$(wc -l < "$tmp/fetch-calls.log")"
+          if FETCH_CALL_LOG="$tmp/fetch-calls.log" bash "$reconcile" "$tmp/large-prs.json" "$tmp/missing-comparator-latest.json" "$tmp/fetch-same-prs.sh" "$tmp/missing-comparator.sh" "$tmp/large-prs.json" 2>"$tmp/missing-comparator.err"; then
+            echo "missing comparator was incorrectly accepted" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          grep -Fq "comparator is missing, unreadable or invalid" "$tmp/missing-comparator.err"
+          [[ "$(wc -l < "$tmp/fetch-calls.log")" -eq "$fetch_count_before" ]]
+          [[ ! -e "$tmp/missing-comparator-latest.json" ]]
+          printf 'not a valid bash script (\n' > "$tmp/invalid-comparator.sh"
+          fetch_count_before="$(wc -l < "$tmp/fetch-calls.log")"
+          if FETCH_CALL_LOG="$tmp/fetch-calls.log" bash "$reconcile" "$tmp/large-prs.json" "$tmp/invalid-comparator-latest.json" "$tmp/fetch-same-prs.sh" "$tmp/invalid-comparator.sh" "$tmp/large-prs.json" 2>"$tmp/invalid-comparator.err"; then
+            echo "invalid comparator was incorrectly accepted" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          grep -Fq "comparator is missing, unreadable or invalid" "$tmp/invalid-comparator.err"
+          [[ "$(wc -l < "$tmp/fetch-calls.log")" -eq "$fetch_count_before" ]]
+          [[ ! -e "$tmp/invalid-comparator-latest.json" ]]
+          if PATH="$tmp/failing-jq:$PATH" FETCH_CALL_LOG="$tmp/fetch-calls.log" bash "$reconcile" "$tmp/large-prs.json" "$tmp/reconcile-jq-failed.json" "$tmp/fetch-same-prs.sh" "$comparator" "$tmp/large-prs.json" 2>"$tmp/reconcile-jq-failed.err"; then
             echo "injected jq failure was incorrectly accepted by production reconciliation wrapper" >&2; exit 1
           else
             [[ "$?" -eq 1 ]]
           fi
-          echo "dispatcher fail-closed integration: second-fetch and injected-jq failures return non-zero: PASS"
+          grep -Fq "PR inventory comparison failed (jq exit 42)" "$tmp/reconcile-jq-failed.err"
+          grep -Fq "UNKNOWN: PR inventory comparison failed (exit 2)" "$tmp/reconcile-jq-failed.err"
+          if bash "$reconcile" "$tmp/large-prs.json" "$tmp" "$tmp/fetch-same-prs.sh" "$comparator" "$tmp/large-prs.json" 2>"$tmp/local-open-error.log"; then
+            echo "unwritable local snapshot path was incorrectly accepted" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          grep -Fq "cannot create second PR snapshot" "$tmp/local-open-error.log"
+          # Exercise the production report entry point, not only its summary writer.
+          cat > "$tmp/fake-bin/gh" <<'GH_INITIAL_FAIL'
+          #!/usr/bin/env bash
+          echo "injected initial GraphQL inventory failure" >&2
+          exit 31
+          GH_INITIAL_FAIL
+          chmod +x "$tmp/fake-bin/gh"
+          if GH_REPO="micronizationlab/glafira-ai-hub" GITHUB_STEP_SUMMARY="$tmp/report-initial-failure.md" GLAFIRA_GH_BIN="$tmp/fake-bin/gh" env -u 'BASH_FUNC_gh%%' PATH="$tmp/fake-bin:$PATH" bash "$RUNNER_TEMP/build-dispatcher-status-report.sh" 2>"$tmp/report-initial-failure.err"; then
+            echo "production report accepted an unavailable initial inventory" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          grep -Fq "Initial GraphQL cursor-based open-PR inventory is unavailable" "$tmp/report-initial-failure.md"
+          grep -Fq "Current identity is UNKNOWN" "$tmp/report-initial-failure.md"
+          if grep -Fq "| PR |" "$tmp/report-initial-failure.md"; then
+            echo "PR status table appeared after initial inventory failure" >&2; exit 1
+          fi
+
+          # Exercise the actual reconciliation failure path: first inventory succeeds,
+          # the second inventory request fails before a report table can be emitted.
+          cat > "$tmp/fake-bin/gh" <<'GH_SECOND_FAIL'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          if [[ "$1" == "api" && "$2" == "graphql" && "$3" == "--paginate" ]]; then
+            count="$(cat "$SCAN_COUNTER")"
+            count=$((count + 1))
+            printf '%s\n' "$count" > "$SCAN_COUNTER"
+            if [[ "$count" -gt 1 ]]; then
+              echo "injected second inventory failure" >&2
+              exit 32
+            fi
+            cat <<'JSON'
+          {"data":{"repository":{"pullRequests":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":"cursor-terminal"},"nodes":[{"number":1,"title":"one","headRefName":"a","headRefOid":"head-one","baseRefOid":"base-one","isDraft":false,"url":"https://example.test/1","statusCheckRollup":{"contexts":{"nodes":[]}}}]}}}}
+          JSON
+            exit 0
+          elif [[ "$1" == "api" && "$2" == "graphql" && "$3" == "-f" ]]; then
+            printf '%s\n' '{"data":{"repository":{"pullRequests":{"totalCount":1,"nodes":[{"number":1}]}}}}'
+            exit 0
+          fi
+          exit 99
+          GH_SECOND_FAIL
+          chmod +x "$tmp/fake-bin/gh"
+          printf '0\n' > "$tmp/report-second-scan-count"
+          if GH_REPO="micronizationlab/glafira-ai-hub" SCAN_COUNTER="$tmp/report-second-scan-count" GITHUB_STEP_SUMMARY="$tmp/report-second-failure.md" GLAFIRA_GH_BIN="$tmp/fake-bin/gh" env -u 'BASH_FUNC_gh%%' PATH="$tmp/fake-bin:$PATH" bash "$RUNNER_TEMP/build-dispatcher-status-report.sh" 2>"$tmp/report-second-failure.err"; then
+            echo "production report accepted a failed second inventory fetch" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          grep -Fq "Second PR inventory fetch or exact PR/head/base comparison failed" "$tmp/report-second-failure.md"
+          grep -Fq "Current identity is UNKNOWN" "$tmp/report-second-failure.md"
+          grep -Fq "injected second inventory failure" "$tmp/report-second-failure.err"
+          if grep -Fq "| PR |" "$tmp/report-second-failure.md"; then
+            echo "PR status table appeared after reconciliation failure" >&2; exit 1
+          fi
+
+          # A successful Actions-history lookup for head-one must not be attached to
+          # a PR whose head/base changed before the final post-history inventory read.
+          cat > "$tmp/fake-bin/gh" <<'GH_STALE'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          if [[ "$1" == "api" && "$2" == "graphql" && "$3" == "--paginate" ]]; then
+            count="$(cat "$SCAN_COUNTER")"
+            count=$((count + 1))
+            printf '%s\n' "$count" > "$SCAN_COUNTER"
+            if [[ "$count" -lt 3 ]]; then head="head-one"; base="base-one"; else head="new-head-000000"; base="new-base-000000"; fi
+            printf '%s\n' "{\"data\":{\"repository\":{\"pullRequests\":{\"totalCount\":1,\"pageInfo\":{\"hasNextPage\":false,\"endCursor\":\"cursor-terminal\"},\"nodes\":[{\"number\":1,\"title\":\"snapshot-race\",\"headRefName\":\"main\",\"headRefOid\":\"$head\",\"baseRefOid\":\"$base\",\"isDraft\":false,\"url\":\"https://example.test/1\",\"statusCheckRollup\":{\"contexts\":{\"nodes\":[]}}}]}}}}"
+            exit 0
+          elif [[ "$1" == "api" && "$2" == "graphql" && "$3" == "-f" ]]; then
+            printf '%s\n' '{"data":{"repository":{"pullRequests":{"totalCount":1,"nodes":[{"number":1}]}}}}'
+            exit 0
+          elif [[ "$1" == "api" && "$2" == repos/*/actions/runs* ]]; then
+            printf '%s\n' '{"workflow_runs":[{"head_sha":"head-one","name":"Android CI","display_title":"old-head-success","status":"completed","conclusion":"success","created_at":"2026-11-28T12:00:00Z","html_url":"https://example.test/run/old","pull_requests":[{"number":1,"base":{"sha":"base-one"}}]}]}'
+            exit 0
+          fi
+          exit 99
+          GH_STALE
+          chmod +x "$tmp/fake-bin/gh"
+          printf '0\n' > "$tmp/report-stale-scan-count"
+          if GH_REPO="micronizationlab/glafira-ai-hub" SCAN_COUNTER="$tmp/report-stale-scan-count" GITHUB_STEP_SUMMARY="$tmp/report-stale-snapshot.md" GLAFIRA_GH_BIN="$tmp/fake-bin/gh" env -u 'BASH_FUNC_gh%%' PATH="$tmp/fake-bin:$PATH" bash "$RUNNER_TEMP/build-dispatcher-status-report.sh"; then
+            echo "production report accepted a PR identity change during Actions history retrieval" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          grep -Fq "PR identity changed during Actions history retrieval" "$tmp/report-stale-snapshot.md"
+          grep -Fq "Current identity is UNKNOWN" "$tmp/report-stale-snapshot.md"
+          if grep -Fq "| PR |" "$tmp/report-stale-snapshot.md"; then
+            echo "PR status table appeared after stale Actions history" >&2; exit 1
+          fi
+          if grep -Fq "old-head-success" "$tmp/report-stale-snapshot.md"; then
+            echo "stale Actions success was published after PR identity changed" >&2; exit 1
+          fi
+
+          # A usable per-PR check rollup must not be suppressed by an unrelated Actions API outage.
+          cat > "$tmp/fake-bin/gh" <<'GH_ROLLUP'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          if [[ "$1" == "api" && "$2" == "graphql" && "$3" == "--paginate" ]]; then
+            cat <<'JSON'
+          {"data":{"repository":{"pullRequests":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":"cursor-terminal"},"nodes":[{"number":7001,"title":"rollup-only","headRefName":"main","headRefOid":"head-rollup","baseRefOid":"base-rollup","isDraft":false,"url":"https://example.test/7001","headRef":{"target":{"oid":"head-rollup","statusCheckRollup":{"contexts":{"nodes":[{"__typename":"CheckRun","name":"Android CI","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check"}]}}}}}]}}}}
+          JSON
+            exit 0
+          elif [[ "$1" == "api" && "$2" == "graphql" && "$3" == "-f" ]]; then
+            cat <<'JSON'
+          {"data":{"repository":{"pullRequests":{"totalCount":1,"nodes":[{"number":7001}]}}}}
+          JSON
+            exit 0
+          elif [[ "$1" == "api" && "$2" == repos/*/actions/runs* ]]; then
+            echo "unexpected Actions history request for a PR with a usable rollup" >&2
+            echo history >> "$CALL_LOG"
+            exit 31
+          fi
+          exit 99
+          GH_ROLLUP
+          chmod +x "$tmp/fake-bin/gh"
+          : > "$tmp/rollup-history-calls.log"
+          GH_REPO="micronizationlab/glafira-ai-hub" CALL_LOG="$tmp/rollup-history-calls.log" GITHUB_STEP_SUMMARY="$tmp/rollup-only-report.md" GLAFIRA_GH_BIN="$tmp/fake-bin/gh" env -u 'BASH_FUNC_gh%%' PATH="$tmp/fake-bin:$PATH" bash "$RUNNER_TEMP/build-dispatcher-status-report.sh"
+          grep -Fq 'HEAD-ONLY / BASE NOT VERIFIED: Android CI: COMPLETED/SUCCESS' "$tmp/rollup-only-report.md"
+          [[ ! -s "$tmp/rollup-history-calls.log" ]]
+          echo "dispatcher usable-rollup fallback suppression: PASS"
+          # A stable PR with no usable rollup must fail closed if required Actions history is unavailable.
+          cat > "$tmp/fake-bin/gh" <<'GH_HISTORY_FAIL'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          if [[ "$1" == "api" && "$2" == "graphql" && "$3" == "--paginate" ]]; then
+            printf '%s\n' '{"data":{"repository":{"pullRequests":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":"cursor-terminal"},"nodes":[{"number":7002,"title":"history-required","headRefName":"main","headRefOid":"head-history","baseRefOid":"base-history","isDraft":false,"url":"https://example.test/7002","headRef":{"target":{"oid":"head-history","statusCheckRollup":{"contexts":{"nodes":[]}}}}}]}}}}'
+            exit 0
+          elif [[ "$1" == "api" && "$2" == "graphql" && "$3" == "-f" ]]; then
+            printf '%s\n' '{"data":{"repository":{"pullRequests":{"totalCount":1,"nodes":[{"number":7002}]}}}}'
+            exit 0
+          elif [[ "$1" == "api" && "$2" == repos/*/actions/runs* ]]; then
+            echo history >> "$CALL_LOG"
+            echo "injected required Actions history outage" >&2
+            exit 31
+          fi
+          exit 99
+          GH_HISTORY_FAIL
+          chmod +x "$tmp/fake-bin/gh"
+          : > "$tmp/history-required-calls.log"
+          if GH_REPO="micronizationlab/glafira-ai-hub" CALL_LOG="$tmp/history-required-calls.log" GITHUB_STEP_SUMMARY="$tmp/history-required-failure.md" GLAFIRA_GH_BIN="$tmp/fake-bin/gh" env -u 'BASH_FUNC_gh%%' PATH="$tmp/fake-bin:$PATH" bash "$RUNNER_TEMP/build-dispatcher-status-report.sh" 2>"$tmp/history-required-failure.err"; then
+            echo "production report accepted unavailable required Actions history" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          grep -Fq "Actions run inventory fetch failed for PRs without usable check rollups" "$tmp/history-required-failure.md"
+          grep -Fq "Current identity is UNKNOWN" "$tmp/history-required-failure.md"
+          [[ "$(cat "$tmp/history-required-calls.log")" == "history" ]]
+          if grep -Fq "| PR |" "$tmp/history-required-failure.md"; then
+            echo "PR table was published after required Actions history failure" >&2; exit 1
+          fi
+
+          : > "$tmp/dash-comparator-fetch.log"
+          if FETCH_CALL_LOG="$tmp/dash-comparator-fetch.log" bash "$reconcile" "$tmp/large-prs.json" "$tmp/dash-comparator-latest.json" "$tmp/fetch-same-prs.sh" -- "$tmp/large-prs.json" 2>"$tmp/dash-comparator.err"; then
+            echo "option-like comparator path was incorrectly accepted" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          grep -Fq "comparator is missing, unreadable or invalid" "$tmp/dash-comparator.err"
+          [[ ! -s "$tmp/dash-comparator-fetch.log" ]]
+
+          : > "$tmp/stdin-destination-fetch.log"
+          if FETCH_CALL_LOG="$tmp/stdin-destination-fetch.log" bash "$reconcile" "$tmp/large-prs.json" - "$tmp/fetch-same-prs.sh" "$comparator" "$tmp/large-prs.json" 2>"$tmp/stdin-destination.err"; then
+            echo "stdin marker was incorrectly accepted as the output snapshot" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          grep -Fq "destination must be a file path" "$tmp/stdin-destination.err"
+          [[ ! -s "$tmp/stdin-destination-fetch.log" ]]
+
+          mkfifo "$tmp/latest-fifo"
+          : > "$tmp/fifo-destination-fetch.log"
+          if FETCH_CALL_LOG="$tmp/fifo-destination-fetch.log" bash "$reconcile" "$tmp/large-prs.json" "$tmp/latest-fifo" "$tmp/fetch-same-prs.sh" "$comparator" "$tmp/large-prs.json" 2>"$tmp/fifo-destination.err"; then
+            echo "FIFO snapshot destination was incorrectly accepted" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          grep -Fq "destination already exists" "$tmp/fifo-destination.err"
+          [[ ! -s "$tmp/fifo-destination-fetch.log" ]]
+          [[ -p "$tmp/latest-fifo" ]]
+
+          echo "dispatcher fail-closed integration: production initial-fetch and reconciliation failures return UNKNOWN with no table; post-history refresh prevents stale-head success: PASS"
 
           # Initial A plus at most four additional snapshots: short churn A→B→C→C
           # stabilizes as CHANGED; persistent churn A→B→C→D→E remains UNKNOWN.

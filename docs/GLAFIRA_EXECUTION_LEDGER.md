@@ -918,6 +918,7 @@ A subsequent independent review against head `edc6edf4692eda8de2e30db40c5faad24c
 |---|---|---|---|---|---|
 | 0002 | `WBS-2026-11-27-GLAFIRA-S000-W06-READY-RESERVED-002` | READY → RESERVED | 2026-11-27T20:02:26Z | GLAFIRA | PR #788 merged; merge SHA `532c8051b87b13fc994706999d2deec8db9cd2be` |
 | 0003 | `WBS-2026-11-27-GLAFIRA-S000-W06-RESERVED-IN-PROGRESS-003` | RESERVED → IN_PROGRESS | 2026-11-27T20:12:41Z | GLAFIRA | First post-reservation implementation commit on PR #795; exact commit SHA is recorded in the PR's post-commit evidence comment |
+| 0004 | `WBS-2026-11-27-GLAFIRA-S000-W06-IMPLEMENTATION-MERGED-004` | IN_PROGRESS → IN_PROGRESS | 2026-11-27T20:35:00Z | GLAFIRA | PR #795 merged at `fa4dd61c766b57d750bc5f08a10355866a9330c6`; Main tree matches tested head; W06 continues under PR #796 and is not DONE |
 
 
 ### W06 lifecycle event — PR #797 follow-up hardening
