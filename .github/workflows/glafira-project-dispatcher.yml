@@ -478,7 +478,7 @@ jobs:
                   # before arithmetic and cap oversized values without overflowing.
                   retry_after_decimal="$(sed 's/^0*//' <<< "$retry_after")"
                   [[ -n "$retry_after_decimal" ]] || retry_after_decimal=0
-                  if (( \${#retry_after_decimal} > 3 )); then
+                  if (( ${#retry_after_decimal} > 3 )); then
                     wait_seconds=$((max_wait_seconds + 1))
                   else
                     wait_seconds=$((10#$retry_after_decimal))
@@ -490,7 +490,7 @@ jobs:
                 elif [[ -n "$reset_epoch" ]]; then
                   reset_decimal="$(sed 's/^0*//' <<< "$reset_epoch")"
                   [[ -n "$reset_decimal" ]] || reset_decimal=0
-                  if [[ ! "$reset_epoch" =~ ^[0-9]+$ ]] || (( \${#reset_decimal} > 10 )); then
+                  if [[ ! "$reset_epoch" =~ ^[0-9]+$ ]] || (( ${#reset_decimal} > 10 )); then
                     echo "ERROR: malformed or out-of-range X-RateLimit-Reset header; refusing a one-second retry." >&2
                     [[ -z "$diagnostic" ]] || echo "$diagnostic" >&2
                     return "$status"
@@ -508,13 +508,13 @@ jobs:
                 fi
                 (( wait_seconds < 1 )) && wait_seconds=1
                 if (( wait_seconds > max_wait_seconds - total_wait_seconds )); then
-                  echo "GitHub Actions API rate-limit retry would exceed the cumulative \${max_wait_seconds}s retry budget after \${total_wait_seconds}s." >&2
+                  echo "GitHub Actions API rate-limit retry would exceed the cumulative ${max_wait_seconds}s retry budget after ${total_wait_seconds}s." >&2
                   [[ -z "$diagnostic" ]] || echo "$diagnostic" >&2
                   return "$status"
                 fi
                 total_wait_seconds=$((total_wait_seconds + wait_seconds))
                 printf '%s' "$total_wait_seconds" > "$retry_budget_file"
-                echo "WARN: GitHub Actions API rate limit; retry $((attempt + 1))/$max_attempts after \${wait_seconds}s (total wait \${total_wait_seconds}s/\${max_wait_seconds}s)." >&2
+                echo "WARN: GitHub Actions API rate limit; retry $((attempt + 1))/$max_attempts after ${wait_seconds}s (total wait ${total_wait_seconds}s/${max_wait_seconds}s)." >&2
                 sleep "$wait_seconds"
                 delay_seconds=$((delay_seconds * 2))
                 attempt=$((attempt + 1))
