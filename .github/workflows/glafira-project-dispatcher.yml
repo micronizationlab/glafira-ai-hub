@@ -525,7 +525,6 @@ jobs:
             ' >/dev/null 2>"$validation_stderr"
           }
           valid_graphql_incomplete_page() {
-            : > "$validation_stderr"
             jq -s -e '
               length == 1
               and all(.[]; (.errors // [] | length) == 0
@@ -549,7 +548,7 @@ jobs:
                 [.[0].data.repository.pullRequests.nodes[].number] as $numbers
                 | ($numbers | length) == ($numbers | unique | length)
               )
-            ' >/dev/null 2>"$validation_stderr"
+            ' >/dev/null 2>>"$validation_stderr"
           }
           graphql_status=0
           pages="$(gh_api_with_rate_limit_retry "$graphql_stderr" --graphql graphql -f query="$query")" || graphql_status=$?
