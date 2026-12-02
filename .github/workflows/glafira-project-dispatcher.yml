@@ -87,9 +87,21 @@ jobs:
           else
             cp "$runs_file" "$normalized_runs"
           fi
+          # Stage the complete render before exposing any bytes to the caller.
+          # A jq or late-read failure must not publish a plausible partial table.
+          rendered_rows_file="$(mktemp "$RUNNER_TEMP/dispatcher-pr-rows-copy.XXXXXX")" || {
+            echo "cannot allocate rendered PR rows file" >&2
+            exit 2
+          }
+          rendered_readback_file="$(mktemp "$RUNNER_TEMP/dispatcher-rendered-readback.XXXXXX")" || {
+            rm -f -- "$rendered_rows_file"
+            echo "cannot allocate rendered PR readback file" >&2
+            exit 2
+          }
+          trap 'rm -f -- "$rendered_rows_file" "$rendered_readback_file"' EXIT
           # Build the exact PR/head/base run index once, then render all PR rows in
           # one jq pass. This avoids rescanning the 1,000-run history for every PR.
-          jq -r -L "$RUNNER_TEMP" --slurpfile runs "$normalized_runs" '
+          if jq -r -L "$RUNNER_TEMP" --slurpfile runs "$normalized_runs" '
             include "dispatcher-run-evidence";
             def clean_title:
               (.title // "") | tostring
@@ -162,7 +174,37 @@ jobs:
                   end
               ]
             | .[]
-          ' "$prs_file"
+          ' "$prs_file" > "$rendered_rows_file"; then
+            :
+          else
+            render_status=$?
+            printf "pull request rows could not be read or formatted completely; refusing partial rendering (exit %s)\n" "$render_status" >&2
+            exit "$render_status"
+          fi
+          expected_rendered_bytes="$(wc -c < "$rendered_rows_file" | tr -d '[:space:]')" || {
+            echo "rendered PR row byte count could not be read" >&2
+            exit 2
+          }
+          if [[ ! "$expected_rendered_bytes" =~ ^[0-9]+$ ]]; then
+            echo "rendered PR row byte count is invalid" >&2
+            exit 2
+          fi
+          if cat "$rendered_rows_file" > "$rendered_readback_file"; then
+            :
+          else
+            render_status=$?
+            printf "pull request rows could not be read or formatted completely; refusing partial rendering (exit %s)\n" "$render_status" >&2
+            exit "$render_status"
+          fi
+          actual_rendered_bytes="$(wc -c < "$rendered_readback_file" | tr -d '[:space:]')" || {
+            echo "rendered PR readback byte count could not be read" >&2
+            exit 2
+          }
+          if [[ ! "$actual_rendered_bytes" =~ ^[0-9]+$ || "$actual_rendered_bytes" -ne "$expected_rendered_bytes" ]]; then
+            echo "rendered PR rows changed during readback; refusing partial rendering" >&2
+            exit 2
+          fi
+          cat "$rendered_readback_file"
           SCRIPT
 
           cat > "$RUNNER_TEMP/publish-dispatcher-status.sh" <<'PUBLISH'
