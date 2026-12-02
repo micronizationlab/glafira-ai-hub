@@ -187,6 +187,7 @@ class GlafiraFileMaintenanceTest {
     @Test
     fun chatStorageQueuePreservesSubmissionOrderAcrossScreenLifetimes() {
         val firstStarted = CountDownLatch(1)
+        val secondStarted = CountDownLatch(1)
         val releaseFirst = CountDownLatch(1)
         val order = java.util.Collections.synchronizedList(mutableListOf<String>())
 
@@ -199,14 +200,66 @@ class GlafiraFileMaintenanceTest {
 
         // A reopened screen submits after the disposed screen's already-queued write.
         val reopenedScreenWrite = ChatStorageQueue.submit {
+            secondStarted.countDown()
             order += "reopened-screen"
         }
 
+        assertFalse("second task must not enter while the first task is blocked", secondStarted.await(100, TimeUnit.MILLISECONDS))
         releaseFirst.countDown()
         oldScreenWrite.get(2, TimeUnit.SECONDS)
         reopenedScreenWrite.get(2, TimeUnit.SECONDS)
+        assertTrue(secondStarted.await(2, TimeUnit.SECONDS))
 
         assertEquals(listOf("old-screen", "reopened-screen"), order.toList())
+    }
+
+    @Test
+    fun chatDraftSaveQueueCoalescesPendingEditsToTheLatestValue() {
+        val firstStarted = CountDownLatch(1)
+        val releaseFirst = CountDownLatch(1)
+        val latestSaved = CountDownLatch(1)
+        val saved = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val key = "draft-coalesce-${System.nanoTime()}"
+
+        ChatDraftSaveQueue.enqueue(key) {
+            firstStarted.countDown()
+            check(releaseFirst.await(2, TimeUnit.SECONDS))
+            saved += "first"
+        }
+        assertTrue(firstStarted.await(2, TimeUnit.SECONDS))
+
+        ChatDraftSaveQueue.enqueue(key) { saved += "intermediate" }
+        ChatDraftSaveQueue.enqueue(key) {
+            saved += "latest"
+            latestSaved.countDown()
+        }
+
+        releaseFirst.countDown()
+        assertTrue(latestSaved.await(2, TimeUnit.SECONDS))
+        assertEquals(listOf("first", "latest"), saved.toList())
+    }
+
+    @Test
+    fun cancellingChatStorageWaiterDoesNotCancelQueuedOperation() = runBlocking {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val completed = CountDownLatch(1)
+        val future = ChatStorageQueue.submit {
+            started.countDown()
+            check(release.await(2, TimeUnit.SECONDS))
+            completed.countDown()
+            true
+        }
+        assertTrue(started.await(2, TimeUnit.SECONDS))
+
+        val waiter = async(kotlinx.coroutines.Dispatchers.IO) { awaitChatStorage(future) }
+        yield()
+        waiter.cancel()
+        runCatching { waiter.await() }
+
+        release.countDown()
+        assertTrue("queued storage action must continue after its screen waiter is cancelled", completed.await(2, TimeUnit.SECONDS))
+        assertTrue(future.get(2, TimeUnit.SECONDS))
     }
 
     @Test
