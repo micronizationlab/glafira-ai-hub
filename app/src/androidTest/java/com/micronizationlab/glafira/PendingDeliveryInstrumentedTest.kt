@@ -178,6 +178,46 @@ class PendingDeliveryInstrumentedTest {
     }
 
     @Test
+    fun existingEmptyJournalDirectoryBlocksBeforeQueueClaim() = runBlocking {
+        val journal = File(noBackup, "glafira-restore-journal").apply { check(mkdir()) }
+        assertTrue(journal.isDirectory)
+        assertTrue(journal.listFiles().isNullOrEmpty())
+        val pending = PendingMessage(
+            projectId = "project-empty-journal",
+            agentName = "ГЛАФИРА",
+            text = "Пустой каталог журнала",
+            time = "12:04"
+        )
+        val store = PendingMessageStore(files).apply { add(pending) }
+        val filesBefore = files.listFiles().orEmpty().associate { it.name to it.readBytes() }
+        var claimCalls = 0
+        var providerCalls = 0
+
+        executePendingMessage(
+            context = context,
+            pending = pending,
+            prompt = "test",
+            networkCheckPassed = true,
+            claimPending = { queue, id ->
+                claimCalls++
+                queue.claim(id)
+            },
+            providerCall = { _, _, _, _, _ ->
+                providerCalls++
+                AiProviderResult.Success("must-not-be-produced")
+            }
+        )
+
+        assertEquals("any existing journal directory blocks before queue claim", 0, claimCalls)
+        assertEquals("provider must not run while a journal directory exists", 0, providerCalls)
+        assertEquals(PendingDeliveryState.QUEUED, store.all().single().state)
+        assertEquals(filesBefore.keys, files.listFiles().orEmpty().map { it.name }.toSet())
+        filesBefore.forEach { (name, bytes) -> assertArrayEquals(bytes, File(files, name).readBytes()) }
+        assertTrue(journal.isDirectory)
+        assertTrue(journal.listFiles().isNullOrEmpty())
+    }
+
+    @Test
     fun ordinaryPendingMarkerBlocksBeforeQueueClaim() = runBlocking {
         val journal = File(noBackup, "glafira-restore-journal").apply { check(mkdir()) }
         File(journal, "restore.pending").writeText("GLAFIRA_RESTORE_PENDING_V1")
