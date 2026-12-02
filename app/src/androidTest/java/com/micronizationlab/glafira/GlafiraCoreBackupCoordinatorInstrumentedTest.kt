@@ -983,8 +983,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 it.fd.sync()
             }
             check(temporary.renameTo(marker)) { "Could not atomically publish fixture key ownership." }
-            // If this fsync fails, retain the complete published marker: the alias is unique
-            // to this run and a later setup can safely reclaim it, even after process death.
+            // If this fsync fails, retain the complete published marker as durable
+            // provenance when possible. It does not authorize deleting a surviving Keystore key.
             syncMarkerDirectory(checkNotNull(marker.parentFile))
         } catch (error: Throwable) {
             if (temporary.exists()) temporary.delete()
