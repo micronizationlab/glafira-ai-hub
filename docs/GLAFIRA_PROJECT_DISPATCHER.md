@@ -25,7 +25,7 @@ The workflow is read-only: it has `contents: read`, `pull-requests: read`, and `
 4. Exclude METADATA_ONLY only for GLAFIRA Java Format Check; similarly named commit titles in other workflows remain valid CI evidence.
 5. Distinguish queued/in-progress from completed success/failure/cancelled.
 6. Rollup checks are head-associated only and must be labelled BASE NOT VERIFIED.
-7. Use GraphQL cursor pagination for open-PR inventory. REST offset fallback is disabled because concurrent closes can shift page boundaries; if GraphQL is unavailable, fail closed. Cap workflow history at the newest 1,000 runs and fetch it only when fallback evidence is needed.
+7. Use GraphQL cursor pagination for open-PR inventory. Every nonterminal page must declare `hasNextPage: true` and a nonempty unique `endCursor`; the terminal page must declare `hasNextPage: false` and retain a nonempty `endCursor` when it contains PR nodes. Validate all page metadata before projecting or publishing rows. REST offset fallback is disabled because concurrent closes can shift page boundaries; if GraphQL is unavailable or pagination metadata is malformed, fail closed. Cap workflow history at the newest 1,000 runs and fetch it only when fallback evidence is needed.
 8. Keep Draft PRs Draft. Human review and integration remain separate decisions.
 9. Never alter branch dependency stacks or merge into main.
 10. Escape contributor-controlled PR titles and branch names before inserting them into Markdown.
