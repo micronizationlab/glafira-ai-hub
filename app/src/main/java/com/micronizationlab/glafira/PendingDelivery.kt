@@ -103,10 +103,10 @@ internal suspend fun executePendingMessage(
     networkCheckPassed: Boolean = false,
     recoveryCheckPassed: Boolean = false
 ) {
-    val store = PendingMessageStore(context.filesDir)
+    var store: PendingMessageStore? = null
     var claimedByThisAttempt: PendingMessage? = null
     try {
-        // Check connectivity before a full filesystem recovery scan for direct/offline dispatch.
+        // Connectivity and restore-recovery guards must run before constructing the queue store.
         if (!networkCheckPassed && !networkAvailableProvider(context)) return
         val recoveryBlocked = if (recoveryCheckPassed) {
             GlafiraBackupRecoveryStatus.hasInterruptedRestoreFast(context)
@@ -114,7 +114,9 @@ internal suspend fun executePendingMessage(
             isPendingDispatchBlocked(context)
         }
         if (recoveryBlocked) return
-        val claimed = claimPending(store, pending.id) ?: return
+        val queueStore = PendingMessageStore(context.filesDir)
+        store = queueStore
+        val claimed = claimPending(queueStore, pending.id) ?: return
         claimedByThisAttempt = claimed
         val history = withContext(Dispatchers.IO) { appendPendingUserMessage(context, claimed) }
         val provider = runCatching { ProviderId.valueOf(claimed.providerId) }.getOrDefault(ProviderId.GIGACHAT)
@@ -123,12 +125,12 @@ internal suspend fun executePendingMessage(
         withContext(NonCancellable + Dispatchers.IO) {
             when (reply) {
                 is AiProviderResult.Success -> {
-                    store.result(claimed.id, reply.text)
+                    queueStore.result(claimed.id, reply.text)
                     deliverSavedResult(context, claimed.copy(state = PendingDeliveryState.RESULT_READY, result = reply.text))
                 }
                 is AiProviderResult.Failure -> {
                     val partial = reply.takeIf { it.error.partialResults.isNotEmpty() }?.userText()
-                    store.failed(
+                    queueStore.failed(
                         claimed.id, partial ?: reply.error.message, reply.error.canRetryAutomatically,
                         reply.error.outcome == AiRequestOutcome.UNKNOWN, reply.error.retryAfterMillis, partial
                     )
@@ -138,7 +140,7 @@ internal suspend fun executePendingMessage(
         }
     } catch (cancelled: CancellationException) {
         withContext(NonCancellable + Dispatchers.IO) {
-            runCatching { markPendingCancellationUncertain(store, claimedByThisAttempt) }
+            runCatching { store?.let { markPendingCancellationUncertain(it, claimedByThisAttempt) } }
         }
         throw cancelled
     } catch (error: Exception) {
@@ -147,15 +149,18 @@ internal suspend fun executePendingMessage(
             // A competing pre-claim failure must not alter another worker's active delivery.
             runCatching {
                 val ownedClaim = claimedByThisAttempt
-                val current = ownedClaim?.let { claim ->
-                    store.all().firstOrNull { it.id == claim.id }
+                val activeStore = store
+                val current = if (activeStore != null) {
+                    ownedClaim?.let { claim -> activeStore.all().firstOrNull { it.id == claim.id } }
+                } else {
+                    null
                 }
-                if (ownedClaim != null &&
+                if (activeStore != null && ownedClaim != null &&
                     current?.state == PendingDeliveryState.IN_FLIGHT &&
                     current.attempts == ownedClaim.attempts &&
                     current.session == ownedClaim.session
                 ) {
-                    store.failed(
+                    activeStore.failed(
                         ownedClaim.id,
                         "Не удалось подтвердить результат. Проверьте запрос перед повтором.",
                         retryable = false,
