@@ -29,8 +29,24 @@
     <Color x:Key="Glafira.Text.Primary.Dark">#FFF1F5F0</Color>
     <Color x:Key="Glafira.Text.Secondary.Light">#FF59645B</Color>
     <Color x:Key="Glafira.Text.Secondary.Dark">#FFB5C0B6</Color>
+    <Color x:Key="Glafira.Text.Disabled.Light">#FF687168</Color>
+    <Color x:Key="Glafira.Text.Disabled.Dark">#FFA0AAA1</Color>
+    <Color x:Key="Glafira.Border.Subtle.Light">#FFDCE4DA</Color>
+    <Color x:Key="Glafira.Border.Subtle.Dark">#FF3A473D</Color>
     <Color x:Key="Glafira.Control.Outline.Light">#FF657365</Color>
     <Color x:Key="Glafira.Control.Outline.Dark">#FF7E8D80</Color>
+    <Color x:Key="Glafira.Control.Disabled.Light">#FF7B857B</Color>
+    <Color x:Key="Glafira.Control.Disabled.Dark">#FF748075</Color>
+
+    <!-- Restrained, component-local gloss -->
+    <Color x:Key="Glafira.Gloss.Surface.Top.Light">#FFFFFFFF</Color>
+    <Color x:Key="Glafira.Gloss.Surface.Top.Dark">#FF29332C</Color>
+    <Color x:Key="Glafira.Gloss.Surface.Bottom.Light">#FFF3F6F0</Color>
+    <Color x:Key="Glafira.Gloss.Surface.Bottom.Dark">#FF202722</Color>
+    <Color x:Key="Glafira.Gloss.TopHighlight.Light">#B8FFFFFF</Color>
+    <Color x:Key="Glafira.Gloss.TopHighlight.Dark">#14F1F5F0</Color>
+    <Color x:Key="Glafira.Gloss.Shadow.Light">#1A182019</Color>
+    <Color x:Key="Glafira.Gloss.Shadow.Dark">#47000000</Color>
     <Color x:Key="Glafira.Focus.Ring.Light">#FF245EAA</Color>
     <Color x:Key="Glafira.Focus.Ring.Dark">#FF8DBDFF</Color>
 
