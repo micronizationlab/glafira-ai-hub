@@ -57,10 +57,16 @@ private fun deliverSavedResult(context: Context, message: PendingMessage) {
 }
 
 /** Cancellation after a remote request starts is ambiguous; keep it quarantined until owner review. */
-internal fun markPendingCancellationUncertain(store: PendingMessageStore, operationId: String) {
-    if (store.all().firstOrNull { it.id == operationId }?.state == PendingDeliveryState.IN_FLIGHT) {
+internal fun markPendingCancellationUncertain(store: PendingMessageStore, claimed: PendingMessage?) {
+    // A pre-claim cancellation must never quarantine another invocation's active delivery.
+    val ownedClaim = claimed ?: return
+    val current = store.all().firstOrNull { it.id == ownedClaim.id } ?: return
+    if (current.state == PendingDeliveryState.IN_FLIGHT &&
+        current.attempts == ownedClaim.attempts &&
+        current.session == ownedClaim.session
+    ) {
         store.failed(
-            operationId,
+            ownedClaim.id,
             "Запрос прерван. Результат у провайдера неизвестен.",
             retryable = false,
             unknown = true
@@ -88,6 +94,7 @@ internal suspend fun executePendingMessage(
     recoveryCheckPassed: Boolean = false
 ) {
     val store = PendingMessageStore(context.filesDir)
+    var claimedByThisAttempt: PendingMessage? = null
     try {
         // Check connectivity before a full filesystem recovery scan for direct/offline dispatch.
         if (!networkCheckPassed && !networkAvailableProvider(context)) return
@@ -98,6 +105,7 @@ internal suspend fun executePendingMessage(
         }
         if (recoveryBlocked) return
         val claimed = claimPending(store, pending.id) ?: return
+        claimedByThisAttempt = claimed
         val history = withContext(Dispatchers.IO) { appendPendingUserMessage(context, claimed) }
         val provider = runCatching { ProviderId.valueOf(claimed.providerId) }.getOrDefault(ProviderId.GIGACHAT)
         val reply = providerCall(context, claimed, provider, history, claimed.systemPrompt ?: prompt)
@@ -120,17 +128,25 @@ internal suspend fun executePendingMessage(
         }
     } catch (cancelled: CancellationException) {
         withContext(NonCancellable + Dispatchers.IO) {
-            runCatching { markPendingCancellationUncertain(store, pending.id) }
+            runCatching { markPendingCancellationUncertain(store, claimedByThisAttempt) }
         }
         throw cancelled
     } catch (error: Exception) {
         withContext(NonCancellable + Dispatchers.IO) {
-            // A bounded-lock failure before claim leaves the item queued; after claim,
-            // preserve the existing unknown-outcome fence instead of replaying blindly.
+            // Only the invocation that acquired this exact claim may quarantine it.
+            // A competing pre-claim failure must not alter another worker's active delivery.
             runCatching {
-                if (store.all().firstOrNull { it.id == pending.id }?.state == PendingDeliveryState.IN_FLIGHT) {
+                val ownedClaim = claimedByThisAttempt
+                val current = ownedClaim?.let { claim ->
+                    store.all().firstOrNull { it.id == claim.id }
+                }
+                if (ownedClaim != null &&
+                    current?.state == PendingDeliveryState.IN_FLIGHT &&
+                    current.attempts == ownedClaim.attempts &&
+                    current.session == ownedClaim.session
+                ) {
                     store.failed(
-                        pending.id,
+                        ownedClaim.id,
                         "Не удалось подтвердить результат. Проверьте запрос перед повтором.",
                         retryable = false,
                         unknown = true
