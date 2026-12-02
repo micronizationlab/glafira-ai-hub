@@ -1073,7 +1073,11 @@ jobs:
                 fi
                 ;;
               *)
-                echo "UNKNOWN: PR inventory comparison failed (exit $comparison_status)." >&2
+                if rm -f -- "$latest_file"; then
+                  echo "UNKNOWN: PR inventory comparison failed (exit $comparison_status); candidate snapshot removed." >&2
+                else
+                  echo "UNKNOWN: PR inventory comparison failed (exit $comparison_status); candidate snapshot removal also failed." >&2
+                fi
                 exit 1
                 ;;
             esac
@@ -1259,6 +1263,34 @@ jobs:
           tmp="$(mktemp -d)"
           trap 'rm -rf "$tmp"' EXIT
 
+          run_probe() {
+            local probe_name="$1"
+            local probe_script="$2"
+            local probe_status=0
+            if bash -e -E -O inherit_errexit -o pipefail -c "$probe_script"; then
+              return 0
+            else
+              probe_status=$?
+            fi
+            printf 'Probe %s (%s) returned exit %s\\n' "$probe_name" "$probe_script" "$probe_status" >&2
+            return "$probe_status"
+          }
+          print_probe_diagnostic() {
+            local diagnostic_file="$1"
+            echo "Captured probe stderr (last 20 lines):" >&2
+            tail -n 20 "$diagnostic_file" >&2 || true
+          }
+          assert_probe_diagnostic() {
+            local diagnostic_file="$1"
+            local expected_line="$2"
+            local matches
+            matches="$(grep -Fxc -- "$expected_line" "$diagnostic_file" || true)"
+            if [[ "$matches" != "1" ]]; then
+              printf 'Expected exactly one diagnostic line, found %s: %s\\n' "$matches" "$expected_line" >&2
+              print_probe_diagnostic "$diagnostic_file"
+              return 1
+            fi
+          }
           force_probe_failure() {
             run_probe "injected top-level failure" 'exit 37'
           }
@@ -1272,9 +1304,7 @@ jobs:
               echo "function probe returned unexpected exit $probe_status" >&2; exit 1
             fi
           fi
-          assert_probe_diagnostic "$tmp/dispatcher-function-probe.err" "Probe function with internal failure"
-          assert_probe_diagnostic "$tmp/dispatcher-function-probe.err" "Probe command failed (exit 1): false"
-          assert_probe_diagnostic "$tmp/dispatcher-function-probe.err" "returned exit 1"
+          assert_probe_diagnostic "$tmp/dispatcher-function-probe.err" "Probe function with internal failure (probe() { false; true; }; probe) returned exit 1"
           if run_probe "pipeline failure with successful final stage" 'false | true; echo should-not-run' 2>"$tmp/dispatcher-pipeline-probe.err"; then
             echo "run_probe accepted a failed pipeline because its final command succeeded" >&2; exit 1
           else
@@ -1284,8 +1314,7 @@ jobs:
               echo "pipeline probe returned unexpected exit $probe_status" >&2; exit 1
             fi
           fi
-          assert_probe_diagnostic "$tmp/dispatcher-pipeline-probe.err" "Probe pipeline failure with successful final stage"
-          assert_probe_diagnostic "$tmp/dispatcher-pipeline-probe.err" "returned exit 1"
+          assert_probe_diagnostic "$tmp/dispatcher-pipeline-probe.err" "Probe pipeline failure with successful final stage (false | true; echo should-not-run) returned exit 1"
           if run_probe "command substitution failure" 'value=""; value="$(false; printf hidden)"; printf "%s" "$value"' 2>"$tmp/dispatcher-command-substitution-probe.err"; then
             echo "run_probe accepted a failed command substitution followed by a successful command" >&2; exit 1
           else
@@ -1295,19 +1324,17 @@ jobs:
               echo "command substitution probe returned unexpected exit $probe_status" >&2; exit 1
             fi
           fi
-          assert_probe_diagnostic "$tmp/dispatcher-command-substitution-probe.err" "Probe command substitution failure"
-          assert_probe_diagnostic "$tmp/dispatcher-command-substitution-probe.err" "returned exit 1"
+          assert_probe_diagnostic "$tmp/dispatcher-command-substitution-probe.err" 'Probe command substitution failure (value=""; value="$(false; printf hidden)"; printf "%s" "$value") returned exit 1'
           if [[ "${GLAFIRA_FIXTURE_FORCE_PROBE_FAILURE:-0}" == "1" ]]; then
-            forced_probe_command=force_probe_failure
-          else
-            forced_probe_command=no_probe_failure
+            if force_probe_failure; then
+              echo "Injected probe failure unexpectedly succeeded." >&2
+              exit 1
+            else
+              forced_probe_status=$?
+              exit "$forced_probe_status"
+            fi
           fi
-          if "$forced_probe_command"; then
-            :
-          else
-            forced_probe_status=$?
-            exit "$forced_probe_status"
-          fi
+          no_probe_failure
           cat > "$tmp/prs.json" <<'JSON'
           [
             {"number":553,"title":"current [link](https://evil.test) | title","headRefName":"docs/reconcile","headRefOid":"sha-current","baseRefName":"main","baseRefOid":"base-current","isDraft":false,"url":"https://example.test/pr/553","statusCheckRollup":[]},
@@ -2719,6 +2746,18 @@ jobs:
           grep -Fq "PR inventory comparison failed (jq exit 42)" "$tmp/reconcile-jq-failed.err"
           grep -Fq "UNKNOWN: PR inventory comparison failed (exit 2)" "$tmp/reconcile-jq-failed.err"
           [[ "$(wc -l < "$tmp/jq-failed-fetch.log")" -eq 1 ]]
+          [[ ! -e "$tmp/reconcile-jq-failed.json" ]]
+          grep -Fq "candidate snapshot removed" "$tmp/reconcile-jq-failed.err"
+          (
+            cd "$tmp"
+            if PATH="$tmp/failing-jq:$PATH" FETCH_CALL_LOG="$tmp/dash-latest-fetch.log" bash "$reconcile" "$tmp/large-prs.json" "-f" "$tmp/fetch-same-prs.sh" "$comparator" "$tmp/large-prs.json" 2>"$tmp/dash-latest-error.log"; then
+              echo "comparison failure for dash-prefixed snapshot unexpectedly succeeded" >&2; exit 1
+            else
+              [[ "$?" -eq 1 ]]
+            fi
+            [[ ! -e "$tmp/-f" ]]
+            grep -Fq "candidate snapshot removed" "$tmp/dash-latest-error.log"
+          )
 
           : > "$tmp/local-open-fetch.log"
           if FETCH_CALL_LOG="$tmp/local-open-fetch.log" bash "$reconcile" "$tmp/large-prs.json" "$tmp" "$tmp/fetch-same-prs.sh" "$comparator" "$tmp/large-prs.json" 2>"$tmp/local-open-error.log"; then
