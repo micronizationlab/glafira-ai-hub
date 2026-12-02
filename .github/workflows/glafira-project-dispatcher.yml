@@ -3863,11 +3863,6 @@ jobs:
           path: ${{ runner.temp }}/glafira-project-dispatcher-report.md
           if-no-files-found: ignore
           retention-days: 7
-graphql\nunexpected-rest' ]]
-          grep -Fq "REST PR inventory request failed" "$tmp/empty-graphql.err"
-          if grep -Fq "unexpected-rest" "$tmp/empty-graphql.calls"; then
-            echo "empty-response fixture unexpectedly called REST" >&2; exit 1
-          fi
 
           # Valid empty inventories are accepted; malformed nodes shapes are rejected.
           cat > "$tmp/fake-bin/gh" <<'GH_EMPTY_NODES'
