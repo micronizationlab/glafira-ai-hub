@@ -835,6 +835,34 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                 "Rollback journal path was replaced during sync."
                             }
                             beforeJournalDelete()
+                            // The callback is the last supported writer/race boundary.
+                            // Re-enumerate through the still-open secure handle before the
+                            // key can be deleted; directory identity alone does not prove
+                            // that no late journal entry appeared after the initial drain.
+                            val remainingNames = journalDirectory.toList().map { it.fileName.toString() }
+                            val expectedRemainingNames = if (expectedJournalOwnerKey == null) emptySet() else setOf("test-owner")
+                            check(remainingNames.size == remainingNames.toSet().size &&
+                                remainingNames.toSet() == expectedRemainingNames
+                            ) {
+                                "Rollback journal gained unexpected entries after its initial drain; preserving the key and retry proof."
+                            }
+                            if (expectedJournalOwnerKey != null) {
+                                val remainingOwnerName = dataRoot.fileSystem.getPath("test-owner")
+                                val remainingOwner = journalDirectory.getFileAttributeView(
+                                    remainingOwnerName, BasicFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS
+                                )?.readAttributes() ?: throw IOException("Rollback journal retry marker disappeared before key cleanup.")
+                                check(remainingOwner.isRegularFile && !remainingOwner.isSymbolicLink &&
+                                    remainingOwner.fileKey() == expectedJournalOwnerKey
+                                ) { "Rollback journal retry marker changed after the initial drain." }
+                                val remainingOwnerChannel = journalDirectory.newByteChannel(
+                                    remainingOwnerName, setOf<OpenOption>(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
+                                )
+                                val remainingOwnerContents = Channels.newInputStream(remainingOwnerChannel)
+                                    .bufferedReader(Charsets.UTF_8).use { it.readText() }
+                                check(remainingOwnerContents == runId) {
+                                    "Rollback journal retry marker contents changed before key cleanup."
+                                }
+                            }
                             val immediatelyBeforeCleanup = noBackup.getFileAttributeView(
                                 journalName, BasicFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS
                             )?.readAttributes() ?: throw IOException("Rollback journal disappeared before key cleanup.")
