@@ -1124,3 +1124,20 @@ Reservation key: `GLAFIRA-S000-W14|1.2.2.1.1.1.1|issue-775`. The grouped lifecyc
 | 0003 | `WBS-2026-12-02-GLAFIRA-S000-W14-IN-PROGRESS-IN-REVIEW-003` | IN_PROGRESS | IN_REVIEW | `micronizationlab` | 2026-12-02T02:07:59Z | GitHub `ready_for_review` event #37906096626 for PR #868. Exact implementation head at that transition: `199d0e62a375ca1dce6b209c46ffadcdc6640330` (commit timestamp 02:07:49Z). |
  
 **Event 0004 completeness supplement (not a second transition):** this supplies the required fields omitted from the immutable event bullet above. Referenced event ID: `WBS-2026-12-02-GLAFIRA-S000-W14-IN-REVIEW-IN-PROGRESS-004`; reservation key: `GLAFIRA-S000-W14|1.2.2.1.1.1.1|issue-775`; sequence: `0004`; from: `IN_REVIEW`; to: `IN_PROGRESS`; actor: `GLAFIRA`; timestamp: `2026-12-02T02:49:12Z`. Reason: CodeRabbit review corrections were requested and implementation rework began. Evidence: PR #868 review/correction discussion and implementation commit `c393bdf9a4f9d493ed67b3221f7789e31f5426ec` (committed 2026-12-02T02:49:11Z). The current W14 status remains `IN_PROGRESS`; subsequent source/test commits are within the same reserved branch and do not create a new lifecycle transition.
+
+
+### W14 owner-authorized scope amendment 0001 — 2026-12-02
+
+Owner directive: “Удалить все найденные дефекты из проекта — то есть исправить их в коде, тестах и документации, сохранив историю и нужные PR.” This directive authorizes the following narrow extension to Work Item `GLAFIRA-S000-W14`; it does not authorize unrelated Settings UI work.
+
+- **Additional exclusive implementation path:** `app/src/main/java/com/micronizationlab/glafira/SettingsScreen.kt`.
+- **Permitted change on that path:** move the existing “delete project history” action (`deleteProjectHistory`) off the main thread, preserve cancellation, catch storage/lock failures, and show a recoverable user-facing error. No settings redesign, provider-key, password-vault, audio, biometric, or unrelated settings changes are authorized.
+- **Regression scope:** existing `GlafiraFileMaintenanceTest.kt` plus exact-head Android JVM, APK, and emulator acceptance.
+- **Narrow documentation projection scope:** for this Work Item only, `docs/GLAFIRA_EXECUTION_LEDGER.md` may record the W14 Status field and append-only W14 lifecycle/correction events; `docs/GLAFIRA_HIERARCHICAL_WBS_STANDARD.md` §15 may record only the matching W14 leaf's status and this amendment. No other ledger row/event, WBS work item, or section is included.
+- **Owner authorization evidence:** the directive above in the current conversation on 2026-12-02. The original five-path W14 reservation remains unchanged historically; this amendment is additive and does not rewrite its original scope.
+
+### W14 lifecycle evidence correction 0005 — 2026-12-02
+
+- **Event ID:** `WBS-2026-12-02-GLAFIRA-S000-W14-IN-PROGRESS-IN-REVIEW-003`; **sequence:** `0003`; **transition:** `IN_PROGRESS → IN_REVIEW`; **actor:** `micronizationlab`; **timestamp:** `2026-12-02T02:07:59Z`.
+- The exact head for GitHub `ready_for_review` event #37906096626 is `199d0e62a375ca1dce6b209c46ffadcdc6640330`, as already recorded in lifecycle row 0003. The earlier narrative sentence that associates this transition with `04efa5c9d247588c2fae8bb00c74e6454c59f83e` is incorrect and is superseded by this correction. The earlier sentence and event rows remain preserved; no historical record is deleted.
+- Event 0004 remains the separate `IN_REVIEW → IN_PROGRESS` rework transition at `2026-12-02T02:49:12Z`, supported by commit `c393bdf9a4f9d493ed67b3221f7789e31f5426ec`.
