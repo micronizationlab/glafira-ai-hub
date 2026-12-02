@@ -59,6 +59,20 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
+/**
+ * Process-wide ordered queue for pin reads/writes and chat clears.
+ * Submission happens synchronously at the UI action, so work from a disposed
+ * screen cannot overtake a later clear or a read from a reopened screen.
+ */
+internal object ChatStorageQueue {
+    private val executor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "glafira-chat-storage").apply { isDaemon = true }
+    }
+
+    fun <T> submit(block: () -> T): java.util.concurrent.Future<T> =
+        executor.submit<T> { block() }
+}
+
 // Shared ICQ/XP palette is declared once in GlafiraDesignSystem.kt.
 
 enum class AgentGroup(val title: String) {
@@ -893,7 +907,11 @@ fun ChatScreen(
         try {
             ChatStorageQueue.submit {
                 try {
-                    savePinned(context, historyKey, updated)
+                    GlafiraFileMaintenance.withExclusive {
+                        if (loadProjects(context).any { it.id == project.id }) {
+                            savePinned(context, historyKey, updated)
+                        }
+                    }
                 } catch (error: Exception) {
                     showStorageErrorOnMain(error.message ?: "Не удалось сохранить закрепления.")
                 }
