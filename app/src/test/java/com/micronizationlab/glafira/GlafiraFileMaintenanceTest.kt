@@ -5,6 +5,10 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -13,6 +17,40 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 class GlafiraFileMaintenanceTest {
+    @Test
+    fun projectCatalogGateSerializesMutationThroughUiPublication() = runBlocking {
+        val firstEntered = CompletableDeferred<Unit>()
+        val releaseFirst = CompletableDeferred<Unit>()
+        val events = mutableListOf<String>()
+
+        val first = async {
+            ProjectCatalogMutationGate.withExclusive {
+                events += "first-mutation"
+                firstEntered.complete(Unit)
+                releaseFirst.await()
+                events += "first-published"
+            }
+        }
+        firstEntered.await()
+        val second = async {
+            ProjectCatalogMutationGate.withExclusive {
+                events += "second-mutation"
+                events += "second-published"
+            }
+        }
+        yield()
+
+        assertEquals(listOf("first-mutation"), events)
+        releaseFirst.complete(Unit)
+        first.await()
+        second.await()
+
+        assertEquals(
+            listOf("first-mutation", "first-published", "second-mutation", "second-published"),
+            events
+        )
+    }
+
     @Test
     fun draftWriteRejectsDeletedProject() {
         val activeProjects = listOf(Project("active", "Активный"))
