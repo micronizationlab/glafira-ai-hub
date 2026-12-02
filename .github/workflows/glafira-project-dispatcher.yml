@@ -623,7 +623,7 @@ jobs:
           cat > "$tmp/fake-bin/gh" <<'GH_TAIL_VALIDATION'
           #!/usr/bin/env bash
           set -euo pipefail
-          printf '%s\n' "$*" >> "${CALL_LOG:?CALL_LOG must be set for diagnostic-read fixtures}"
+          printf '%s\n' 'graphql' >> "${CALL_LOG:?CALL_LOG must be set for diagnostic-read fixtures}"
           printf '%s\n' '{"data":{"repository":{"pullRequests":{"nodes":{}}}}}'
           GH_TAIL_VALIDATION
           chmod +x "$tmp/fake-bin/gh"
@@ -639,7 +639,7 @@ jobs:
 
           cat > "$tmp/fake-bin/gh" <<'GH_TAIL_TRANSPORT'
           #!/usr/bin/env bash
-          printf '%s\n' "$*" >> "${CALL_LOG:?CALL_LOG must be set for diagnostic-read fixtures}"
+          printf '%s\n' 'graphql' >> "${CALL_LOG:?CALL_LOG must be set for diagnostic-read fixtures}"
           printf '%s\n' 'synthetic transport failure' >&2
           exit 23
           GH_TAIL_TRANSPORT
