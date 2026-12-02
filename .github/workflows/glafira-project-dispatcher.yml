@@ -1308,7 +1308,7 @@ printf '%s\n' "$normalized_pr" >> "$normalized_prs_file"
               [[ "$*" == *" oid "* && "$*" == *" id "* && "$*" == *"databaseId"* ]] || { echo "check fixture omitted SHA or stable check identity" >&2; exit 24; }
               [[ "$*" != *'$expectedHead'* && "$*" != *'expectedHead='* ]] || { echo "check fixture passed an unused expected-head variable" >&2; exit 24; }
               if [[ "$*" == *"cursor=checks-cursor-one"* ]]; then
-                printf '%s\n' '{"data":{"repository":{"object":{"oid":"hm","statusCheckRollup":{"contexts":{"totalCount":2,"pageInfo":{"hasNextPage":false,"endCursor":"checks-end"},"nodes":[{"__typename":"CheckRun","id":"check-node-202","databaseId":202,"name":"Second check","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check-two"}]}}}}}}'
+                printf '%s\n' '{"data":{"repository":{"object":{"oid":"hm","statusCheckRollup":{"contexts":{"totalCount":2,"pageInfo":{"hasNextPage":false,"endCursor":"checks-end"},"nodes":[{"__typename":"CheckRun","id":"check-node-202","databaseId":null,"name":"Second check","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check-two"}]}}}}}}'
               else
                 [[ "$*" != *"cursor="* ]] || { echo "unexpected first-page cursor" >&2; exit 24; }
                 printf '%s\n' '{"data":{"repository":{"object":{"oid":"hm","statusCheckRollup":{"contexts":{"totalCount":2,"pageInfo":{"hasNextPage":true,"endCursor":"checks-cursor-one"},"nodes":[{"__typename":"CheckRun","id":"check-node-201","databaseId":201,"name":"First check","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check-one"}]}}}}}}'
@@ -1325,7 +1325,30 @@ printf '%s\n' "$normalized_pr" >> "$normalized_prs_file"
           jq -e 'length == 1 and .[0].number == 11
             and (.[0].statusCheckRollup | length == 2)
             and .[0].statusCheckRollup[0] == {id:"check-node-201",databaseId:201,name:"First check",status:"COMPLETED",conclusion:"SUCCESS",detailsUrl:"https://example.test/check-one"}
-            and .[0].statusCheckRollup[1] == {id:"check-node-202",databaseId:202,name:"Second check",status:"COMPLETED",conclusion:"SUCCESS",detailsUrl:"https://example.test/check-two"}' <<< "$paginated_checks" >/dev/null
+            and .[0].statusCheckRollup[1] == {id:"check-node-202",databaseId:null,name:"Second check",status:"COMPLETED",conclusion:"SUCCESS",detailsUrl:"https://example.test/check-two"}' <<< "$paginated_checks" >/dev/null
+
+          # A missing statusCheckRollup is unknown, not an empty successful check list.
+          cat > "$tmp/fake-bin/gh" <<'GH_NULL_ROLLUP'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          if [[ "$1" == "api" && "$2" == "graphql" ]]; then
+            if [[ "$*" == *"object(oid:"* ]]; then
+              printf '%s\n' '{"data":{"repository":{"object":{"oid":"null-rollup-head","statusCheckRollup":null}}}}'
+            else
+              printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":44,"state":"OPEN","title":"null status rollup","headRefName":"null-rollup","headRefOid":"null-rollup-head","baseRefOid":"null-rollup-base","isDraft":false,"url":"https://example.test/44"}]}}}}'
+            fi
+            exit 0
+          fi
+          exit 2
+          GH_NULL_ROLLUP
+          chmod +x "$tmp/fake-bin/gh"
+          if null_rollup="$(PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub 2>"$tmp/null-rollup.err")"; then
+            echo "null statusCheckRollup was incorrectly published as an empty check list" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          [[ -z "$null_rollup" ]]
+          grep -Fq "nested status-check page rejected for PR #44; jq exit 1" "$tmp/null-rollup.err"
 
           # Distinct StatusContext tuples must not collide when their fields contain colons.
           cat > "$tmp/fake-bin/gh" <<'GH'
