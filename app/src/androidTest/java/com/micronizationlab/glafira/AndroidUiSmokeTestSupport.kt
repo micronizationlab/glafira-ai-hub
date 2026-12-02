@@ -452,6 +452,7 @@ internal fun recoverInterruptedBackupTreePreference(context: Context) {
 
 internal fun clearBackupTreePreferenceSnapshot(context: Context) {
     val snapshot = backupTreeSmokeSnapshotFile(context)
+    removeSafeRecoveryTemp(File(snapshot.path + ".tmp"), "backup-tree snapshot")
     check(!Files.isSymbolicLink(snapshot.toPath())) { "Refusing to delete a backup-tree smoke snapshot symlink." }
     check(!snapshot.exists() || snapshot.delete()) { "Could not remove backup-tree smoke snapshot." }
     syncSmokeTestParentDirectory(snapshot.toPath())
@@ -621,7 +622,8 @@ internal fun recoverInterruptedBiometricPreference(context: Context) {
 /** Remove the durable snapshot only after the in-memory preference has been restored. */
 internal fun clearBiometricPreferenceSnapshot(context: Context) {
     val snapshot = biometricSmokeSnapshotFile(context)
-    if (Files.isSymbolicLink(snapshot.toPath())) error("Refusing to delete a biometric smoke snapshot symlink.")
+    removeSafeRecoveryTemp(File(snapshot.path + ".tmp"), "biometric snapshot")
+    check(!Files.isSymbolicLink(snapshot.toPath())) { "Refusing to delete a biometric smoke snapshot symlink." }
     check(!snapshot.exists() || snapshot.delete()) { "Could not remove biometric smoke snapshot." }
     syncSmokeTestParentDirectory(snapshot.toPath())
 }
