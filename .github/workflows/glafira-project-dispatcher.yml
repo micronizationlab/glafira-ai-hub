@@ -970,6 +970,8 @@ jobs:
           #!/usr/bin/env bash
           for argument in "$@"; do
             case "$argument" in
+              *.expected)
+                ;;
               *glafira-dispatcher-rendered-rows.*)
                 /usr/bin/truncate -s 1 "$argument"
                 /bin/cat "$argument"
