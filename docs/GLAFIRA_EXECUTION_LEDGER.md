@@ -939,7 +939,7 @@ A subsequent independent review against head `edc6edf4692eda8de2e30db40c5faad24c
 
 | Work Item ID | Registered parent | Step / executable leaf | Owner | Scope | Status | Evidence / next action |
 |---|---|---|---|---|---|---|
-| GLAFIRA-S000-W10 | `1.1.7.1.1.1` | `1.1.7.1.1.1.1` (subtask `1.1.7.1.1.1`) | GLAFIRA (active assignment after fresh scan) | Core pending-delivery recovery guard; issue #828 | IN_REVIEW | PR #834; branch `wbs/GLAFIRA-S000-W10-pending-delivery-journal-guard`; base `06b9bfdee05c9cc626b5fafb7446870b53a0cc5c`; changed files WBS §17 + W10 row/detail only; implementation files `PendingDelivery.kt` and new `PendingDeliveryInstrumentedTest.kt` remain blocked pending #827 merge and exact Main/path pin |
+| GLAFIRA-S000-W10 | `1.1.7.1.1.1` | `1.1.7.1.1.1.1` (subtask `1.1.7.1.1.1`) | GLAFIRA (active assignment after fresh scan) | Core pending-delivery recovery guard; issue #828 | IN_REVIEW | PR #834; branch `wbs/GLAFIRA-S000-W10-pending-delivery-journal-guard`; base `06b9bfdee05c9cc626b5fafb7446870b53a0cc5c`; changed files WBS §17 + W10 row/detail only; implementation files `PendingDelivery.kt` and `PendingDeliveryInstrumentedTest.kt` are active in PR #870 on the exact Main/path pin `6e0ff8a1648cd762bdc71d66f6c68cffdb7b0361`; the shared no-follow recovery guard is already on Main through #812, and #827 is closed unmerged and is not a live predecessor. The PR adds an injected pre-claim IOException regression test; real file-maintenance lock contention/timeout integration, exact-head CI and independent review remain required before merge. |
 
 ### GLAFIRA-S000-W10 — detailed WBS record
 
