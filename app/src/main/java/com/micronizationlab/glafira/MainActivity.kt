@@ -826,7 +826,9 @@ fun ChatScreen(
                             it.projectId == project.id && it.agentName == agent.n &&
                                 it.state != PendingDeliveryState.COMPLETED && it.state != PendingDeliveryState.CANCELLED
                         },
-                        if (shouldLoadPinned) ChatStorageQueue.submit { loadPinned(context, historyKey) }.get() else null
+                        if (shouldLoadPinned) ChatStorageQueue.submit {
+                            GlafiraFileMaintenance.withExclusive { loadPinned(context, historyKey) }
+                        }.get() else null
                     )
                 }
                 messages = history
