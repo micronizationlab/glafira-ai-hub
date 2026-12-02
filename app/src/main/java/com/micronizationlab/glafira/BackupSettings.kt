@@ -24,6 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.work.WorkManager
 import androidx.work.WorkInfo
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.Observer
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -59,6 +60,10 @@ fun BackupSettingsSection() {
         mutableStateOf(prefs.getString(GlafiraBackupWorker.KEY_LAST_STATUS, "Резервная копия ещё не создавалась.") ?: "")
     }
     var busy by remember { mutableStateOf(false) }
+    var showUnmarkedJournalRepair by remember { mutableStateOf(false) }
+    var unmarkedRollbackJournal by remember { mutableStateOf(false) }
+    var interruptedRestore by remember { mutableStateOf(true) }
+    var recoveryStateRevision by remember { mutableStateOf(0) }
     var pendingRestoreUri by remember { mutableStateOf<Uri?>(null) }
     var folderUri by remember { mutableStateOf(prefs.getString(GlafiraBackupWorker.KEY_TREE_URI, null)) }
     var autoEnabled by remember { mutableStateOf(prefs.getBoolean("backup_auto_enabled", false)) }
@@ -68,13 +73,41 @@ fun BackupSettingsSection() {
     var manualBackupGuidance by remember { mutableStateOf<String?>(null) }
     var persistedStatus by remember { mutableStateOf(prefs.getString(GlafiraBackupWorker.KEY_LAST_STATUS, null)) }
     var lastError by remember { mutableStateOf(prefs.getString(GlafiraBackupWorker.KEY_LAST_ERROR, null)) }
+    var restoreCleanupWarning by remember { mutableStateOf(prefs.getString("restore_cleanup_warning", null)) }
     val workManager = remember { WorkManager.getInstance(context) }
+
+    suspend fun refreshRecoveryState() {
+        val requestedRevision = ++recoveryStateRevision
+        val (found, unmarked) = withContext(Dispatchers.IO) {
+            GlafiraCoreBackupCoordinator.hasInterruptedRestore(context) to
+                GlafiraCoreBackupCoordinator.hasUnmarkedRollbackJournal(context)
+        }
+        if (recoveryStateRevision == requestedRevision) {
+            interruptedRestore = found
+            unmarkedRollbackJournal = unmarked
+        }
+    }
+
+    LaunchedEffect(context) {
+        val revisionAtStart = recoveryStateRevision
+        val (found, unmarked) = withContext(Dispatchers.IO) {
+            GlafiraCoreBackupCoordinator.hasInterruptedRestore(context) to
+                GlafiraCoreBackupCoordinator.hasUnmarkedRollbackJournal(context)
+        }
+        if (recoveryStateRevision == revisionAtStart) {
+            interruptedRestore = found
+            unmarkedRollbackJournal = unmarked
+        }
+    }
 
     DisposableEffect(workManager) {
         val manualWork = workManager.getWorkInfosForUniqueWorkLiveData(BackupScheduler.MANUAL_WORK_NAME)
         val manualObserver = Observer<List<WorkInfo>> { infos ->
             val work = infos?.lastOrNull() ?: return@Observer
             status = BackupWorkStatus.message(work.state, work.runAttemptCount)
+            if (work.state == WorkInfo.State.SUCCEEDED || work.state == WorkInfo.State.FAILED ||
+                work.state == WorkInfo.State.CANCELLED
+            ) scope.launch { refreshRecoveryState() }
             persistedStatus = prefs.getString(GlafiraBackupWorker.KEY_LAST_STATUS, null)
             lastError = prefs.getString(GlafiraBackupWorker.KEY_LAST_ERROR, null)
             lastSuccess = prefs.getLong(GlafiraBackupWorker.KEY_LAST_SUCCESS, 0L)
@@ -87,6 +120,10 @@ fun BackupSettingsSection() {
             lastSuccess = prefs.getLong(GlafiraBackupWorker.KEY_LAST_SUCCESS, 0L)
             if (work.state == WorkInfo.State.RUNNING) {
                 status = BackupWorkStatus.message(work.state, work.runAttemptCount)
+            } else if (work.state == WorkInfo.State.SUCCEEDED || work.state == WorkInfo.State.FAILED ||
+                work.state == WorkInfo.State.CANCELLED
+            ) {
+                scope.launch { refreshRecoveryState() }
             }
         }
         manualWork.observeForever(manualObserver)
@@ -131,6 +168,7 @@ fun BackupSettingsSection() {
         contract = ActivityResultContracts.CreateDocument("application/octet-stream")
     ) { uri ->
         if (uri != null) {
+            recoveryStateRevision += 1
             busy = true
             status = "Создаю и проверяю зашифрованный архив…"
             val recoveryPassphrase = passphrase.toCharArray()
@@ -151,6 +189,7 @@ fun BackupSettingsSection() {
                     }
                 }
                 status = result.getOrElse { "Ошибка резервного копирования: ${it.message ?: "неизвестная ошибка"}" }
+                refreshRecoveryState()
                 busy = false
             }
         }
@@ -321,25 +360,53 @@ fun BackupSettingsSection() {
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("Восстановить из файла") }
 
-                if (GlafiraCoreBackupCoordinator.hasInterruptedRestore(context)) {
-                    OutlinedButton(onClick = {
-                        val recoveryPassphrase = passphrase.toCharArray()
-                        busy = true
-                        scope.launch {
-                            try {
-                                withContext(Dispatchers.IO) {
-                                    withCoreBackupCoordinator(context) { it.recover(recoveryPassphrase) }
+                if (interruptedRestore) {
+                    if (unmarkedRollbackJournal) {
+                        Text(
+                            "Найден неполный журнал без подтверждённого маркера. Автоматически применять его небезопасно. Можно сохранить весь журнал без изменений для ручного разбора и освободить активный путь восстановления.",
+                            color = Tx,
+                            fontSize = 11.sp
+                        )
+                        OutlinedButton(
+                            onClick = { showUnmarkedJournalRepair = true },
+                            enabled = !busy,
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Сохранить неизвестный журнал и разблокировать") }
+                    } else {
+                        OutlinedButton(onClick = {
+                            recoveryStateRevision += 1
+                            val recoveryPassphrase = passphrase.toCharArray()
+                            busy = true
+                            scope.launch {
+                                try {
+                                    withContext(Dispatchers.IO) {
+                                        withCoreBackupCoordinator(context) { it.recover(recoveryPassphrase) }
+                                        GlafiraCoreBackupCoordinator.hasInterruptedRestore(context) to
+                                            GlafiraCoreBackupCoordinator.hasUnmarkedRollbackJournal(context)
+                                    }.also { (found, unmarked) ->
+                                        recoveryStateRevision += 1
+                                        interruptedRestore = found
+                                        unmarkedRollbackJournal = unmarked
+                                    }
+                                    status = "Восстановление и проверка очистки завершены."
+                                    val warningPath = restoreCleanupWarning?.substringAfterLast(": ")?.trimEnd('.')
+                                    val warningStillExists = warningPath?.let { path ->
+                                        withContext(Dispatchers.IO) { File(path).exists() }
+                                    } ?: false
+                                    if (warningPath != null && !warningStillExists) {
+                                        restoreCleanupWarning = null
+                                        prefs.edit().remove("restore_cleanup_warning").apply()
+                                    }
+                                } catch (error: Exception) {
+                                    status = "Ошибка обработки восстановления: ${error.message}"
+                                } finally {
+                                    recoveryPassphrase.fill('\u0000')
+                                    busy = false
                                 }
-                                status = "Откат завершён. Можно продолжить работу."
-                            } catch (error: Exception) {
-                                status = "Ошибка отката: ${error.message}"
-                            } finally {
-                                recoveryPassphrase.fill('\u0000')
-                                busy = false
                             }
+                        }, enabled = !busy && passphrase.length >= 12, modifier = Modifier.fillMaxWidth()) {
+                            Text("Завершить прерванное восстановление")
                         }
-                    }, enabled = !busy && passphrase.length >= 12, modifier = Modifier.fillMaxWidth()) {
-                        Text("Завершить прерванное восстановление")
                     }
                 }
 
@@ -351,6 +418,20 @@ fun BackupSettingsSection() {
                     Text("Последний результат: $persistedStatus", color = Tx, fontSize = 10.sp)
                 }
                 val visibleStatus = if (busy) "Выполняется операция…" else status
+                if (!restoreCleanupWarning.isNullOrBlank()) {
+                    Text(
+                        restoreCleanupWarning!!,
+                        color = Red,
+                        fontSize = 11.sp,
+                        modifier = Modifier.semantics {
+                            contentDescription = "Предупреждение об оставшемся архиве восстановления: ${restoreCleanupWarning}"
+                        }
+                    )
+                    TextButton(onClick = {
+                        restoreCleanupWarning = null
+                        prefs.edit().remove("restore_cleanup_warning").apply()
+                    }) { Text("Скрыть предупреждение об архиве") }
+                }
                 Text(
                     visibleStatus,
                     color = if (status.startsWith("Ошибка")) Red else Tx,
@@ -363,6 +444,49 @@ fun BackupSettingsSection() {
         }
     }
 
+    if (showUnmarkedJournalRepair) {
+        AlertDialog(
+            onDismissRequest = { if (!busy) showUnmarkedJournalRepair = false },
+            title = { Text("Сохранить неполный журнал?") },
+            text = {
+                Text("Содержимое журнала без маркера нельзя безопасно применить автоматически. GLAFIRA переместит весь каталог в отдельное хранилище для ручного разбора, не удаляя его файлы. Активный путь восстановления будет освобождён.")
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !busy,
+                    onClick = {
+                        showUnmarkedJournalRepair = false
+                        busy = true
+                        scope.launch {
+                            try {
+                                val preserved = withContext(Dispatchers.IO) {
+                                    withCoreBackupCoordinator(context) {
+                                        it.preserveUnmarkedRollbackJournalForOwnerReview()
+                                    }
+                                }
+                                val (found, unmarked) = withContext(Dispatchers.IO) {
+                                    GlafiraCoreBackupCoordinator.hasInterruptedRestore(context) to
+                                        GlafiraCoreBackupCoordinator.hasUnmarkedRollbackJournal(context)
+                                }
+                                recoveryStateRevision += 1
+                                interruptedRestore = found
+                                unmarkedRollbackJournal = unmarked
+                                status = "Журнал сохранён без изменений: ${preserved.name}. Резервное копирование и восстановление разблокированы."
+                            } catch (error: Exception) {
+                                status = "Не удалось сохранить журнал: ${error.message}"
+                            } finally {
+                                busy = false
+                            }
+                        }
+                    }
+                ) { Text("Сохранить журнал") }
+            },
+            dismissButton = {
+                TextButton(onClick = { if (!busy) showUnmarkedJournalRepair = false }) { Text("Отмена") }
+            }
+        )
+    }
+
     if (pendingRestoreUri != null) {
         AlertDialog(
             onDismissRequest = { pendingRestoreUri = null },
@@ -373,6 +497,7 @@ fun BackupSettingsSection() {
                     val uri = pendingRestoreUri
                     pendingRestoreUri = null
                     if (uri != null) {
+                        recoveryStateRevision += 1
                         busy = true
                         status = "Проверяю архив перед восстановлением…"
                         val recoveryPassphrase = passphrase.toCharArray()
@@ -392,7 +517,52 @@ fun BackupSettingsSection() {
                                     }
                                 }
                             }
-                            status = result.getOrElse { "Ошибка восстановления: ${it.message ?: "неизвестная ошибка"}" }
+                            val restoreFailure = result.exceptionOrNull()
+                            val (refreshedRecoveryState, refreshedUnmarkedJournal) =
+                                if (restoreFailure is CommittedRestoreCleanupPendingException) {
+                                    true to false
+                                } else {
+                                    withContext(Dispatchers.IO) {
+                                        GlafiraCoreBackupCoordinator.hasInterruptedRestore(context) to
+                                            GlafiraCoreBackupCoordinator.hasUnmarkedRollbackJournal(context)
+                                    }
+                                }
+                            // A WorkManager refresh may have started while restore was running.
+                            // Advance the generation before publishing the operation's result.
+                            recoveryStateRevision += 1
+                            interruptedRestore = refreshedRecoveryState
+                            unmarkedRollbackJournal = refreshedUnmarkedJournal
+                            status = when (val failure = restoreFailure) {
+                                is CommittedRestoreCleanupPendingException -> {
+                                    val leftoverArchiveNotice = failure.leftoverArchivePath?.let {
+                                        " Временная зашифрованная копия архива также не удалена: $it."
+                                    }.orEmpty()
+                                    if (failure.leftoverArchivePath != null) {
+                                        restoreCleanupWarning = "Не удалена временная зашифрованная копия архива: ${failure.leftoverArchivePath}"
+                                        prefs.edit().putString("restore_cleanup_warning", restoreCleanupWarning).apply()
+                                    }
+                                    "Данные восстановлены: ${failure.verification.fileCount} файлов. Очистка восстановления ещё не завершена; Core остаётся заблокирован до успешной проверки.$leftoverArchiveNotice"
+                                }
+                                is CommittedRestoreArchiveCleanupException -> {
+                                    restoreCleanupWarning = "Не удалена временная зашифрованная копия архива: ${failure.archivePath}"
+                                    prefs.edit().putString("restore_cleanup_warning", restoreCleanupWarning).apply()
+                                    "Данные восстановлены: ${failure.verification.fileCount} файлов. Core доступен; требуется удалить указанную временную зашифрованную копию."
+                                }
+                                null -> {
+                                    val previousWarningPath = restoreCleanupWarning
+                                        ?.substringAfterLast(": ")
+                                        ?.trimEnd('.')
+                                    val previousWarningStillApplies = previousWarningPath?.let { path ->
+                                        withContext(Dispatchers.IO) { File(path).exists() }
+                                    } ?: false
+                                    if (!previousWarningStillApplies) {
+                                        restoreCleanupWarning = null
+                                        prefs.edit().remove("restore_cleanup_warning").apply()
+                                    }
+                                    result.getOrThrow()
+                                }
+                                else -> "Ошибка восстановления: ${failure.message ?: "неизвестная ошибка"}"
+                            }
                             busy = false
                         }
                     }

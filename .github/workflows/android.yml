@@ -49,14 +49,51 @@ jobs:
     needs: changes
     if: needs.changes.outputs.workflow_lint == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # Use the official versioned actionlint container; avoid release-asset CDN failures
+    # and first-run Go module compilation on hosted runners.
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version: "1.23"
-      - name: Validate workflow syntax and expressions
-        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.7 .github/workflows/*.yml
+      - name: Validate changed workflow syntax and expressions
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          workflows=()
+          changed_paths="$(mktemp)"
+          lint_root="$(mktemp -d)"
+          trap 'rm -f "$changed_paths"; rm -rf "$lint_root"' EXIT
+          if [[ -n "$BASE_SHA" && ! "$BASE_SHA" =~ ^0+$ ]]; then
+            git fetch --no-tags --depth=1 origin "$BASE_SHA"
+            git diff --diff-filter=d --name-only -z "$BASE_SHA" "$GITHUB_SHA" -- '.github/workflows/*.yml' > "$changed_paths"
+          else
+            git ls-files -z -- '.github/workflows/*.yml' > "$changed_paths"
+          fi
+          # NUL-delimited paths preserve spaces, quotes and non-ASCII filenames.
+          # Read from a file: command substitution cannot safely carry NUL bytes.
+          mapfile -d '' -t workflows < "$changed_paths"
+          if (( ${#workflows[@]} == 0 )); then
+            echo "No changed workflow files; nothing to lint."
+            exit 0
+          fi
+          # Never mount the authenticated checkout into the lint container: checkout
+          # persists its token in .git/config. Copy only read-only workflow inputs.
+          mkdir -p "$lint_root/.github"
+          cp -a .github/workflows "$lint_root/.github/workflows"
+          [[ ! -f .actionlint.yaml ]] || cp .actionlint.yaml "$lint_root/.actionlint.yaml"
+          # actionlint discovers repository context through Git metadata. Initialize
+          # an empty synthetic repository; never copy the authenticated checkout .git.
+          git -C "$lint_root" init --quiet
+          # mktemp creates a mode-0700 root; the actionlint container runs as
+          # an unprivileged user and cannot traverse it unless read/execute
+          # permissions are granted on the isolated, credential-free copy.
+          chmod -R a+rX "$lint_root"
+          for workflow in "${workflows[@]}"; do
+            echo "::group::actionlint $workflow"
+            timeout 120s docker run --rm -v "$lint_root:/repo:ro" -w /repo rhysd/actionlint:1.7.7 -shellcheck "$workflow"
+            echo "::endgroup::"
+          done
 
   android-tests:
     name: Android JVM tests
