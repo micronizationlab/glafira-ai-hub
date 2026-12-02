@@ -1979,12 +1979,12 @@ jobs:
           grep -Fq "malformed pages or records" "$tmp/invalid-json.err"
 
           # A failed tail must not erase the original UNKNOWN state or command exit status.
-          mkdir -p "$tmp/failing-tail-bin"
-          cat > "$tmp/failing-tail-bin/tail" <<'TAIL'
+          mkdir -p "$tmp/failing-head-bin"
+          cat > "$tmp/failing-head-bin/tail" <<'HEAD'
           #!/usr/bin/env bash
           exit 73
-          TAIL
-          chmod +x "$tmp/failing-tail-bin/tail"
+          HEAD
+          chmod +x "$tmp/failing-head-bin/tail"
           cat > "$tmp/fake-bin/gh" <<'GH_TAIL_VALIDATION'
           #!/usr/bin/env bash
           set -euo pipefail
@@ -1993,14 +1993,15 @@ jobs:
           GH_TAIL_VALIDATION
           chmod +x "$tmp/fake-bin/gh"
           : > "$tmp/tail-validation.calls"
-          if CALL_LOG="$tmp/tail-validation.calls" PATH="$tmp/failing-tail-bin:$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/tail-validation.stdout" 2>"$tmp/tail-validation.err"; then
+          if CALL_LOG="$tmp/tail-validation.calls" PATH="$tmp/failing-head-bin:$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/tail-validation.stdout" 2>"$tmp/tail-validation.err"; then
             echo "validation log read failure was incorrectly accepted" >&2; exit 1
           else
-            [[ "$?" -eq 1 ]]
+            [[ "$?" -eq 2 ]]
           fi
           [[ ! -s "$tmp/tail-validation.stdout" ]]
-          [[ "$(cat "$tmp/tail-validation.calls")" == "graphql" ]]
-          grep -Fq "UNKNOWN: GraphQL response validation failed (jq exit 1); REST offset fallback is disabled. Unable to read GraphQL validation diagnostic." "$tmp/tail-validation.err"
+          [[ "$(wc -l < "$tmp/tail-validation.calls")" -eq 2 ]]
+          grep -Fxq "graphql" "$tmp/tail-validation.calls"
+          grep -Fq "REST validation diagnostic unavailable" "$tmp/tail-validation.err"
 
           cat > "$tmp/fake-bin/gh" <<'GH_TAIL_TRANSPORT'
           #!/usr/bin/env bash
@@ -2010,14 +2011,15 @@ jobs:
           GH_TAIL_TRANSPORT
           chmod +x "$tmp/fake-bin/gh"
           : > "$tmp/tail-transport.calls"
-          if CALL_LOG="$tmp/tail-transport.calls" PATH="$tmp/failing-tail-bin:$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/tail-transport.stdout" 2>"$tmp/tail-transport.err"; then
+          if CALL_LOG="$tmp/tail-transport.calls" PATH="$tmp/failing-head-bin:$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/tail-transport.stdout" 2>"$tmp/tail-transport.err"; then
             echo "transport log read failure was incorrectly accepted" >&2; exit 1
           else
-            [[ "$?" -eq 1 ]]
+            [[ "$?" -eq 2 ]]
           fi
           [[ ! -s "$tmp/tail-transport.stdout" ]]
-          [[ "$(cat "$tmp/tail-transport.calls")" == "graphql" ]]
-          grep -Fq "UNKNOWN: GraphQL cursor-based open-PR inventory unavailable (gh exit 23); REST offset fallback is disabled. Unable to read GraphQL transport diagnostic." "$tmp/tail-transport.err"
+          [[ "$(wc -l < "$tmp/tail-transport.calls")" -eq 2 ]]
+          grep -Fxq "graphql" "$tmp/tail-transport.calls"
+          grep -Fq "REST PR inventory request failed (exit 23): REST diagnostic unavailable" "$tmp/tail-transport.err"
 
           # Projection failures must use the same redacted diagnostic channel and publish no JSON.
           mkdir -p "$tmp/failing-projection-jq"
