@@ -386,7 +386,7 @@ fun BackupSettingsSection() {
                                         } ?: error("Не удалось прочитать выбранный файл.")
                                         val verification = withCoreBackupCoordinator(context) { it.restore(temp, recoveryPassphrase) }
                                         "Восстановлено: ${verification.fileCount} файлов из копии от ${verification.createdAt}." +
-                                            if (verification.recoveryRequired) {
+                                            if (GlafiraCoreBackupCoordinator.hasInterruptedRestore(context)) {
                                                 " Данные применены, но очистка журнала отката не завершена. Нажмите «Завершить прерванное восстановление»."
                                             } else ""
                                     } finally {
