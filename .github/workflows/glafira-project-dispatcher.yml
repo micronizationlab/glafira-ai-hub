@@ -68,7 +68,9 @@ jobs:
           set -euo pipefail
           prs_file="$1"
           runs_file="$2"
-          if ! jq -s -e 'length == 1 and (.[0] | type == "array")' "$prs_file" >/dev/null 2>&1; then
+          jq_bin="$(type -P jq || true)"
+          [[ -n "$jq_bin" && -x "$jq_bin" ]] || { echo "jq executable is unavailable" >&2; exit 2; }
+          if ! "$jq_bin" -s -e 'length == 1 and (.[0] | type == "array")' "$prs_file" >/dev/null 2>&1; then
             echo "pull request input must be a JSON array" >&2
             exit 2
           fi
@@ -102,7 +104,7 @@ jobs:
             exit 2
           }
           trap 'rm -f -- "$prs_rows_file" "$prs_rows_copy_file" "$rendered_rows_file" "$processed_rows_file" "$rendered_bytes_file" "$rendered_readback_file"' EXIT
-          if ! jq -c '.[]' "$prs_file" > "$prs_rows_file" 2>"$prs_rows_file.error"; then
+          if ! "$jq_bin" -c '.[]' "$prs_file" > "$prs_rows_file" 2>"$prs_rows_file.error"; then
             echo "pull request inventory iterator failed; refusing partial rendering" >&2
             if [[ -s "$prs_rows_file.error" ]]; then
               head -c 700 "$prs_rows_file.error" >&2 || true
@@ -145,15 +147,15 @@ jobs:
           workflow_paths_file="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/glafira-workflow-paths.XXXXXX")" || { rm -f "$rows_file"; echo "cannot create workflow path index workspace" >&2; exit 2; }
           workflow_paths_error_file="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/glafira-workflow-paths-error.XXXXXX")" || { rm -f "$rows_file" "$workflow_paths_file"; echo "cannot create workflow path diagnostic workspace" >&2; exit 2; }
           trap 'rm -f "$rows_file" "$workflow_paths_file" "$workflow_paths_error_file"' EXIT
-          if ! jq -c '.[]' "$prs_file" > "$rows_file"; then
+          if ! "$jq_bin" -c '.[]' "$prs_file" > "$rows_file"; then
             echo "cannot materialize validated PR rows" >&2
             exit 2
           fi
           # Build the history-wide workflow path index once per report and keep it
           # in a file so a large Actions history never becomes one jq argv argument.
-          if workflow_runs_type="$(jq -r 'type' "$runs_file" 2>"$workflow_paths_error_file")"; then
+          if workflow_runs_type="$("$jq_bin" -r 'type' "$runs_file" 2>"$workflow_paths_error_file")"; then
             if [[ "$workflow_runs_type" == "array" ]]; then
-              if ! jq -c '[.[] | select((.workflowId // "") != "" and ((.workflowPath // "") | type) == "string" and (.workflowPath // "") != "")] | map({key: (.workflowId | tostring), value: (.workflowPath | sub("@refs/.*$"; ""))}) | from_entries' "$runs_file" > "$workflow_paths_file"; then
+              if ! "$jq_bin" -c '[.[] | select((.workflowId // "") != "" and ((.workflowPath // "") | type) == "string" and (.workflowPath // "") != "")] | map({key: (.workflowId | tostring), value: (.workflowPath | sub("@refs/.*$"; ""))}) | from_entries' "$runs_file" > "$workflow_paths_file"; then
                 echo "cannot build workflow path index" >&2
                 exit 2
               fi
@@ -165,24 +167,24 @@ jobs:
             echo "cannot validate Actions history for workflow path indexing (jq exit $workflow_paths_status)" >&2
             exit 2
           fi
-          if ! jq -s -e 'length == 1 and (.[0] | type == "array" and all(.[]; type == "object" and (.number | type == "number" and . > 0 and . == floor) and (.headRefOid | type == "string" and length > 0) and (.baseRefOid | type == "string" and length > 0) and ((.baseRefName // "") | tostring | length > 0)))' "$prs_file" >/dev/null 2>&1; then
+          if ! "$jq_bin" -s -e 'length == 1 and (.[0] | type == "array" and all(.[]; type == "object" and (.number | type == "number" and . > 0 and . == floor) and (.headRefOid | type == "string" and length > 0) and (.baseRefOid | type == "string" and length > 0) and ((.baseRefName // "") | tostring | length > 0)))' "$prs_file" >/dev/null 2>&1; then
             echo "pull request inventory contains invalid PR identity fields" >&2
             exit 2
           fi
-          if ! jq -s -e 'length == 1 and (.[0] | type == "array" and all(.[]; (.isDraft | type) == "boolean"))' "$prs_file" >/dev/null 2>&1; then
+          if ! "$jq_bin" -s -e 'length == 1 and (.[0] | type == "array" and all(.[]; (.isDraft | type) == "boolean"))' "$prs_file" >/dev/null 2>&1; then
             echo "pull request inventory must contain Boolean isDraft values" >&2
             exit 2
           fi
           # Normalize unavailable/malformed Actions history so it cannot erase PR rows.
           normalized_runs="$RUNNER_TEMP/dispatcher-normalized-runs.json"
-          if ! jq -e 'type == "array"' "$runs_file" >/dev/null 2>&1; then
+          if ! "$jq_bin" -e 'type == "array"' "$runs_file" >/dev/null 2>&1; then
             printf 'null\n' > "$normalized_runs"
           else
             cp "$runs_file" "$normalized_runs"
           fi
           # Build the exact PR/head/base run index once, then render all PR rows in
           # one jq pass. This avoids rescanning the 1,000-run history for every PR.
-          jq -r -L "$RUNNER_TEMP" --slurpfile runs "$normalized_runs" '
+          "$jq_bin" -r -L "$RUNNER_TEMP" --slurpfile runs "$normalized_runs" '
             include "dispatcher-run-evidence";
             def clean_title:
               (.title // "") | tostring
