@@ -558,15 +558,33 @@ jobs:
             echo "GraphQL response validation failed (jq exit 1): successful transport returned an empty response; REST fallback is disabled." >&2
             exit 1
           fi
-          if [[ "$graphql_status" -eq 0 ]] && ! valid_graphql_pages <<< "$pages" && ! valid_graphql_incomplete_page <<< "$pages"; then
-            echo "GraphQL response validation failed; refusing malformed or empty inventory." >&2
-            validation_diagnostic="$(redact_diagnostic "$validation_stderr" 512)"
-            if [[ -n "$validation_diagnostic" ]]; then
-              echo "GraphQL validation detail: $validation_diagnostic" >&2
+          graphql_page_validation="unavailable"
+          if [[ "$graphql_status" -eq 0 ]]; then
+            full_page_status=0
+            valid_graphql_pages <<< "$pages" || full_page_status=$?
+            if [[ "$full_page_status" -eq 0 ]]; then
+              graphql_page_validation="complete"
+            elif [[ "$full_page_status" -ne 1 ]]; then
+              validation_diagnostic="$(redact_diagnostic "$validation_stderr" 512)"
+              echo "GraphQL response validation failed (jq exit $full_page_status); REST fallback is disabled. ${validation_diagnostic:-validation diagnostic unavailable}" >&2
+              exit 1
+            else
+              incomplete_page_status=0
+              valid_graphql_incomplete_page <<< "$pages" || incomplete_page_status=$?
+              if [[ "$incomplete_page_status" -eq 0 ]]; then
+                graphql_page_validation="incomplete"
+              elif [[ "$incomplete_page_status" -ne 1 ]]; then
+                validation_diagnostic="$(redact_diagnostic "$validation_stderr" 512)"
+                echo "GraphQL response validation failed (jq exit $incomplete_page_status); REST fallback is disabled. ${validation_diagnostic:-validation diagnostic unavailable}" >&2
+                exit 1
+              else
+                validation_diagnostic="$(redact_diagnostic "$validation_stderr" 512)"
+                echo "GraphQL response validation failed; refusing malformed or empty inventory. ${validation_diagnostic}" >&2
+                exit 1
+              fi
             fi
-            exit 1
           fi
-          if [[ "$graphql_status" -eq 0 ]] && valid_graphql_pages <<< "$pages"; then
+          if [[ "$graphql_page_validation" == "complete" ]]; then
             projection_status=0
             jq -s '[
               .[].data.repository.pullRequests.nodes[] |
