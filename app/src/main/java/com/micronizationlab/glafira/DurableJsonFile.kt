@@ -8,6 +8,8 @@ import java.nio.file.StandardCopyOption
 import java.nio.channels.FileChannel
 import java.nio.file.StandardOpenOption
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
 
 /** Serializes read/modify/write in this process and retains the previous valid generation. */
 internal class DurableJsonFile<T>(
@@ -109,6 +111,32 @@ internal fun storageFile(directory: File, name: String): File {
 
 /** Maintenance acquires this before any per-file lock; never acquire a Core store lock inside it. */
 internal object GlafiraFileMaintenance {
-    private val monitor = Any()
-    fun <T> withExclusive(block: () -> T): T = synchronized(monitor) { block() }
+    const val LOCK_WAIT_TIMEOUT_MILLIS = 5_000L
+    private val lock = ReentrantLock(true)
+
+    /**
+     * Acquires the process-wide maintenance gate with a bounded wait.
+     *
+     * Keep the global order: Core maintenance gate -> this file-maintenance lock
+     * -> per-file lock. Reentrancy is intentional because DurableJsonFile operations
+     * may be called from an already-exclusive maintenance transaction.
+     */
+    fun <T> withExclusive(block: () -> T): T {
+        val acquired = try {
+            lock.tryLock(LOCK_WAIT_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)
+        } catch (interrupted: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw java.io.IOException("Interrupted while waiting for file maintenance lock", interrupted)
+        }
+        if (!acquired) {
+            throw java.io.IOException(
+                "Timed out after ${LOCK_WAIT_TIMEOUT_MILLIS}ms waiting for file maintenance lock"
+            )
+        }
+        try {
+            return block()
+        } finally {
+            lock.unlock()
+        }
+    }
 }
