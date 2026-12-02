@@ -1425,10 +1425,11 @@ jobs:
             exit 1
           fi
           if ! bash "$reconcile" "$initial_file" "$latest_file" "$fetch_script" "$comparator" "$repo" "$runs_fetch_script" "$runs_file" > "$runner_temp/reconciliation-result.log" 2>"$reconciliation_error"; then
+            failure_reason="PR inventory reconciliation failed."
             if grep -Fq "PR inventory fetch failed on reconciliation attempt" "$reconciliation_error"; then
-              printf '%s\n' "Second PR inventory fetch or exact PR/head/base comparison failed." >> "$summary_file"
+              failure_reason="Second PR inventory fetch or exact PR/head/base comparison failed."
             fi
-            bash "$failure_summary_script" "$summary_file" "$reconciliation_error" "PR inventory reconciliation failed; diagnostic unavailable." "PR inventory reconciliation failed."
+            bash "$failure_summary_script" "$summary_file" "$reconciliation_error" "PR inventory reconciliation failed; diagnostic unavailable." "$failure_reason"
             exit 1
           fi
           if ! bash "$render_script" "$latest_file" "$runs_file" "$summary_file"; then
@@ -3448,7 +3449,7 @@ jobs:
           printf 'first diagnostic\nsecond diagnostic\n' > "$tmp/reconciliation-failure.txt"
           : > "$tmp/reconciliation-failure-summary.md"
           bash "$RUNNER_TEMP/write-reconciliation-failure-summary.sh" "$tmp/reconciliation-failure-summary.md" "$tmp/reconciliation-failure.txt"
-          grep -Fq 'Reason: Second PR inventory fetch or exact PR/head/base comparison failed.' "$tmp/reconciliation-failure-summary.md"
+          grep -Fq 'Reason: Dispatcher reconciliation failed.' "$tmp/reconciliation-failure-summary.md"
           grep -Fq 'Diagnostic: first diagnostic second diagnostic ' "$tmp/reconciliation-failure-summary.md"
           if grep -Fq 'first diagnosticnsecond' "$tmp/reconciliation-failure-summary.md"; then echo "failure summary joined diagnostic lines incorrectly" >&2; exit 1; fi
           echo "dispatcher reconciliation failure summary normalizes diagnostic newlines: PASS"
@@ -3459,7 +3460,7 @@ jobs:
           mkdir "$tmp/diagnostic-read-is-directory"
           : > "$tmp/diagnostic-read-failure-summary.md"
           bash "$RUNNER_TEMP/write-reconciliation-failure-summary.sh" "$tmp/diagnostic-read-failure-summary.md" "$tmp/diagnostic-read-is-directory"
-          grep -Fq 'Reason: Second PR inventory fetch or exact PR/head/base comparison failed.' "$tmp/diagnostic-read-failure-summary.md"
+          grep -Fq 'Reason: Dispatcher reconciliation failed.' "$tmp/diagnostic-read-failure-summary.md"
           grep -Fq 'Diagnostic: PR inventory reconciliation failed; diagnostic content could not be read.' "$tmp/diagnostic-read-failure-summary.md"
           grep -Fq 'Current identity is UNKNOWN' "$tmp/diagnostic-read-failure-summary.md"
 
