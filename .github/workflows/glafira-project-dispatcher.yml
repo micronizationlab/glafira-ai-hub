@@ -56,18 +56,19 @@ jobs:
           fi
           # Build the history-wide workflow path index once per report and keep it
           # in a file so a large Actions history never becomes one jq argv argument.
-          if jq -e 'type == "array"' >/dev/null 2>"$workflow_paths_error_file" <<< "$runs"; then
-            if ! jq -c '[.[] | select((.workflowId // "") != "" and ((.workflowPath // "") | type) == "string" and (.workflowPath // "") != "")] | map({key: (.workflowId | tostring), value: (.workflowPath | sub("@refs/.*$"; ""))}) | from_entries' <<< "$runs" > "$workflow_paths_file"; then
-              echo "cannot build workflow path index" >&2
-              exit 2
+          if workflow_runs_type="$(jq -r 'type' 2>"$workflow_paths_error_file" <<< "$runs")"; then
+            if [[ "$workflow_runs_type" == "array" ]]; then
+              if ! jq -c '[.[] | select((.workflowId // "") != "" and ((.workflowPath // "") | type) == "string" and (.workflowPath // "") != "")] | map({key: (.workflowId | tostring), value: (.workflowPath | sub("@refs/.*$"; ""))}) | from_entries' <<< "$runs" > "$workflow_paths_file"; then
+                echo "cannot build workflow path index" >&2
+                exit 2
+              fi
+            else
+              printf '{}\n' > "$workflow_paths_file" || { echo "cannot stage empty workflow path index" >&2; exit 2; }
             fi
           else
             workflow_paths_status=$?
-            if [[ "$workflow_paths_status" -ne 1 ]]; then
-              echo "cannot validate Actions history for workflow path indexing (jq exit $workflow_paths_status)" >&2
-              exit 2
-            fi
-            printf '{}\n' > "$workflow_paths_file" || { echo "cannot stage empty workflow path index" >&2; exit 2; }
+            echo "cannot validate Actions history for workflow path indexing (jq exit $workflow_paths_status)" >&2
+            exit 2
           fi
           while IFS= read -r pr; do
             number="$(jq -r '.number' <<< "$pr")"
@@ -81,7 +82,7 @@ jobs:
             checks="$(jq -c '[.statusCheckRollup[]? | select(((.name // .context // "") | contains("PR metadata edit")) | not)]' <<< "$pr")"
             if [[ "$(jq 'length' <<< "$checks")" -gt 0 ]]; then
               ci="HEAD-ONLY / BASE NOT VERIFIED: $(jq -r 'map("\(.name // .context // "check"): \(.status // .state // "unknown")/\(.conclusion // "pending") ([check](\(.detailsUrl // .targetUrl // "")))") | join("<br>")' <<< "$checks")"
-            elif ! jq -e 'type == "array"' >/dev/null 2>&1 <<< "$runs"; then
+            elif [[ "$workflow_runs_type" != "array" ]]; then
               ci="UNKNOWN / ACTIONS API UNAVAILABLE"
             else
               matching="$(jq -c --arg sha "$sha" --arg base "$base_sha" --argjson number "$number" --slurpfile paths "$workflow_paths_file" '
@@ -1036,10 +1037,10 @@ jobs:
           #!/usr/bin/env bash
           set -euo pipefail
           if [[ "$1" == "api" && "$2" == "graphql" && "$3" == "--paginate" ]]; then
-            printf '%s\\n' '{"data":{"repository":{"pullRequests":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":"terminal"},"nodes":[{"number":88,"title":"boundary jq failure","headRefName":"a","headRefOid":"head-88","baseRefOid":"base-88","isDraft":false,"url":"https://example.test/88","headRef":{"target":null}}]}}}}'
+            printf '%s\n' '{"data":{"repository":{"pullRequests":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":"terminal"},"nodes":[{"number":88,"title":"boundary jq failure","headRefName":"a","headRefOid":"head-88","baseRefOid":"base-88","isDraft":false,"url":"https://example.test/88","headRef":{"target":null}}]}}}}'
             exit 0
           elif [[ "$1" == "api" && "$2" == "graphql" && "$3" == "-f" ]]; then
-            printf '%s\\n' '{"data":{"repository":{"pullRequests":{"totalCount":1,"nodes":[{"number":88}]}}}}'
+            printf '%s\n' '{"data":{"repository":{"pullRequests":{"totalCount":1,"nodes":[{"number":88}]}}}}'
             exit 0
           fi
           exit 99
