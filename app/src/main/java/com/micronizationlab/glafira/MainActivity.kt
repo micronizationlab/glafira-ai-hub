@@ -55,8 +55,12 @@ import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.asCoroutineDispatcher
+import java.util.concurrent.Callable
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Future
+import java.util.concurrent.FutureTask
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.Executors
 import java.text.SimpleDateFormat
@@ -71,12 +75,64 @@ import kotlin.math.sin
  * so work from a disposed screen cannot overtake a later mutation or a read from a reopened screen.
  */
 internal object ChatStorageQueue {
-    private val executor = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "glafira-chat-storage").apply { isDaemon = true }
+    private val lock = Any()
+    private val pendingDrafts = mutableMapOf<String, DraftTask>()
+    private val executor = ThreadPoolExecutor(
+        1,
+        1,
+        0L,
+        java.util.concurrent.TimeUnit.MILLISECONDS,
+        LinkedBlockingQueue<Runnable>()
+    ) { runnable -> Thread(runnable, "glafira-chat-storage").apply { isDaemon = true } }
+
+    fun <T> submit(block: suspend () -> T): Future<T> = synchronized(lock) {
+        // A normal operation is a FIFO barrier: later draft edits must queue after it.
+        pendingDrafts.clear()
+        executor.submit<T> { kotlinx.coroutines.runBlocking { block() } }
     }
 
-    fun <T> submit(block: suspend () -> T): java.util.concurrent.Future<T> =
-        executor.submit<T> { kotlinx.coroutines.runBlocking { block() } }
+    fun <T> submitRead(block: suspend () -> T): Future<T> = synchronized(lock) {
+        pendingDrafts.clear()
+        val task = object : FutureTask<T>(Callable { kotlinx.coroutines.runBlocking { block() } }) {
+            override fun done() {
+                if (isCancelled) executor.remove(this)
+            }
+        }
+        executor.execute(task)
+        task
+    }
+
+    fun submitDraft(historyKey: String, save: suspend () -> Unit) {
+        synchronized(lock) {
+            val queued = pendingDrafts[historyKey]
+            if (queued != null && !queued.started) {
+                // Coalesce only while this save is still adjacent in the shared FIFO queue.
+                queued.action = save
+            } else {
+                DraftTask(historyKey, save).also { task ->
+                    pendingDrafts[historyKey] = task
+                    executor.execute(task)
+                }
+            }
+        }
+    }
+
+    private class DraftTask(
+        private val historyKey: String,
+        initialAction: suspend () -> Unit
+    ) : Runnable {
+        @Volatile var started = false
+        var action: suspend () -> Unit = initialAction
+
+        override fun run() {
+            val selectedAction = synchronized(lock) {
+                started = true
+                if (pendingDrafts[historyKey] === this) pendingDrafts.remove(historyKey)
+                action
+            }
+            runCatching { kotlinx.coroutines.runBlocking { selectedAction() } }
+        }
+    }
 }
 
 /** Serializes project catalog mutations, reads, and their UI publication. */
@@ -94,41 +150,6 @@ internal suspend fun <T> awaitChatStorage(future: Future<T>): T = try {
 }
 
 /** Coalesces pending edits per chat while preserving the last submitted draft value. */
-internal object ChatDraftSaveQueue {
-    private val lock = Any()
-    private val pending = mutableMapOf<String, () -> Unit>()
-    private val scheduled = mutableSetOf<String>()
-
-    fun enqueue(historyKey: String, save: () -> Unit) {
-        val shouldSchedule = synchronized(lock) {
-            pending[historyKey] = save
-            scheduled.add(historyKey)
-        }
-        if (shouldSchedule) {
-            try {
-                ChatStorageQueue.submit { drain(historyKey) }
-            } catch (error: Exception) {
-                synchronized(lock) {
-                    pending.remove(historyKey)
-                    scheduled.remove(historyKey)
-                }
-                throw error
-            }
-        }
-    }
-
-    private fun drain(historyKey: String) {
-        while (true) {
-            val next = synchronized(lock) {
-                val task = pending.remove(historyKey)
-                if (task == null) scheduled.remove(historyKey)
-                task
-            } ?: return
-            runCatching { next() }
-        }
-    }
-}
-
 /** Strongly held per-chat edit generations stay shared across screens and queued work. */
 internal object ChatDraftRevisionRegistry {
     private val revisions = HashMap<String, AtomicLong>()
@@ -910,8 +931,7 @@ fun ChatScreen(
         while (true) {
             try {
                 val shouldLoadPinned = !historyInitialized
-                val (history, pending, loadedPinned) = withContext(Dispatchers.IO) {
-                    awaitChatStorage(ChatStorageQueue.submit {
+                val snapshotFuture = ChatStorageQueue.submitRead {
                         GlafiraCoreMaintenanceGate.withExecution {
                             GlafiraFileMaintenance.withExclusive {
                                 Triple(
@@ -924,14 +944,21 @@ fun ChatScreen(
                                 )
                             }
                         }
-                    })
-                }
-                messages = history
+                    }
+                try {
+                    val (history, pending, loadedPinned) = withContext(Dispatchers.IO) {
+                        awaitChatStorage(snapshotFuture)
+                    }
+                    messages = history
                 pendingMessages = pending
                 if (shouldLoadPinned) {
                     pinned = loadedPinned.orEmpty()
                     lastObservedMessage = history.lastOrNull()
                     historyInitialized = true
+                }
+                } finally {
+                    // Remove obsolete queued snapshots when this polling effect is cancelled.
+                    snapshotFuture.cancel(false)
                 }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
@@ -983,7 +1010,7 @@ fun ChatScreen(
     fun enqueueDraftSave(value: String) {
         val queuedHistoryKey = historyKey
         try {
-            ChatDraftSaveQueue.enqueue(queuedHistoryKey) {
+            ChatStorageQueue.submitDraft(queuedHistoryKey) {
                 try {
                     saveDraft(context, project.id, agent.n, value)
                 } catch (error: Exception) {
