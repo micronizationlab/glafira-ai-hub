@@ -774,7 +774,7 @@ printf '%s\n' "$normalized_pr" >> "$normalized_prs_file"
                 and (.head_sha | type) == "string" and .head_sha != ""
                 and (.name | type) == "string" and .name != ""
                 and (.display_title | type) == "string"
-                and (.status == "queued" or .status == "in_progress" or .status == "completed")
+                and (.status == "queued" or .status == "in_progress" or .status == "completed" or .status == "waiting" or .status == "requested" or .status == "pending")
                 and ((.conclusion == null) or (.conclusion | type) == "string")
                 and (.created_at | type) == "string" and .created_at != ""
                 and (.html_url | type) == "string" and .html_url != ""
