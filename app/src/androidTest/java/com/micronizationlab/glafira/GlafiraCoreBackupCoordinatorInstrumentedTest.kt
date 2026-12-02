@@ -525,7 +525,9 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val absent = Files.notExists(path, LinkOption.NOFOLLOW_LINKS)
         if (!exists && !absent) throw IOException("Cannot determine whether the rollback journal directory exists.")
         val parent = path.parent ?: throw IOException("Rollback journal path has no parent directory.")
-        val quarantines = Files.newDirectoryStream(parent, ".cleanup-*-journal").use { it.toList() }
+        val deterministicQuarantines = Files.newDirectoryStream(parent, ".cleanup-*-journal").use { it.toList() }
+        val legacyQuarantines = Files.newDirectoryStream(parent, ".cleanup-*-journal-*").use { it.toList() }
+        val quarantines = (deterministicQuarantines + legacyQuarantines).distinct()
         if (quarantines.size > 1) {
             throw IOException("Multiple quarantined rollback journal directories exist; preserving all for manual recovery.")
         }
@@ -686,10 +688,25 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val quarantinedJournal = expectedNoBackupRoot.resolve(".cleanup-" + runId + "-journal")
         val canonicalJournalExists = Files.exists(canonicalJournal, LinkOption.NOFOLLOW_LINKS)
         val quarantinedJournalExists = Files.exists(quarantinedJournal, LinkOption.NOFOLLOW_LINKS)
-        check(!(canonicalJournalExists && quarantinedJournalExists)) {
-            "Both canonical and quarantined rollback journal directories exist; preserving both for manual recovery."
+        val legacyJournalQuarantines = if (Files.isDirectory(expectedNoBackupRoot, LinkOption.NOFOLLOW_LINKS)) {
+            Files.newDirectoryStream(expectedNoBackupRoot, ".cleanup-" + runId + "-journal-*").use { it.toList() }
+        } else emptyList()
+        check(legacyJournalQuarantines.size <= 1) {
+            "Multiple legacy quarantined rollback directories exist; preserving all for manual recovery."
         }
-        val expectedJournal = if (canonicalJournalExists) canonicalJournal else quarantinedJournal
+        check(!(canonicalJournalExists && (quarantinedJournalExists || legacyJournalQuarantines.isNotEmpty())) &&
+            !(quarantinedJournalExists && legacyJournalQuarantines.isNotEmpty())
+        ) {
+            "Multiple canonical or quarantined rollback journal directories exist; preserving all for manual recovery."
+        }
+        val legacyJournalQuarantine = !canonicalJournalExists &&
+            !quarantinedJournalExists && legacyJournalQuarantines.size == 1
+        val expectedJournal = when {
+            canonicalJournalExists -> canonicalJournal
+            quarantinedJournalExists -> quarantinedJournal
+            legacyJournalQuarantines.size == 1 -> legacyJournalQuarantines.single()
+            else -> canonicalJournal
+        }
         val cleanupPlanName = expectedJournal.fileSystem.getPath("cleanup-plan")
         val dataRoot = appContext.dataDir.toPath().toAbsolutePath().normalize()
         val cacheRoot = appContext.cacheDir.toPath().toAbsolutePath().normalize()
@@ -850,6 +867,11 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                             }
                             val cleanupPlanRecords = linkedMapOf<String, String>()
                             if (planAttributes == null) {
+                                if (legacyJournalQuarantine) {
+                                    check(entries.isEmpty()) {
+                                        "Legacy final-directory quarantine is not empty and has no pre-move manifest; preserving it."
+                                    }
+                                }
                                 check(entries.none { originalNameForQuarantine(it.fileName.toString()) != null }) {
                                     "Refusing to resume a quarantined rollback entry without its durable identity manifest."
                                 }
