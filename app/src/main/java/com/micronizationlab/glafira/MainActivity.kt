@@ -155,6 +155,8 @@ private fun WorkspaceApp() {
             val loaded = withContext(Dispatchers.IO) { loadProjects(context) }
             projects = loaded
             currentProject = loaded.firstOrNull() ?: defaultProjects().first()
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (error: Exception) {
             ToastHelper.short(context, error.message ?: "Не удалось загрузить проекты.")
         }
@@ -682,6 +684,8 @@ fun ChatScreen(
         try {
             val savedDraft = withContext(draftIoDispatcher) { loadDraft(context, project.id, agent.n) }
             if (!draftInitialized) inputText = savedDraft
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (error: Exception) {
             ToastHelper.short(context, error.message ?: "Не удалось загрузить черновик.")
         } finally {
@@ -766,6 +770,8 @@ fun ChatScreen(
         scope.launch {
             try {
                 withContext(draftIoDispatcher) { savePinned(context, historyKey, updated) }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
                 ToastHelper.short(context, error.message ?: "Не удалось сохранить закрепления.")
             }
@@ -867,6 +873,8 @@ fun ChatScreen(
                     if (inputText == text) inputText = ""
                     onOpenSettings()
                     ToastHelper.short(context, "Открыл настройки подключения GitHub.")
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
                 } catch (error: Exception) {
                     ToastHelper.short(context, error.message ?: "Не удалось очистить черновик.")
                 }
@@ -976,6 +984,8 @@ fun ChatScreen(
                 }
                 SoundHelper.playSent()
                 PendingDeliveryRuntime.dispatch(context, pending, fullPrompt)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
                 ToastHelper.short(context, "Не удалось сохранить сообщение. Черновик оставлен: ${error.message ?: "ошибка хранилища"}")
             } finally {
