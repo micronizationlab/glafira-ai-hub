@@ -82,57 +82,102 @@ class MainActivity : FragmentActivity() {
 @Composable
 fun App() {
     val context = LocalContext.current
-    var needsRecovery by remember { mutableStateOf(GlafiraCoreBackupCoordinator.hasInterruptedRestore(context)) }
+    val scope = rememberCoroutineScope()
+    var needsRecovery by remember { mutableStateOf(false) }
+    var recoveryProbeComplete by remember { mutableStateOf(false) }
+    var recoveryProbeRunning by remember { mutableStateOf(false) }
     var recoveryUnlocked by remember { mutableStateOf(!isBiometricEnabled(context)) }
-    if (needsRecovery) {
-        val activity = context as? androidx.fragment.app.FragmentActivity
-        if (!recoveryUnlocked) {
-            LaunchedEffect(needsRecovery) {
-                if (activity != null) {
-                    showBiometricPrompt(
-                        activity = activity,
-                        onSuccess = { recoveryUnlocked = true },
-                        onError = { }
-                    )
-                }
+
+    // Durable recovery inspection touches the filesystem. Keep WorkspaceApp closed
+    // until the first probe finishes off the main thread.
+    LaunchedEffect(context) {
+        recoveryProbeRunning = true
+        try {
+            needsRecovery = withContext(Dispatchers.IO) {
+                GlafiraCoreBackupCoordinator.hasInterruptedRestore(context)
             }
-            Column(
-                Modifier.fillMaxSize().background(Bg).padding(16.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                Text("GLAFIRA", color = Gr, fontSize = 32.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
-                Spacer(Modifier.height(8.dp))
-                Text("ВОССТАНОВЛЕНИЕ ЗАБЛОКИРОВАНО", color = Tx, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
-                Text("Подтверди личность, чтобы открыть резервное копирование и восстановление.", color = Tx)
-                Spacer(Modifier.height(24.dp))
-                Button(
-                    onClick = {
-                        if (activity != null) {
-                            showBiometricPrompt(
-                                activity = activity,
-                                onSuccess = { recoveryUnlocked = true },
-                                onError = { }
-                            )
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = Gr, contentColor = Bg)
+        } catch (_: Exception) {
+            needsRecovery = true
+        } finally {
+            recoveryProbeComplete = true
+            recoveryProbeRunning = false
+        }
+    }
+
+    when {
+        !recoveryProbeComplete -> Column(
+            Modifier.fillMaxSize().background(Bg).padding(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Text("Проверка состояния восстановления…", color = Gr, fontSize = 16.sp)
+        }
+        needsRecovery -> {
+            val activity = context as? androidx.fragment.app.FragmentActivity
+            if (!recoveryUnlocked) {
+                LaunchedEffect(needsRecovery) {
+                    if (activity != null) {
+                        showBiometricPrompt(
+                            activity = activity,
+                            onSuccess = { recoveryUnlocked = true },
+                            onError = { }
+                        )
+                    }
+                }
+                Column(
+                    Modifier.fillMaxSize().background(Bg).padding(16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
                 ) {
-                    Text("РАЗБЛОКИРОВАТЬ")
+                    Text("GLAFIRA", color = Gr, fontSize = 32.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                    Spacer(Modifier.height(8.dp))
+                    Text("ВОССТАНОВЛЕНИЕ ЗАБЛОКИРОВАНО", color = Tx, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                    Text("Подтверди личность, чтобы открыть резервное копирование и восстановление.", color = Tx)
+                    Spacer(Modifier.height(24.dp))
+                    Button(
+                        onClick = {
+                            if (activity != null) {
+                                showBiometricPrompt(
+                                    activity = activity,
+                                    onSuccess = { recoveryUnlocked = true },
+                                    onError = { }
+                                )
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = Gr, contentColor = Bg)
+                    ) {
+                        Text("РАЗБЛОКИРОВАТЬ")
+                    }
                 }
-            }
-        } else {
-            Column(Modifier.fillMaxSize().background(Bg).padding(16.dp).verticalScroll(androidx.compose.foundation.rememberScrollState())) {
-                Text("Восстановление было прервано", color = Red, fontSize = 20.sp)
-                Text("Введите пароль прерванного восстановления и выполните откат ниже. Рабочие данные и отправка задач заблокированы до завершения отката.", color = Tx)
-                // Keep the explicit recovery-state action visible before the detailed form.
-                Button(onClick = { needsRecovery = GlafiraCoreBackupCoordinator.hasInterruptedRestore(context) }) {
-                    Text("ПРОВЕРИТЬ И ПРОДОЛЖИТЬ")
+            } else {
+                Column(Modifier.fillMaxSize().background(Bg).padding(16.dp).verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+                    Text("Восстановление было прервано", color = Red, fontSize = 20.sp)
+                    Text("Введите пароль прерванного восстановления и выполните откат ниже. Рабочие данные и отправка задач заблокированы до завершения отката.", color = Tx)
+                    Button(
+                        enabled = !recoveryProbeRunning,
+                        onClick = {
+                            scope.launch {
+                                recoveryProbeRunning = true
+                                try {
+                                    needsRecovery = withContext(Dispatchers.IO) {
+                                        GlafiraCoreBackupCoordinator.hasInterruptedRestore(context)
+                                    }
+                                } catch (_: Exception) {
+                                    needsRecovery = true
+                                } finally {
+                                    recoveryProbeRunning = false
+                                }
+                            }
+                        }
+                    ) {
+                        Text(if (recoveryProbeRunning) "ПРОВЕРКА…" else "ПРОВЕРИТЬ И ПРОДОЛЖИТЬ")
+                    }
+                    BackupSettingsSection()
                 }
-                BackupSettingsSection()
             }
         }
-    } else WorkspaceApp()
+        else -> WorkspaceApp()
+    }
 }
 
 @Composable
@@ -817,6 +862,32 @@ fun ChatScreen(
                 }
             }
             return
+        }
+        if (agent.n == "ГЛАФИРА") {
+            val githubIntent = try {
+                AndroidGitHubChatIntentParser.parse(text)
+            } catch (error: IllegalArgumentException) {
+                ToastHelper.short(context, "Команда GitHub отклонена: " + (error.message ?: "некорректные параметры") + ".")
+                return
+            }
+            if (githubIntent != null) {
+                try {
+                    val core = GlafiraCoreRuntimeOwner.get(context)
+                    val task = AndroidGitHubChatTaskFactory.create(project.id, githubIntent)
+                    val queued = core.enqueue(task)
+                    clearDraft(context, project.id, agent.n)
+                    if (inputText == text) inputText = ""
+                    val status = if (core.isEnabled) {
+                        "Задание GitHub сохранено в Core. Разрешение github.repo.read будет проверено перед выполнением."
+                    } else {
+                        "Задание GitHub сохранено в Core. Автономное выполнение пока приостановлено."
+                    }
+                    ToastHelper.short(context, if (queued.inserted) status else "Такое задание уже зарегистрировано в Core.")
+                } catch (error: Exception) {
+                    ToastHelper.short(context, "Не удалось сохранить задание GitHub в Core: " + (error.message ?: "ошибка"))
+                }
+                return
+            }
         }
         val now = Date()
         val projectContext = buildProjectContext(context, project.id, agent.n)
