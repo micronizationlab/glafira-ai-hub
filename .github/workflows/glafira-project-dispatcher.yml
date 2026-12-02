@@ -2116,41 +2116,50 @@ jobs:
             echo "raw synthetic projection credential reached the sanitized diagnostic" >&2; exit 1
           fi
 
-          # Unreadable diagnostic paths must not suppress the fail-closed UNKNOWN report.
-          mkdir -p "$tmp/unreadable-runner-temp/glafira-open-prs-graphql-error.log"
-          cat > "$tmp/fake-bin/gh" <<'GH_UNREADABLE_TRANSPORT'
+          # An unusable temporary directory must fail before any API request starts.
+          printf '%s\n' "not-a-directory" > "$tmp/unreadable-tmpdir"
+          cat > "$tmp/fake-bin/gh" <<'GH_UNREADABLE_TEMP'
           #!/usr/bin/env bash
+          printf '%s\n' called >> "$CALL_LOG"
           exit 23
-          GH_UNREADABLE_TRANSPORT
+          GH_UNREADABLE_TEMP
           chmod +x "$tmp/fake-bin/gh"
-          if RUNNER_TEMP="$tmp/unreadable-runner-temp" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/unreadable-transport.stdout" 2>"$tmp/unreadable-transport.err"; then
-            echo "unreadable transport diagnostic was incorrectly accepted" >&2; exit 1
+          : > "$tmp/unreadable-transport.calls"
+          if TMPDIR="$tmp/unreadable-tmpdir" CALL_LOG="$tmp/unreadable-transport.calls" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/unreadable-transport.stdout" 2>"$tmp/unreadable-transport.err"; then
+            echo "unusable temporary directory was incorrectly accepted" >&2; exit 1
           else
             [[ "$?" -eq 1 ]]
           fi
-          grep -Fq "cannot open GraphQL transport diagnostic log; request was not started" "$tmp/unreadable-transport.err"
           [[ ! -s "$tmp/unreadable-transport.stdout" ]]
-          if grep -Fq "cursor-based open-PR inventory unavailable" "$tmp/unreadable-transport.err"; then
-            echo "transport log-open failure was misreported as a gh request failure" >&2; exit 1
-          fi
+          [[ ! -s "$tmp/unreadable-transport.calls" ]]
+          grep -Fq "mktemp" "$tmp/unreadable-transport.err"
 
-          validation_runner_temp="$tmp/unreadable-validation-runner-temp"
-          mkdir -p "$validation_runner_temp/glafira-open-prs-graphql-validation-error.log"
-          cat > "$tmp/fake-bin/gh" <<'GH_UNREADABLE_VALIDATION'
+          # Failure to allocate the validation diagnostic file also prevents requests.
+          mkdir -p "$tmp/unreadable-validation-tmpdir"
+          cat > "$tmp/failing-mktemp-bin/mktemp" <<'MKTEMP_FAIL'
           #!/usr/bin/env bash
-          printf '%s\n' '{"data":{"repository":{"pullRequests":{"nodes":{}}}}}'
-          GH_UNREADABLE_VALIDATION
-          chmod +x "$tmp/fake-bin/gh"
-          if RUNNER_TEMP="$validation_runner_temp" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/unreadable-validation.stdout" 2>"$tmp/unreadable-validation.err"; then
-            echo "unreadable validation diagnostic was incorrectly accepted" >&2; exit 1
+          set -euo pipefail
+          count="$(cat "$MKTEMP_CALLS" 2>/dev/null || printf '0')"
+          count=$((count + 1))
+          printf '%s' "$count" > "$MKTEMP_CALLS"
+          if [[ "$count" -eq 3 ]]; then
+            echo "validation diagnostic file allocation failed" >&2
+            exit 1
+          fi
+          exec /usr/bin/mktemp "$@"
+          MKTEMP_FAIL
+          chmod +x "$tmp/failing-mktemp-bin/mktemp"
+          : > "$tmp/validation-mktemp.calls"
+          : > "$tmp/validation-mktemp-gh.calls"
+          if TMPDIR="$tmp/unreadable-validation-tmpdir" MKTEMP_CALLS="$tmp/validation-mktemp.calls" CALL_LOG="$tmp/validation-mktemp-gh.calls" PATH="$tmp/failing-mktemp-bin:$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/unreadable-validation.stdout" 2>"$tmp/unreadable-validation.err"; then
+            echo "validation diagnostic allocation failure was incorrectly accepted" >&2; exit 1
           else
             [[ "$?" -eq 1 ]]
           fi
-          grep -Fq "cannot open GraphQL validation diagnostic log; response cannot be validated" "$tmp/unreadable-validation.err"
+          [[ "$(cat "$tmp/validation-mktemp.calls")" == "3" ]]
+          [[ ! -s "$tmp/validation-mktemp-gh.calls" ]]
           [[ ! -s "$tmp/unreadable-validation.stdout" ]]
-          if grep -Fq "GraphQL response validation failed" "$tmp/unreadable-validation.err"; then
-            echo "validation log-open failure was misreported as a jq validation failure" >&2; exit 1
-          fi
+          grep -Fq "validation diagnostic file allocation failed" "$tmp/unreadable-validation.err"
 
           # A malformed page after a valid page must still fail schema validation.
           cat > "$tmp/fake-bin/gh" <<'GH_MALFORMED_LATER_PAGE'
