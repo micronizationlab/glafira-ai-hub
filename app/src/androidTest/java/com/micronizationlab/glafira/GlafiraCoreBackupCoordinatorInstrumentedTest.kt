@@ -1786,6 +1786,32 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
+    fun rejectedArchiveStillRemovesOwnedPlaintextSnapshotExport() = runBlocking {
+        val passphrase = "GLAFIRA-rejected-archive-cleanup".toCharArray()
+        val snapshotDirectory = File(context.filesDir, ".glafira-core-snapshot")
+        val snapshotExport = File(context.filesDir, GlafiraPortableCoreSnapshot.PATH)
+        val invalidArchive = File(context.cacheDir, "rejected-restore-${testRunId}.glb")
+        try {
+            check(snapshotDirectory.mkdirs())
+            snapshotExport.writeText("stale plaintext Core export", Charsets.UTF_8)
+            invalidArchive.writeText("not an authenticated GLAFIRA archive", Charsets.UTF_8)
+
+            assertThrows(IllegalArgumentException::class.java) {
+                runBlocking { isolatedCoordinator().restore(invalidArchive, passphrase) }
+            }
+
+            assertFalse("Rejected restore must remove the owned plaintext export", snapshotExport.exists())
+            assertFalse("Rejected restore must remove its now-empty snapshot directory", snapshotDirectory.exists())
+            assertFalse("Rejected restore must not publish a rollback journal",
+                File(context.noBackupFilesDir, "glafira-restore-journal").exists())
+        } finally {
+            snapshotDirectory.deleteRecursively()
+            invalidArchive.delete()
+            passphrase.fill(0.toChar())
+        }
+    }
+
+    @Test
     fun restoreRejectsUnexpectedReservedSnapshotEntryBeforeRollbackOrMutation() = runBlocking {
         store.enqueue(task("reserved-snapshot-preflight"))
         val passphrase = "GLAFIRA-reserved-snapshot-preflight".toCharArray()
