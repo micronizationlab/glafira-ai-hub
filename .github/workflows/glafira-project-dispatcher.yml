@@ -2125,7 +2125,7 @@ jobs:
           cat > "$tmp/fake-bin/gh" <<'GH_MALFORMED_LATER_PAGE'
           #!/usr/bin/env bash
           set -euo pipefail
-          [[ "$1" == "api" && "$2" == "graphql" && "$3" == "--paginate" ]] || exit 90
+          [[ "$1" == "api" && "$2" == "graphql" && "$3" == "-f" ]] || exit 90
           cat <<'JSON'
           {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"cursor-one"},"nodes":[{"number":1,"title":"valid","headRefName":"a","headRefOid":"h1","baseRefOid":"b1","isDraft":false,"url":"https://example.test/1","statusCheckRollup":{"contexts":{"nodes":[]}}}]}}}}
           {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":{}}}}}
