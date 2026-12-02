@@ -93,7 +93,7 @@ jobs:
             url="$(jq -r '.url // ""' <<< "$pr")"
             checks="$(jq -c '[.statusCheckRollup[]? | select(((.name // .context // "") | contains("PR metadata edit")) | not)]' <<< "$pr")"
             if [[ "$(jq 'length' <<< "$checks")" -gt 0 ]]; then
-              ci="HEAD-ONLY / BASE NOT VERIFIED: $(jq -r 'map("<code>" + ((.name // .context // "check") | gsub("[^[:alnum:] _.,:;!?/-]"; " ")) + ": " + ((.status // .state // "unknown") | gsub("[^[:alnum:] _.,:;!?/-]"; " ")) + "/" + ((.conclusion // "pending") | gsub("[^[:alnum:] _.,:;!?/-]"; " ")) + "</code>") | join("<br>")' <<< "$checks")"
+              ci="HEAD-ONLY / BASE NOT VERIFIED: $(jq -r 'map("<code>" + ((.name // .context // "check") | gsub("[^[:alnum:] _.,:;!?/+=-]"; " ")) + ": " + ((.status // .state // "unknown") | gsub("[^[:alnum:] _.,:;!?/-]"; " ")) + "/" + ((.conclusion // "pending") | gsub("[^[:alnum:] _.,:;!?/-]"; " ")) + "</code>") | join("<br>")' <<< "$checks")"
             elif ! jq -e 'type == "array"' >/dev/null 2>&1 <<< "$runs"; then
               ci="UNKNOWN / ACTIONS API UNAVAILABLE"
             else
@@ -697,7 +697,7 @@ jobs:
           [
             {"number":553,"title":"current [link](https://evil.test) | title","headRefName":"docs/reconcile","headRefOid":"sha-current","baseRefOid":"base-current","isDraft":false,"url":"https://example.test/pr/553","statusCheckRollup":[]},
             {"number":554,"title":"stale only","headRefName":"feature/stale","headRefOid":"sha-new","baseRefOid":"base-new","isDraft":true,"url":"https://example.test/pr/554","statusCheckRollup":[]},
-            {"number":555,"title":"rollup preferred","headRefName":"feature/rollup","headRefOid":"sha-rollup","baseRefOid":"base-rollup","isDraft":false,"url":"https://example.test/pr/555","statusCheckRollup":[{"name":"required | injected\nnext","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://evil.test/check-destination"}]},
+            {"number":555,"title":"rollup preferred","headRefName":"feature/rollup","headRefOid":"sha-rollup","baseRefOid":"base-rollup","isDraft":false,"url":"https://example.test/pr/555","statusCheckRollup":[{"name":"required | injected\nnext","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://evil.test/check-destination"},{"name":"build+linux","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/build-plus"},{"name":"build=linux","status":"COMPLETED","conclusion":"FAILURE","detailsUrl":"https://example.test/build-equals"}]},
             {"number":556,"title":"queued exact head","headRefName":"feature/queued","headRefOid":"sha-queued","baseRefOid":"base-queued","isDraft":false,"url":"https://example.test/pr/556","statusCheckRollup":[]},
             {"number":557,"title":"skipped exact head","headRefName":"feature/skipped","headRefOid":"sha-skipped","baseRefOid":"base-skipped","isDraft":false,"url":"https://example.test/pr/557","statusCheckRollup":[]},
             {"number":558,"title":"in progress exact head","headRefName":"feature/in-progress","headRefOid":"sha-progress","baseRefOid":"base-progress","isDraft":false,"url":"https://example.test/pr/558","statusCheckRollup":[]},
@@ -772,7 +772,7 @@ jobs:
           [[ "$row553" == *'Android CI: COMPLETED/success ([run](https://example.test/run/android-new))'* && "$row553" != *'android-old'* && "$row553" != *'wrong-base'* ]]
           grep -q 'NO MATCHING RUN FOR EXACT PR/HEAD/BASE' <<< "$(grep -F '| [#554]' <<< "$output")"
           row555="$(grep -F '| [#555]' <<< "$output")"
-          [[ "$row555" == '| [#555](https://example.test/pr/555) rollup preferred | <code>feature/rollup</code> | <code>sha-rollup</code> | HEAD-ONLY / BASE NOT VERIFIED: <code>required   injected next: COMPLETED/SUCCESS</code> | false |' ]]
+          [[ "$row555" == *'<code>required   injected next: COMPLETED/SUCCESS</code><br><code>build+linux: COMPLETED/SUCCESS</code><br><code>build=linux: COMPLETED/FAILURE</code>'* ]]
           if [[ "$row555" == *"evil.test"* || "$row555" == *"check-destination"* ]]; then
             echo "check destination leaked into rendered status row" >&2; exit 1
           fi
