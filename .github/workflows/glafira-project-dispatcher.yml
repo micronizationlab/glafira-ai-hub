@@ -1511,13 +1511,26 @@ jobs:
             local label="$1"
             local command="$2"
             local probe_script
+            local diagnostic_file
+            local probe_status
             probe_script='
           label="$1"
           trap '\''status=$?; failed_command="$BASH_COMMAND"; printf "Probe %s\nProbe command failed (exit %s): %s\nProbe returned exit %s\n" "$label" "$status" "$failed_command" "$status" >&2; exit "$status"'\'' ERR
           shopt -s inherit_errexit
           eval "$2"
           '
-            bash -Eeuo pipefail -c "$probe_script" _ "$label" "$command"
+            diagnostic_file="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/dispatcher-probe.XXXXXX")" || return 2
+            if bash -Eeuo pipefail -c "$probe_script" _ "$label" "$command" 2>"$diagnostic_file"; then
+              cat "$diagnostic_file" >&2
+              rm -f -- "$diagnostic_file"
+              return 0
+            else
+              probe_status=$?
+              cat "$diagnostic_file" >&2
+              printf 'Probe %s (exit %s) returned exit %s\n' "$label" "$probe_status" "$probe_status" >&2
+              rm -f -- "$diagnostic_file"
+              return "$probe_status"
+            fi
           }
           renderer="$RUNNER_TEMP/render-dispatcher-status.sh"
           fetch_prs="$RUNNER_TEMP/fetch-open-prs.sh"
