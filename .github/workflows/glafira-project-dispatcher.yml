@@ -1536,8 +1536,8 @@ jobs:
           grep -q 'GLAFIRA Java Format Check: COMPLETED/success' <<< "$row562"
           grep -q 'Security Scan: COMPLETED/success' <<< "$row562"
           if grep -q 'metadata-skipped' <<< "$row562"; then echo "metadata-skipped leaked into the rendered row" >&2; exit 1; fi
-          grep -q 'NO MATCHING RUN FOR EXACT PR/HEAD/BASE IN NEWEST 1,000 ACTIONS RUNS IN NEWEST 1,000 ACTIONS RUNS' <<< "$(grep -F '| [#563]' <<< "$output")"
-          grep -q 'NO MATCHING RUN FOR EXACT PR/HEAD/BASE IN NEWEST 1,000 ACTIONS RUNS IN NEWEST 1,000 ACTIONS RUNS' <<< "$(grep -F '| [#564]' <<< "$output")"
+          grep -q 'NO MATCHING RUN FOR EXACT PR/HEAD/BASE IN NEWEST 1,000 ACTIONS RUNS' <<< "$(grep -F '| [#563]' <<< "$output")"
+          grep -q 'NO MATCHING RUN FOR EXACT PR/HEAD/BASE IN NEWEST 1,000 ACTIONS RUNS' <<< "$(grep -F '| [#564]' <<< "$output")"
           jq -n '[{number:572,title:"malformed draft string",headRefName:"feature/draft-string",headRefOid:"draft-string-head",baseRefName:"main",baseRefOid:"draft-string-base",isDraft:"false",url:"https://example.test/572"}]' > "$tmp/string-draft.json"
            if bash "$renderer" "$tmp/string-draft.json" "$tmp/no-runs.json"; then
              echo "renderer accepted non-Boolean isDraft" >&2; exit 1
