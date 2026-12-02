@@ -3575,15 +3575,13 @@ jobs:
           jq -e 'length == 2 and map(.isDraft) == [false,true]' <<< "$graphql_draft_pair" >/dev/null
           printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":7002,"state":"OPEN","title":"string draft","headRefName":"feature/bad-draft","baseRefName":"main","headRefOid":"bad-draft-head","baseRefOid":"bad-draft-base","isDraft":"false","url":"https://example.test/7002"}]}}}}' > "$tmp/graphql-string-draft.jsonl"
           printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":7004,"state":"OPEN","title":"empty base ref","headRefName":"feature/empty-base","baseRefName":"","headRefOid":"empty-base-head","baseRefOid":"empty-base-sha","isDraft":false,"url":"https://example.test/7004"}]}}}}' > "$tmp/graphql-empty-base-ref.jsonl"
-          empty_base_fallback="$(DISPATCHER_GRAPHQL_FIXTURE="$tmp/graphql-empty-base-ref.jsonl" DISPATCHER_REST_FIXTURE="$tmp/rest-valid.json" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub)"
-          jq -e 'length == 1 and .[0].number == 7001' <<< "$empty_base_fallback" >/dev/null
-          if DISPATCHER_GRAPHQL_FIXTURE="$tmp/graphql-empty-base-ref.jsonl" DISPATCHER_REST_FIXTURE="$tmp/rest-invalid.json" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub 2>"$tmp/empty-base-fallback.err"; then
-            echo "empty GraphQL base ref with invalid REST fallback was incorrectly accepted" >&2; exit 1
+          if DISPATCHER_GRAPHQL_FIXTURE="$tmp/graphql-empty-base-ref.jsonl" DISPATCHER_REST_EXIT=99 DISPATCHER_GH_TRACE="$tmp/empty-base-no-rest.trace" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/empty-base.stdout" 2>"$tmp/empty-base.stderr"; then
+            echo "empty GraphQL base ref was incorrectly accepted" >&2; exit 1
           else
-            [[ "$?" -eq 2 ]]
+            [[ "$?" -eq 1 ]]
           fi
-          grep -Fq '"baseRefType":"string"' "$tmp/empty-base-fallback.err"
-          grep -Fq 'malformed pages or records' "$tmp/empty-base-fallback.err"
+          grep -Fq 'GraphQL response validation failed' "$tmp/empty-base.stderr"
+          ! grep -Fq 'ARGS:api --paginate' "$tmp/empty-base-no-rest.trace"
           printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":7005,"state":"OPEN","title":"stacked PR","headRefName":"feature/stacked","baseRefName":"feature/root","headRefOid":"stacked-head","baseRefOid":"stacked-base","isDraft":false,"url":"https://example.test/7005"}]}}}}' > "$tmp/graphql-stacked.jsonl"
           stacked_graphql="$(DISPATCHER_GRAPHQL_FIXTURE="$tmp/graphql-stacked.jsonl" DISPATCHER_REST_FIXTURE="$tmp/rest-valid.json" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub)"
           jq -e 'length == 1 and .[0].number == 7005 and .[0].baseRefName == "feature/root"' <<< "$stacked_graphql" >/dev/null
@@ -3598,8 +3596,13 @@ jobs:
             status=$?; [[ "$status" -eq 2 ]]
           fi
           grep -Fq 'malformed pages or records' "$tmp/rest-numeric-base-ref.err"
-           graphql_string_draft_fallback="$(DISPATCHER_GRAPHQL_FIXTURE="$tmp/graphql-string-draft.jsonl" DISPATCHER_REST_FIXTURE="$tmp/rest-valid.json" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub)"
-           jq -e 'length == 1 and .[0].number == 7001 and .[0].isDraft == false' <<< "$graphql_string_draft_fallback" >/dev/null
+          if DISPATCHER_GRAPHQL_FIXTURE="$tmp/graphql-string-draft.jsonl" DISPATCHER_REST_EXIT=99 DISPATCHER_GH_TRACE="$tmp/string-draft-no-rest.trace" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/string-draft.stdout" 2>"$tmp/string-draft.stderr"; then
+            echo "string-valued GraphQL isDraft was incorrectly accepted" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          grep -Fq 'GraphQL response validation failed' "$tmp/string-draft.stderr"
+          ! grep -Fq 'ARGS:api --paginate' "$tmp/string-draft-no-rest.trace"
            # A GraphQL transport outage may emit a partial page before failing.
           # The production fetcher must discard it and use the validated REST fallback.
           transport_fallback="$(DISPATCHER_GRAPHQL_EXIT=42 DISPATCHER_GRAPHQL_FIXTURE="$tmp/graphql-complete.jsonl" DISPATCHER_REST_FIXTURE="$tmp/rest-valid.json" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub)"
@@ -3638,7 +3641,7 @@ jobs:
           # Closed nodes, null nodes, missing state and malformed pages must reject
           # GraphQL and exercise the real REST fallback, not a copied jq filter.
           for malformed in closed null-node missing-state empty-page repeated-cursor overlapping-prs; do
-            echo "Testing GraphQL fallback fixture: $malformed"
+            echo "Testing GraphQL fail-closed fixture: $malformed"
             case "$malformed" in
               closed)
                 printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":7002,"state":"CLOSED","baseRefName":"main","headRefOid":"h","baseRefOid":"b","isDraft":false}]}}}}' > "$tmp/graphql-$malformed.jsonl" ;;
@@ -3653,32 +3656,37 @@ jobs:
               overlapping-prs)
                 printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"cursor-1"},"nodes":[{"number":1,"state":"OPEN","baseRefName":"main","headRefOid":"h1","baseRefOid":"b1","isDraft":false}]}}}}' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":1,"state":"OPEN","baseRefName":"main","headRefOid":"h1","baseRefOid":"b1","isDraft":false}]}}}}' > "$tmp/graphql-$malformed.jsonl" ;;
             esac
-            fallback="$(DISPATCHER_GRAPHQL_FIXTURE="$tmp/graphql-$malformed.jsonl" DISPATCHER_REST_FIXTURE="$tmp/rest-valid.json" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub)"
-            jq -e 'length == 1 and .[0].number == 7001' <<< "$fallback" >/dev/null
+            if DISPATCHER_GRAPHQL_FIXTURE="$tmp/graphql-$malformed.jsonl" DISPATCHER_REST_EXIT=99 DISPATCHER_GH_TRACE="$tmp/graphql-$malformed.trace" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/graphql-$malformed.stdout" 2>"$tmp/graphql-$malformed.stderr"; then
+              echo "malformed GraphQL response was incorrectly accepted: $malformed" >&2; exit 1
+            else
+              [[ "$?" -eq 1 ]]
+            fi
+            grep -Fq 'GraphQL response validation failed' "$tmp/graphql-$malformed.stderr"
+            ! grep -Fq 'ARGS:api --paginate' "$tmp/graphql-$malformed.trace"
           done
 
           # REST malformed state/identity must fail instead of silently producing an empty inventory.
           echo "REST malformed-record test: closed PR"
-           if DISPATCHER_GRAPHQL_FIXTURE="$tmp/graphql-missing-state.jsonl" DISPATCHER_REST_FIXTURE="$tmp/rest-invalid.json" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub; then
+           if DISPATCHER_GRAPHQL_EXIT=42 DISPATCHER_GRAPHQL_FIXTURE="$tmp/graphql-complete.jsonl" DISPATCHER_REST_FIXTURE="$tmp/rest-invalid.json" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub; then
             echo "malformed REST inventory was incorrectly accepted" >&2; exit 1
           else
             status=$?; echo "Expected malformed REST rejection exit: $status"; [[ "$status" -eq 2 ]]
           fi
           echo "REST malformed-record test: non-Boolean Draft"
-           if DISPATCHER_GRAPHQL_FIXTURE="$tmp/graphql-missing-state.jsonl" DISPATCHER_REST_FIXTURE="$tmp/rest-string-draft.json" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub; then
+           if DISPATCHER_GRAPHQL_EXIT=42 DISPATCHER_GRAPHQL_FIXTURE="$tmp/graphql-complete.jsonl" DISPATCHER_REST_FIXTURE="$tmp/rest-string-draft.json" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub; then
              echo "REST string Draft value was incorrectly accepted" >&2; exit 1
            else
              status=$?; echo "Expected malformed REST rejection exit: $status"; [[ "$status" -eq 2 ]]
            fi
           printf '%s\n' '[{"number":7007,"state":"open","head":{"sha":"h7"},"base":"malformed-base","draft":false}]' > "$tmp/rest-string-base.json"
-          if DISPATCHER_GRAPHQL_FIXTURE="$tmp/graphql-missing-state.jsonl" DISPATCHER_REST_FIXTURE="$tmp/rest-string-base.json" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub 2>"$tmp/rest-string-base.err"; then
+          if DISPATCHER_GRAPHQL_EXIT=42 DISPATCHER_GRAPHQL_FIXTURE="$tmp/graphql-complete.jsonl" DISPATCHER_REST_FIXTURE="$tmp/rest-string-base.json" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub 2>"$tmp/rest-string-base.err"; then
             echo "REST string-valued base was incorrectly accepted" >&2; exit 1
           else
             [[ "$?" -eq 2 ]]
           fi
           grep -Fq '"baseRefType":"string"' "$tmp/rest-string-base.err"
           printf '%s\n' '[{"number":7008,"state":"open","head":{"sha":"h8"},"base":{"ref":"main","sha":"b8"},"draft":false},"malformed-record"]' > "$tmp/rest-string-record.json"
-          if DISPATCHER_GRAPHQL_FIXTURE="$tmp/graphql-missing-state.jsonl" DISPATCHER_REST_FIXTURE="$tmp/rest-string-record.json" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub 2>"$tmp/rest-string-record.err"; then
+          if DISPATCHER_GRAPHQL_EXIT=42 DISPATCHER_GRAPHQL_FIXTURE="$tmp/graphql-complete.jsonl" DISPATCHER_REST_FIXTURE="$tmp/rest-string-record.json" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub 2>"$tmp/rest-string-record.err"; then
             echo "REST string record was incorrectly accepted" >&2; exit 1
           else
             [[ "$?" -eq 2 ]]
@@ -3687,7 +3695,7 @@ jobs:
           echo "REST malformed record/base diagnostics preserve per-field types: PASS"
            printf '%s\n' '[{"number":7001,"state":"open","head":{"sha":"h1"},"base":{"ref":"main","sha":"b1"},"draft":false}]' '[{"number":7001,"state":"open","head":{"sha":"h1"},"base":{"ref":"main","sha":"b1"},"draft":false}]' > "$tmp/rest-duplicate.jsonl"
           echo "REST malformed-record test: duplicate page IDs"
-           if DISPATCHER_GRAPHQL_FIXTURE="$tmp/graphql-missing-state.jsonl" DISPATCHER_REST_FIXTURE="$tmp/rest-duplicate.jsonl" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub; then
+           if DISPATCHER_GRAPHQL_EXIT=42 DISPATCHER_GRAPHQL_FIXTURE="$tmp/graphql-complete.jsonl" DISPATCHER_REST_FIXTURE="$tmp/rest-duplicate.jsonl" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub; then
             echo "overlapping REST pages were incorrectly accepted" >&2; exit 1
           else
             status=$?; echo "Expected malformed REST rejection exit: $status"; [[ "$status" -eq 2 ]]
