@@ -754,14 +754,51 @@ printf '%s\n' "$normalized_pr" >> "$normalized_prs_file"
           #!/usr/bin/env bash
           set -euo pipefail
           repo="$1"
-          tmp="$(mktemp)"
-          trap 'rm -f "$tmp"' EXIT
+          tmp="$(mktemp "$RUNNER_TEMP/glafira-workflow-runs.XXXXXX")"
+          page_file="$(mktemp "$RUNNER_TEMP/glafira-workflow-runs-page.XXXXXX")"
+          trap 'rm -f "$tmp" "$page_file"' EXIT
           : > "$tmp"
           # Bound each reconciliation to the newest 1,000 Actions runs.
           for page in $(seq 1 10); do
-            response="$(gh api "repos/$repo/actions/runs?per_page=100&page=$page&sort=created&direction=desc")"
-            count="$(jq '.workflow_runs | length' <<< "$response")"
-            jq -c '.workflow_runs[]? | {
+            : > "$page_file"
+            if ! gh api "repos/$repo/actions/runs?per_page=100&page=$page&sort=created&direction=desc" > "$page_file"; then
+              echo "UNKNOWN: Actions run inventory request failed on page $page." >&2
+              exit 1
+            fi
+            if ! jq -e '
+              type == "object"
+              and (.workflow_runs | type) == "array"
+              and (.workflow_runs | length) <= 100
+              and all(.workflow_runs[];
+                type == "object"
+                and (.head_sha | type) == "string" and .head_sha != ""
+                and (.name | type) == "string" and .name != ""
+                and (.display_title | type) == "string"
+                and (.status == "queued" or .status == "in_progress" or .status == "completed")
+                and ((.conclusion == null) or (.conclusion | type) == "string")
+                and (.created_at | type) == "string" and .created_at != ""
+                and (.html_url | type) == "string" and .html_url != ""
+                and (
+                  .pull_requests == null
+                  or (
+                    (.pull_requests | type) == "array"
+                    and all(.pull_requests[];
+                      type == "object"
+                      and (.number | type) == "number"
+                      and .number > 0
+                      and .number == (.number | floor)
+                      and ((.base == null) or ((.base | type) == "object" and ((.base.sha == null) or (.base.sha | type) == "string")))
+                    )
+                  )
+                )
+              )
+            ' "$page_file" >/dev/null 2>&1; then
+              echo "UNKNOWN: Actions run page $page has an invalid or incomplete response schema; refusing partial run inventory." >&2
+              exit 1
+            fi
+            count="$(jq '.workflow_runs | length' "$page_file")"
+            before="$(wc -l < "$tmp" | tr -d '[:space:]')"
+            if ! jq -c '.workflow_runs[] | {
               headSha: .head_sha,
               workflowName: .name,
               displayTitle: .display_title,
@@ -769,8 +806,16 @@ printf '%s\n' "$normalized_pr" >> "$normalized_prs_file"
               conclusion,
               createdAt: .created_at,
               url: .html_url,
-              pullRequests: [(.pull_requests // [])[]? | {number, base: {sha: (.base.sha // "")}}]
-            }' <<< "$response" >> "$tmp"
+              pullRequests: [(.pull_requests // [])[] | {number, base: {sha: (.base.sha // "")}}]
+            }' "$page_file" >> "$tmp"; then
+              echo "UNKNOWN: validated Actions run rows could not be staged on page $page." >&2
+              exit 1
+            fi
+            after="$(wc -l < "$tmp" | tr -d '[:space:]')"
+            if [[ ! "$before" =~ ^[0-9]+$ || ! "$after" =~ ^[0-9]+$ ]] || (( after - before != count )); then
+              echo "UNKNOWN: staged Actions run row count does not match page $page." >&2
+              exit 1
+            fi
             if [[ "$count" -lt 100 ]]; then break; fi
           done
           jq -s '.' "$tmp"
