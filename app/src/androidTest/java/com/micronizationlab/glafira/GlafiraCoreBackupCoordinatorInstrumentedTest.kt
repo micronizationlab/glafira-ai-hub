@@ -729,6 +729,24 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
+    fun orphanSweepPreservesRegularFileAtFixtureRootWithoutProbingChildren() {
+        val runId = UUID.randomUUID().toString()
+        val alias = "glafira_test_rollback_" + runId.replace("-", "")
+        val ownerDirectory = ensureFixtureKeyOwnerDirectory()
+        val marker = File(ownerDirectory, "glafira-test-key-owner-$runId-primary").apply { writeText(alias) }
+        val root = File(ensureFixtureRootContainer(), "glafira-backup-test-$runId").apply { writeText("not-a-directory") }
+        try {
+            cleanupOwnedLeftoverRollbackFixture()
+            assertTrue("A regular file at a fixture root is preserved for inspection", root.isFile)
+            assertTrue("The owner marker is preserved when the root is not a directory", marker.isFile)
+        } finally {
+            root.delete()
+            marker.delete()
+            syncMarkerDirectory(ownerDirectory)
+        }
+    }
+
+    @Test
     fun orphanSweepPreservesFinalFixtureDirectoryWithoutOwnerRecord() {
         val runId = UUID.randomUUID().toString()
         val root = File(ensureFixtureRootContainer(), "glafira-backup-test-$runId")
@@ -1817,6 +1835,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 val pending = assertThrows(CommittedRestoreCleanupPendingException::class.java) {
                     runBlocking { coordinator.restore(archive, passphrase) }
                 }
+                assertFalse("The post-rename failure hook must be consumed by the retry test", fixtureRuntimeHooks.failCommittedMarkerDirectorySyncOnce)
                 val verification = pending.verification
                 assertTrue("A durably reconfirmed restore returns its verification result with cleanup pending",
                     verification.fileCount > 0)
