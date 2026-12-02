@@ -1185,19 +1185,23 @@ printf '%s\n' "$normalized_pr" >> "$normalized_prs_file"
           count=$((count + 1))
           printf '%s\n' "$count" > "$MK_TEMP_COUNT_FILE"
           if (( count == 2 )); then exit 1; fi
-          exec /usr/bin/mktemp "$@"
+          allocated_path="$(/usr/bin/mktemp "$@")" || exit $?
+          printf '%s\n' "$allocated_path" >> "$MK_TEMP_ALLOCATED_FILE"
+          printf '%s\n' "$allocated_path"
           MKTEMP
           cat > "$tmp/fail-rm-bin/rm" <<'RM'
           #!/usr/bin/env bash
           exit 1
           RM
           chmod +x "$tmp/fail-second-mktemp-bin/mktemp" "$tmp/fail-rm-bin/rm"
-          if MK_TEMP_COUNT_FILE="$tmp/mktemp-count" PATH="$tmp/fail-second-mktemp-bin:$tmp/fail-rm-bin:$PATH" bash "$RUNNER_TEMP/publish-dispatcher-status.sh" "$renderer" "$tmp/prs.json" "$tmp/runs.json" "$allocation_summary"; then
+          : > "$tmp/mktemp-allocated-paths"
+          if MK_TEMP_COUNT_FILE="$tmp/mktemp-count" MK_TEMP_ALLOCATED_FILE="$tmp/mktemp-allocated-paths" PATH="$tmp/fail-second-mktemp-bin:$tmp/fail-rm-bin:$PATH" bash "$RUNNER_TEMP/publish-dispatcher-status.sh" "$renderer" "$tmp/prs.json" "$tmp/runs.json" "$allocation_summary"; then
             echo "publisher accepted a failed readback-file allocation" >&2; exit 1
           fi
           grep -Fq 'preexisting allocation summary marker' "$allocation_summary"
           grep -Fq 'Cannot allocate a verified readback file' "$allocation_summary"
           ! grep -Fq '| PR |' "$allocation_summary"
+          while IFS= read -r allocated_path; do /bin/rm -f -- "$allocated_path"; done < "$tmp/mktemp-allocated-paths"
           echo "publisher reports allocation failure even when best-effort cleanup fails: PASS"
 
           mkdir -p "$tmp/fake-bin"
