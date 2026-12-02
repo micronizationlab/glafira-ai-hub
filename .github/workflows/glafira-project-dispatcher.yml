@@ -1252,6 +1252,7 @@ jobs:
             printf '%s' "$count" > "$DISPATCHER_TARGETED_RATE_COUNTER"
             if [[ "$count" -eq 1 ]]; then
               printf 'HTTP/2.0 429 Too Many Requests\r\nRetry-After: 07\r\n\r\n{"message":"secondary rate limit"}\n'
+              printf '%1301s' '' | tr ' ' 'x' >&2
               echo "gh: secondary rate limit exceeded (HTTP 429)" >&2
               exit 1
             fi
