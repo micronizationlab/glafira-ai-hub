@@ -21,14 +21,12 @@ permissions:
   pull-requests: read
   actions: read
 
-concurrency:
-  # Exact PR validation is isolated per PR so unrelated workflow completions cannot
-  # replace a pending revision check. Non-PR inventory refreshes share one global slot.
-  group: ${{ github.event_name == 'pull_request' && format('glafira-project-dispatcher-pr-{0}', github.event.pull_request.number) || 'glafira-project-dispatcher-global' }}
-  cancel-in-progress: false
-
 jobs:
   project-status:
+    # Job-level concurrency prevents skipped Draft events from replacing ready checks.
+    concurrency:
+      group: ${{ github.event_name == 'pull_request' && format('glafira-project-dispatcher-pr-{0}', github.event.pull_request.number) || format('glafira-project-dispatcher-run-{0}', github.run_id) }}
+      cancel-in-progress: false
     name: Reconcile all active GLAFIRA workstreams
     # Draft PRs are deferred in the report; skip their own PR events and run
     # reconciliation only when ready_for_review (or a later non-PR trigger).
@@ -118,8 +116,9 @@ jobs:
               elif .status == "completed" then "COMPLETED/" + (.conclusion // "UNKNOWN")
               elif .status == "waiting" or .status == "requested" or .status == "pending" then "PENDING/" + .status
               else "UNKNOWN/" + (.status // "missing") end;
-            def matching_status($matching; $history_available):
+            def matching_status($matching; $history_available; $is_draft):
               if ($history_available | not) then "UNKNOWN / ACTIONS API UNAVAILABLE"
+              elif ($matching | length) == 0 and $is_draft then "DRAFT / NOT READY — exact CI deferred until marked ready"
               elif ($matching | length) == 0 then "NO EXACT PR/HEAD/BASE CI EVIDENCE"
               else ($matching | map("<code>" + ((.workflowName // .name // "workflow") | clean_workflow_name) + "</code>: " + run_status + " ([run](\(.url // "")))") | join("<br>")) end;
             . as $prs
@@ -142,9 +141,9 @@ jobs:
                 | ([$pr.statusCheckRollup[]? | select(((.name // .context // "") | contains("PR metadata edit")) | not)]) as $checks
                 | ( $run_index[([$pr.number, ($pr.headRefOid // ""), ($pr.baseRefOid // "")] | tojson)] // [] ) as $matching
                 | if (($pr.headRefName // "") | startswith("wbs/")) then
-                    "| [#\($pr.number)](\($pr.url // "")) \($pr | clean_title) | <code>\($pr | clean_branch)</code> | <code>\(($pr.headRefOid // "")[0:12])</code> | RESERVATION / OWNER REVIEW REQUIRED — \(matching_status($matching; ($valid_runs != null))) | \($pr.isDraft // false) |"
+                    "| [#\($pr.number)](\($pr.url // "")) \($pr | clean_title) | <code>\($pr | clean_branch)</code> | <code>\(($pr.headRefOid // "")[0:12])</code> | RESERVATION / OWNER REVIEW REQUIRED — \(matching_status($matching; ($valid_runs != null); ($pr.isDraft == true))) | \($pr.isDraft // false) |"
                   elif ($pr.baseRefName != "main") then
-                    "| [#\($pr.number)](\($pr.url // "")) \($pr | clean_title) | <code>\($pr | clean_branch)</code> | <code>\(($pr.headRefOid // "")[0:12])</code> | STACKED / WAITING FOR BASE MERGE: `\($pr | clean_base)` — \(matching_status($matching; ($valid_runs != null))) | \($pr.isDraft // false) |"
+                    "| [#\($pr.number)](\($pr.url // "")) \($pr | clean_title) | <code>\($pr | clean_branch)</code> | <code>\(($pr.headRefOid // "")[0:12])</code> | STACKED / WAITING FOR BASE MERGE: `\($pr | clean_base)` — \(matching_status($matching; ($valid_runs != null); ($pr.isDraft == true))) | \($pr.isDraft // false) |"
                   elif ($checks | length) > 0 then
                     "| [#\($pr.number)](\($pr.url // "")) \($pr | clean_title) | <code>\($pr | clean_branch)</code> | <code>\(($pr.headRefOid // "")[0:12])</code> | HEAD-ONLY / BASE NOT VERIFIED: \($checks | map("\(.name // .context // "check"): \(.status // .state // "unknown")/\(.conclusion // "pending") ([check](\(.detailsUrl // .targetUrl // "")))") | join("<br>")) | \($pr.isDraft // false) |"
                   elif $valid_runs == null then
@@ -460,38 +459,8 @@ jobs:
             done
             return 2
           }
-          all_prs_have_eligible_runs() {
-            jq -e -n --slurpfile runs "$tmp" --slurpfile prs "$prs_file" '
-              def safe_gsub($pattern; $replacement): try gsub($pattern; $replacement) catch "";
-              def all_runs: [$runs[]?] | flatten | map(select(type == "object"));
-              def eligible($run):
-                (($run.workflowPath // "") | tostring | split("@") | .[0] // "" | safe_gsub("^[[:space:]]+|[[:space:]]+$"; "")) as $path
-                | ($run.workflowName // $run.name // "") as $name
-                | $path != ".github/workflows/glafira-project-dispatcher.yml"
-                  and ($path != "" or $name != "GLAFIRA Project Dispatcher")
-                  and (
-                    ($path != ".github/workflows/java-format-check.yml"
-                     and ($path != "" or $name != "GLAFIRA Java Format Check"))
-                    or (
-                      if (($run.displayTitle // null) | type) == "string"
-                      then (($run.displayTitle // "") | startswith("VALIDATION - Java format"))
-                      else false
-                      end
-                    )
-                  );
-              all($prs[0][]; . as $pr
-                | ($pr.isDraft == true or any(all_runs[]; . as $run
-                    | $run.headSha == $pr.headRefOid
-                      and eligible($run)
-                      and any($run.pullRequests[]?; .number == $pr.number and .base.sha == $pr.baseRefOid)
-                  ))
-              )
-            ' >/dev/null
-          }
-          # Stop scanning old pages as soon as every non-Draft open PR has exact
-          # eligible evidence. This reduces installation API usage without weakening
-          # PR/head/base matching or the targeted-history fallback for missing heads.
-          coverage_error="$tmp.coverage-error"
+          # Read the full bounded history window. One exact run per PR does not
+          # prove that later pages contain no failed run from another workflow.
           for page in $(seq 1 10); do
             response="$(gh_api_with_rate_limit_retry "repos/$repo/actions/runs?per_page=100&page=$page&sort=created&direction=desc")"
             if ! validate_runs_page <<< "$response"; then
@@ -500,17 +469,6 @@ jobs:
             fi
             count="$(jq '.workflow_runs | length' <<< "$response")"
             project_runs <<< "$response" >> "$tmp"
-            if all_prs_have_eligible_runs 2>"$coverage_error"; then
-              echo "All non-Draft open PRs have exact eligible Actions evidence in the newest $page page(s)." >&2
-              break
-            else
-              coverage_status=$?
-              if (( coverage_status > 1 )); then
-                echo "UNKNOWN: could not verify Actions history coverage after page $page." >&2
-                cat "$coverage_error" >&2 || true
-                exit 2
-              fi
-            fi
             if [[ "$count" -lt 100 ]]; then break; fi
           done
           # The global history window can roll past older open PRs in a busy repo.
@@ -1161,8 +1119,9 @@ jobs:
             and all(.[]; .headSha != "old-head" or all(.pullRequests[]; .number != 779))
             and all(.[]; .headSha != "draft-head")' "$tmp/targeted-runs.json" >/dev/null
 
-          # Stop reading global history once the recent page covers every non-Draft PR.
-          printf '%s\n' '[{"number":7000,"headRefOid":"coverage-head","baseRefOid":"coverage-base","isDraft":false}]' > "$tmp/coverage-prs.json"
+          # A complete first page with CI evidence must not hide a later-page
+          # Security Scan failure for the same exact PR/head/base revision.
+          printf '%s\\n' '[{"number":7000,"headRefOid":"coverage-head","baseRefOid":"coverage-base","isDraft":false}]' > "$tmp/coverage-prs.json"
           cat > "$tmp/fake-bin/gh" <<'GH_COVERAGE'
           #!/usr/bin/env bash
           set -euo pipefail
@@ -1170,14 +1129,22 @@ jobs:
           [[ ! -f "$DISPATCHER_COVERAGE_COUNTER" ]] || count="$(cat "$DISPATCHER_COVERAGE_COUNTER")"
           count=$((count + 1))
           printf '%s' "$count" > "$DISPATCHER_COVERAGE_COUNTER"
-          [[ "$count" -eq 1 ]] || { echo "unexpected redundant Actions history request: $*" >&2; exit 44; }
-          printf '%s\n' '{"total_count":1,"workflow_runs":[{"head_sha":"coverage-head","name":"CI","path":".github/workflows/ci.yml","workflow_id":19,"display_title":"coverage fixture","status":"completed","conclusion":"success","created_at":"2026-12-02T00:00:00Z","html_url":"https://example.test/run/coverage","pull_requests":[{"number":7000,"base":{"sha":"coverage-base"}}]}]}'
+          if [[ "$2" == *"page=1"* ]]; then
+            jq -cn '[range(0;100) as $n | {head_sha:(if $n == 0 then "coverage-head" else ("unrelated-" + ($n|tostring)) end),name:"CI",path:".github/workflows/ci.yml",workflow_id:19,display_title:"coverage fixture",status:"completed",conclusion:"success",created_at:"2026-12-02T00:00:00Z",html_url:"https://example.test/run/coverage",pull_requests:(if $n == 0 then [{number:7000,base:{sha:"coverage-base"}}] else [] end)}]' | jq -c '{total_count:101,workflow_runs:.}'
+            exit 0
+          fi
+          if [[ "$2" == *"page=2"* ]]; then
+            printf '%s\\n' '{"total_count":101,"workflow_runs":[{"head_sha":"coverage-head","name":"Security Scan","path":".github/workflows/security-scan.yml","workflow_id":20,"display_title":"security coverage fixture","status":"completed","conclusion":"failure","created_at":"2026-12-02T00:01:00Z","html_url":"https://example.test/run/security-failure","pull_requests":[{"number":7000,"base":{"sha":"coverage-base"}}]}]}'
+            exit 0
+          fi
+          echo "unexpected Actions history request: $*" >&2
+          exit 44
           GH_COVERAGE
           chmod +x "$tmp/fake-bin/gh"
           DISPATCHER_COVERAGE_COUNTER="$tmp/coverage-count" PATH="$tmp/fake-bin:$PATH" bash "$fetch_runs" micronizationlab/glafira-ai-hub "$tmp/coverage-prs.json" > "$tmp/coverage-runs.json"
-          [[ "$(cat "$tmp/coverage-count")" -eq 1 ]]
-          jq -e 'length == 1 and .[0].headSha == "coverage-head" and any(.[0].pullRequests[]; .number == 7000 and .base.sha == "coverage-base")' "$tmp/coverage-runs.json" >/dev/null
-          echo "dispatcher stops global history pagination once all exact PR/head/base identities are covered: PASS"
+          [[ "$(cat "$tmp/coverage-count")" -eq 2 ]]
+          jq -e 'length == 101 and any(.[]; .headSha == "coverage-head" and .workflowName == "CI" and any(.pullRequests[]; .number == 7000 and .base.sha == "coverage-base")) and any(.[]; .headSha == "coverage-head" and .workflowName == "Security Scan" and .conclusion == "failure" and any(.pullRequests[]; .number == 7000 and .base.sha == "coverage-base"))' "$tmp/coverage-runs.json" >/dev/null
+          echo "dispatcher scans later bounded history pages and retains other-workflow failures: PASS"
 
           # Explicit installation API rate limits get bounded exponential retries.
           printf '%s\n' '[{"number":7009,"headRefOid":"rate-limit-head","baseRefOid":"rate-limit-base"}]' > "$tmp/rate-limit-prs.json"
@@ -1210,6 +1177,7 @@ jobs:
           cat > "$tmp/fake-bin/gh" <<'GH_RETRY_AFTER'
           #!/usr/bin/env bash
           set -euo pipefail
+          [[ " $* " == *" --include "* ]] || { echo "gh api request omitted --include" >&2; exit 45; }
           count=0
           [[ ! -f "$DISPATCHER_RETRY_AFTER_COUNTER" ]] || count="$(cat "$DISPATCHER_RETRY_AFTER_COUNTER")"
           count=$((count + 1))
@@ -1242,6 +1210,7 @@ jobs:
           cat > "$tmp/fake-bin/gh" <<'GH_SECONDARY'
           #!/usr/bin/env bash
           set -euo pipefail
+          [[ " $* " == *" --include "* ]] || { echo "gh api request omitted --include" >&2; exit 45; }
           count=0
           [[ ! -f "$DISPATCHER_SECONDARY_COUNTER" ]] || count="$(cat "$DISPATCHER_SECONDARY_COUNTER")"
           count=$((count + 1))
@@ -1273,6 +1242,7 @@ jobs:
           cat > "$tmp/fake-bin/gh" <<'GH_RESET'
           #!/usr/bin/env bash
           set -euo pipefail
+          [[ " $* " == *" --include "* ]] || { echo "gh api request omitted --include" >&2; exit 45; }
           count=0
           [[ ! -f "$DISPATCHER_RESET_COUNTER" ]] || count="$(cat "$DISPATCHER_RESET_COUNTER")"
           count=$((count + 1))
@@ -1317,6 +1287,7 @@ jobs:
           cat > "$tmp/fake-bin/gh" <<'GH_RESET_BUDGET'
           #!/usr/bin/env bash
           set -euo pipefail
+          [[ " $* " == *" --include "* ]] || { echo "gh api request omitted --include" >&2; exit 45; }
           count=0
           [[ ! -f "$DISPATCHER_RESET_BUDGET_COUNTER" ]] || count="$(cat "$DISPATCHER_RESET_BUDGET_COUNTER")"
           count=$((count + 1))
