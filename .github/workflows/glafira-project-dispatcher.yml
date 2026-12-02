@@ -1028,6 +1028,64 @@ jobs:
           grep -Fq "nested status-check page rejected for PR #101" "$tmp/oversized-checks.err"
           echo "status-check pagination rejects pages larger than 100 nodes: PASS"
 
+          # Exact-budget PR page: do not issue another GraphQL request when no response bytes remain.
+          sed 's/max_inventory_bytes=20971520/max_inventory_bytes=1024/' "$fetch_prs" > "$tmp/fetch-budget-test.sh"
+          chmod +x "$tmp/fetch-budget-test.sh"
+          jq -cn '{data:{repository:{pullRequests:{pageInfo:{hasNextPage:true,endCursor:"cursor-one"},nodes:[{number:70,state:"OPEN",title:"budget",headRefName:"budget",headRefOid:"budget-head",baseRefOid:"budget-base",isDraft:false,url:"https://example.test/70"}]}}},padding:""}' > "$tmp/pr-budget-empty.json"
+          pr_budget_base="$(wc -c < "$tmp/pr-budget-empty.json" | tr -d '[:space:]')"
+          pr_budget_padding=$((1024 - pr_budget_base))
+          (( pr_budget_padding > 0 ))
+          head -c "$pr_budget_padding" /dev/zero | tr '\0' x > "$tmp/pr-budget-padding"
+          jq -cn --rawfile padding "$tmp/pr-budget-padding" '{data:{repository:{pullRequests:{pageInfo:{hasNextPage:true,endCursor:"cursor-one"},nodes:[{number:70,state:"OPEN",title:"budget",headRefName:"budget",headRefOid:"budget-head",baseRefOid:"budget-base",isDraft:false,url:"https://example.test/70"}]}}},padding:$padding}' > "$tmp/pr-budget-page.json"
+          [[ "$(wc -c < "$tmp/pr-budget-page.json" | tr -d '[:space:]')" -eq 1024 ]]
+          cat > "$tmp/fake-bin/gh" <<'GH_PR_BUDGET'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          echo "$*" >> "$CALL_LOG"
+          cat "$PR_BUDGET_PAGE"
+          GH_PR_BUDGET
+          chmod +x "$tmp/fake-bin/gh"
+          : > "$tmp/pr-budget.calls"
+          if CALL_LOG="$tmp/pr-budget.calls" PR_BUDGET_PAGE="$tmp/pr-budget-page.json" PATH="$tmp/fake-bin:$PATH" bash "$tmp/fetch-budget-test.sh" micronizationlab/glafira-ai-hub >"$tmp/pr-budget.out" 2>"$tmp/pr-budget.err"; then
+            echo "exact-budget PR page incorrectly attempted a continuation" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          [[ ! -s "$tmp/pr-budget.out" ]]
+          [[ "$(wc -l < "$tmp/pr-budget.calls")" -eq 1 ]]
+          grep -Fq "cumulative GraphQL PR inventory exceeded the 20 MiB response budget" "$tmp/pr-budget.err"
+
+          # Exact combined budget: do not request another status-check page after the budget is exhausted.
+          jq -cn '{data:{repository:{pullRequests:{pageInfo:{hasNextPage:false,endCursor:null},nodes:[{number:71,state:"OPEN",title:"check budget",headRefName:"budget",headRefOid:"check-budget-head",baseRefOid:"check-budget-base",isDraft:false,url:"https://example.test/71"}]}}}}' > "$tmp/check-budget-pr.json"
+          check_budget_pr_bytes="$(wc -c < "$tmp/check-budget-pr.json" | tr -d '[:space:]')"
+          jq -cn '{data:{repository:{object:{oid:"check-budget-head",statusCheckRollup:{contexts:{pageInfo:{hasNextPage:true,endCursor:"checks-cursor-one"},nodes:[{__typename:"CheckRun",databaseId:1,name:"budget-check",status:"COMPLETED",conclusion:"SUCCESS",detailsUrl:""}]}}}}},padding:""}' > "$tmp/check-budget-empty.json"
+          check_budget_base="$(wc -c < "$tmp/check-budget-empty.json" | tr -d '[:space:]')"
+          check_budget_padding=$((1024 - check_budget_pr_bytes - check_budget_base))
+          (( check_budget_padding > 0 ))
+          head -c "$check_budget_padding" /dev/zero | tr '\0' x > "$tmp/check-budget-padding"
+          jq -cn --rawfile padding "$tmp/check-budget-padding" '{data:{repository:{object:{oid:"check-budget-head",statusCheckRollup:{contexts:{pageInfo:{hasNextPage:true,endCursor:"checks-cursor-one"},nodes:[{__typename:"CheckRun",databaseId:1,name:"budget-check",status:"COMPLETED",conclusion:"SUCCESS",detailsUrl:""}]}}}}},padding:$padding}' > "$tmp/check-budget-page.json"
+          [[ "$(($(wc -c < "$tmp/check-budget-pr.json") + $(wc -c < "$tmp/check-budget-page.json")))" -eq 1024 ]]
+          cat > "$tmp/fake-bin/gh" <<'GH_CHECK_BUDGET'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          echo "$*" >> "$CALL_LOG"
+          if [[ "$*" == *"object(oid:"* ]]; then
+            cat "$CHECK_BUDGET_PAGE"
+          else
+            cat "$CHECK_BUDGET_PR"
+          fi
+          GH_CHECK_BUDGET
+          chmod +x "$tmp/fake-bin/gh"
+          : > "$tmp/check-budget.calls"
+          if CALL_LOG="$tmp/check-budget.calls" CHECK_BUDGET_PAGE="$tmp/check-budget-page.json" CHECK_BUDGET_PR="$tmp/check-budget-pr.json" PATH="$tmp/fake-bin:$PATH" bash "$tmp/fetch-budget-test.sh" micronizationlab/glafira-ai-hub >"$tmp/check-budget.out" 2>"$tmp/check-budget.err"; then
+            echo "exact combined-budget status-check page incorrectly attempted a continuation" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          [[ ! -s "$tmp/check-budget.out" ]]
+          [[ "$(wc -l < "$tmp/check-budget.calls")" -eq 2 ]]
+          grep -Fq "cumulative PR and status-check inventory exceeded the 20 MiB response budget" "$tmp/check-budget.err"
+
           # Oversized PR and status-check cursors must be rejected before they reach jq arguments.
           mkdir -p "$tmp/cursor-bin"
           cat > "$tmp/cursor-bin/jq" <<'JQ'
