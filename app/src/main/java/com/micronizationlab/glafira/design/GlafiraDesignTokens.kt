@@ -34,7 +34,7 @@ object GlafiraDesignTokens {
         val textPrimaryDark = Color(0xFFF1F5F0)
         val textSecondary = Color(0xFF59645B)
         val textSecondaryDark = Color(0xFFB5C0B6)
-        val textDisabled = Color(0xFF6B746C)
+        val textDisabled = Color(0xFF687168)
         val textDisabledDark = Color(0xFFA0AAA1)
 
         // Controls and borders
@@ -44,8 +44,8 @@ object GlafiraDesignTokens {
         val controlOutlineDark = Color(0xFF7E8D80)
         val focusRing = Color(0xFF245EAA)
         val focusRingDark = Color(0xFF8DBDFF)
-        val controlDisabled = Color(0xFFA8B0A8)
-        val controlDisabledDark = Color(0xFF56625A)
+        val controlDisabled = Color(0xFF7B857B)
+        val controlDisabledDark = Color(0xFF748075)
 
         // Semantic status colors. Status must also have text/icon semantics.
         val statusNeutral = Color(0xFF66736A)
@@ -58,6 +58,21 @@ object GlafiraDesignTokens {
         val statusDangerDark = Color(0xFFFF747C)
         val statusInfo = Color(0xFF2868B2)
         val statusInfoDark = Color(0xFF79B6F5)
+    }
+
+    /**
+     * Restrained ICQ-era gloss with native macOS-style surface polish.
+     * Use only on small component surfaces; never as a full-screen glass effect.
+     */
+    object Gloss {
+        val surfaceGradientLight = listOf(Colors.surfacePanel, Colors.surfaceCanvas)
+        val surfaceGradientDark = listOf(Colors.surfaceRaisedDark, Colors.surfacePanelDark)
+        val topHighlightLight = Color.White.copy(alpha = 0.72f)
+        val topHighlightDark = Colors.textPrimaryDark.copy(alpha = 0.08f)
+        val edgeLight = Colors.borderSubtle
+        val edgeDark = Colors.borderSubtleDark
+        val shadowLight = Colors.textPrimary.copy(alpha = 0.10f)
+        val shadowDark = Color.Black.copy(alpha = 0.28f)
     }
 
     /** Spacing scale based on a 4dp unit. */
