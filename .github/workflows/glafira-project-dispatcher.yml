@@ -1210,10 +1210,6 @@ jobs:
           report_staging="$(mktemp "$RUNNER_TEMP/dispatcher-report.XXXXXX")"
           trap 'rm -f "$report_staging"' EXIT
           {
-            if [[ -s "$prefix_file" ]]; then
-              cat "$prefix_file"
-              echo ""
-            fi
             echo "# GLAFIRA Project Dispatcher"
             echo ""
             echo "Generated: $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
