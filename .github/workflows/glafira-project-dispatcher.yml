@@ -3060,38 +3060,33 @@ jobs:
           cat > "$tmp/fake-bin/gh" <<'GH_ROLLUP'
           #!/usr/bin/env bash
           set -euo pipefail
-          if [[ "$1" == "api" && "$2" == "graphql" && "$3" == "--paginate" ]]; then
+          if [[ "$1" == "api" && "$2" == "graphql" && "$3" == "-f" ]]; then
             cat <<'JSON'
-          {"data":{"repository":{"pullRequests":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":"cursor-terminal"},"nodes":[{"number":7001,"title":"rollup-only","headRefName":"main","headRefOid":"head-rollup","baseRefOid":"base-rollup","isDraft":false,"url":"https://example.test/7001","headRef":{"target":{"oid":"head-rollup","statusCheckRollup":{"contexts":{"nodes":[{"__typename":"CheckRun","name":"Android CI","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check"}]}}}}}]}}}}
-          JSON
-            exit 0
-          elif [[ "$1" == "api" && "$2" == "graphql" && "$3" == "-f" ]]; then
-            cat <<'JSON'
-          {"data":{"repository":{"pullRequests":{"totalCount":1,"nodes":[{"number":7001}]}}}}
+          {"data":{"repository":{"pullRequests":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":7001,"state":"OPEN","title":"rollup-only","headRefName":"main","headRefOid":"head-rollup","baseRefName":"main","baseRefOid":"base-rollup","isDraft":false,"url":"https://example.test/7001","statusCheckRollup":{"contexts":{"nodes":[{"__typename":"CheckRun","name":"Android CI","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check"}]}}}]}}}}
           JSON
             exit 0
           elif [[ "$1" == "api" && "$2" == repos/*/actions/runs* ]]; then
-            echo "unexpected Actions history request for a PR with a usable rollup" >&2
             echo history >> "$CALL_LOG"
-            exit 31
+            printf '%s\n' '{"workflow_runs":[{"head_sha":"head-rollup","name":"Android CI","display_title":"rollup-only","status":"completed","conclusion":"success","created_at":"2026-11-28T12:00:00Z","html_url":"https://example.test/run/rollup","pull_requests":[{"number":7001,"base":{"sha":"base-rollup"}}]}]}'
+            exit 0
           fi
           exit 99
           GH_ROLLUP
           chmod +x "$tmp/fake-bin/gh"
           : > "$tmp/rollup-history-calls.log"
           GH_REPO="micronizationlab/glafira-ai-hub" CALL_LOG="$tmp/rollup-history-calls.log" GITHUB_STEP_SUMMARY="$tmp/rollup-only-report.md" GLAFIRA_GH_BIN="$tmp/fake-bin/gh" env -u 'BASH_FUNC_gh%%' PATH="$tmp/fake-bin:$PATH" bash "$RUNNER_TEMP/build-dispatcher-status-report.sh"
-          grep -Fq 'HEAD-ONLY / BASE NOT VERIFIED: Android CI: COMPLETED/SUCCESS' "$tmp/rollup-only-report.md"
-          [[ ! -s "$tmp/rollup-history-calls.log" ]]
+          grep -Fq 'Android CI: COMPLETED/SUCCESS' "$tmp/rollup-only-report.md"
+          grep -Fxq "history" "$tmp/rollup-history-calls.log"
+          if grep -Fq 'HEAD-ONLY / BASE NOT VERIFIED' "$tmp/rollup-only-report.md"; then
+            echo "unverified PR rollup was published instead of exact PR/head/base history" >&2; exit 1
+          fi
           echo "dispatcher usable-rollup fallback suppression: PASS"
           # A stable PR with no usable rollup must fail closed if required Actions history is unavailable.
           cat > "$tmp/fake-bin/gh" <<'GH_HISTORY_FAIL'
           #!/usr/bin/env bash
           set -euo pipefail
-          if [[ "$1" == "api" && "$2" == "graphql" && "$3" == "--paginate" ]]; then
-            printf '%s\n' '{"data":{"repository":{"pullRequests":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":"cursor-terminal"},"nodes":[{"number":7002,"title":"history-required","headRefName":"main","headRefOid":"head-history","baseRefOid":"base-history","isDraft":false,"url":"https://example.test/7002","headRef":{"target":{"oid":"head-history","statusCheckRollup":{"contexts":{"nodes":[]}}}}}]}}}}'
-            exit 0
-          elif [[ "$1" == "api" && "$2" == "graphql" && "$3" == "-f" ]]; then
-            printf '%s\n' '{"data":{"repository":{"pullRequests":{"totalCount":1,"nodes":[{"number":7002}]}}}}'
+          if [[ "$1" == "api" && "$2" == "graphql" && "$3" == "-f" ]]; then
+            printf '%s\n' '{"data":{"repository":{"pullRequests":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":7002,"state":"OPEN","title":"history-required","headRefName":"main","headRefOid":"head-history","baseRefName":"main","baseRefOid":"base-history","isDraft":false,"url":"https://example.test/7002","statusCheckRollup":{"contexts":{"nodes":[]}}}]}}}}'
             exit 0
           elif [[ "$1" == "api" && "$2" == repos/*/actions/runs* ]]; then
             echo history >> "$CALL_LOG"
