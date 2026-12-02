@@ -116,7 +116,7 @@ jobs:
             fi
             exit 2
           fi
-          expected_rows="$(jq 'length' "$prs_file")"
+          expected_rows="$("$jq_bin" 'length' "$prs_file")"
           expected_pr_row_bytes="$(wc -c < "$prs_rows_file" | tr -d '[:space:]')" || {
             echo "pull request inventory source byte count could not be read" >&2
             exit 2
@@ -1207,7 +1207,8 @@ jobs:
           set -euo pipefail
           summary_file="$1"
           failure_file="${2:-}"
-          failure_detail="Second PR inventory fetch or exact PR/head/base comparison failed."
+          failure_reason="${4:-Second PR inventory fetch or exact PR/head/base comparison failed.}"
+          failure_detail="${3:-$failure_reason}"
           if [[ -n "$failure_file" && -r "$failure_file" ]]; then
             if ! failure_detail="$(head -c 800 "$failure_file" 2>/dev/null | tr '\n' ' ')" || [[ -z "$failure_detail" ]]; then
               failure_detail="PR inventory reconciliation failed; diagnostic content could not be read."
@@ -1216,7 +1217,7 @@ jobs:
           {
             echo "## ERROR: Dispatcher reconciliation incomplete"
             echo ""
-            echo "Reason: Second PR inventory fetch or exact PR/head/base comparison failed."
+            echo "Reason: $failure_reason"
             echo "Diagnostic: $failure_detail"
             echo ""
             echo "Current identity is UNKNOWN; this run is not a successful reconciliation."
@@ -1401,7 +1402,10 @@ jobs:
           cleanup_dispatcher() {
             local status=$?
             trap - EXIT
-            publish_step_summary || echo "WARNING: could not publish Dispatcher Step Summary." >&2
+            if ! publish_step_summary; then
+              echo "WARNING: could not publish Dispatcher Step Summary." >&2
+              if [[ "$status" -eq 0 ]]; then status=1; fi
+            fi
             rm -f "$initial_file" "$latest_file" "$runs_file" "$initial_error" "$reconciliation_error" "$count_file"
             return "$status"
           }
@@ -1428,7 +1432,7 @@ jobs:
             if grep -Fq "PR inventory fetch failed on reconciliation attempt" "$reconciliation_error"; then
               printf '%s\n' "Second PR inventory fetch or exact PR/head/base comparison failed." >> "$summary_file"
             fi
-            bash "$failure_summary_script" "$summary_file" "$reconciliation_error"
+            bash "$failure_summary_script" "$summary_file" "$reconciliation_error" "Stable Dispatcher report rendering failed; diagnostic unavailable." "Stable Dispatcher report rendering failed."
             exit 1
           fi
           if ! bash "$render_script" "$latest_file" "$runs_file" "$summary_file"; then
@@ -3451,6 +3455,10 @@ jobs:
           grep -Fq 'Diagnostic: first diagnostic second diagnostic ' "$tmp/reconciliation-failure-summary.md"
           if grep -Fq 'first diagnosticnsecond' "$tmp/reconciliation-failure-summary.md"; then echo "failure summary joined diagnostic lines incorrectly" >&2; exit 1; fi
           echo "dispatcher reconciliation failure summary normalizes diagnostic newlines: PASS"
+          : > "$tmp/render-failure-summary.md"
+          bash "$RUNNER_TEMP/write-reconciliation-failure-summary.sh" "$tmp/render-failure-summary.md" "" "Stable Dispatcher report rendering failed; diagnostic unavailable." "Stable Dispatcher report rendering failed."
+          grep -Fq 'Reason: Stable Dispatcher report rendering failed.' "$tmp/render-failure-summary.md"
+          grep -Fq 'Diagnostic: Stable Dispatcher report rendering failed; diagnostic unavailable.' "$tmp/render-failure-summary.md"
           mkdir "$tmp/diagnostic-read-is-directory"
           : > "$tmp/diagnostic-read-failure-summary.md"
           bash "$RUNNER_TEMP/write-reconciliation-failure-summary.sh" "$tmp/diagnostic-read-failure-summary.md" "$tmp/diagnostic-read-is-directory"
