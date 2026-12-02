@@ -464,6 +464,7 @@ jobs:
                 );
             [
               $prs[0][] as $pr
+              | select(($pr.isDraft // false) == false)
               | select(($pr.headRefOid | type) == "string" and $pr.headRefOid != ""
                        and ($pr.baseRefOid | type) == "string" and $pr.baseRefOid != "")
               | select(
@@ -1044,7 +1045,7 @@ jobs:
           grep -Fq 'actions/runs?head_sha=$head_sha&per_page=100' "$fetch_runs"
           grep -Fq 'pullRequests: [(.pull_requests // [])[]?' "$fetch_runs"
           cat > "$tmp/prs-for-runs.json" <<'JSON'
-          [{"number":778,"headRefOid":"old-head","baseRefOid":"old-base"},{"number":800,"headRefOid":"older-head","baseRefOid":"older-base"},{"number":777,"headRefOid":"recent-head","baseRefOid":"recent-base"}]
+          [{"number":778,"headRefOid":"old-head","baseRefOid":"old-base","isDraft":false},{"number":800,"headRefOid":"older-head","baseRefOid":"older-base","isDraft":false},{"number":777,"headRefOid":"recent-head","baseRefOid":"recent-base","isDraft":false},{"number":801,"headRefOid":"draft-head","baseRefOid":"draft-base","isDraft":true}]
           JSON
           cat > "$tmp/fake-bin/gh" <<'GH'
           #!/usr/bin/env bash
@@ -1071,7 +1072,8 @@ jobs:
             and any(.[]; .headSha == "old-head" and .workflowPath == ".github/workflows/security-scan.yml" and any(.pullRequests[]; .number == 778 and .base.sha == "old-base"))
             and any(.[]; .headSha == "older-head" and .workflowPath == ".github/workflows/security-scan.yml" and any(.pullRequests[]; .number == 800 and .base.sha == "older-base"))
             and all(.[]; .url != "https://example.test/run/stale-base")
-            and all(.[]; .headSha != "old-head" or all(.pullRequests[]; .number != 779))' "$tmp/targeted-runs.json" >/dev/null
+            and all(.[]; .headSha != "old-head" or all(.pullRequests[]; .number != 779))
+            and all(.[]; .headSha != "draft-head")' "$tmp/targeted-runs.json" >/dev/null
 
           # Explicit installation API rate limits get bounded exponential retries.
           printf '%s\n' '[{"number":7009,"headRefOid":"rate-limit-head","baseRefOid":"rate-limit-base"}]' > "$tmp/rate-limit-prs.json"
