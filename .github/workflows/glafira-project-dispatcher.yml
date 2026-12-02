@@ -1243,7 +1243,7 @@ jobs:
           set -euo pipefail
           if [[ "$1" == "api" && "$2" == "graphql" && "$3" == "--paginate" ]]; then
             cat <<'JSON'
-          {"data":{"repository":{"pullRequests":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":"cursor-terminal"},"nodes":[{"number":7001,"title":"rollup-only","headRefName":"main","headRefOid":"head-rollup","baseRefOid":"base-rollup","isDraft":false,"url":"https://example.test/7001","headRef":{"target":{"oid":"h1","statusCheckRollup":{"contexts":{"nodes":[{"__typename":"CheckRun","name":"Android CI","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check"}]}}}}}]}}}}
+          {"data":{"repository":{"pullRequests":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":"cursor-terminal"},"nodes":[{"number":7001,"title":"rollup-only","headRefName":"main","headRefOid":"head-rollup","baseRefOid":"base-rollup","isDraft":false,"url":"https://example.test/7001","headRef":{"target":{"oid":"head-rollup","statusCheckRollup":{"contexts":{"nodes":[{"__typename":"CheckRun","name":"Android CI","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check"}]}}}}}]}}}}
           JSON
             exit 0
           elif [[ "$1" == "api" && "$2" == "graphql" && "$3" == "-f" ]]; then
