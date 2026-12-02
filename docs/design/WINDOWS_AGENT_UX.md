@@ -135,6 +135,24 @@ Diagnostics may include timestamps, error category, task ID, handler ID, lease s
 
 Errors distinguish network, authentication, revoked, lease expired, unsupported handler, resource limit and unknown outcome. Each error explains whether retry is safe; no blind replay is offered.
 
+### 4.9 Enrollment scenario matrix
+
+Every enrollment attempt is bound to one invitation nonce, one authenticated Agent identity and one explicit owner decision. A device name, LAN address, process presence or a replayed code is never proof of identity.
+
+| Scenario | In-progress UI state | Terminal outcome | Retry behavior | Owner-consent behavior |
+|---|---|---|---|---|
+| First-time enrollment | `INVITATION_ISSUED` → `AWAITING_OWNER_REVIEW` → `AWAITING_AGENT_PROOF` | `ENROLLED` only after identity/proof verification and owner approval; `DENIED` if the owner rejects | A transient transport failure may resume the same unexpired invitation for the same authenticated device; after expiry or denial, issue a new invitation | Consent is explicit, scoped and bound to the displayed device fingerprint, Hub identity, capabilities and resource limits; denial grants nothing |
+| Agent offline during enrollment | `WAITING_FOR_AGENT` while no authenticated handshake is received | `INVITATION_EXPIRED` when the invitation TTL ends, or `CANCELLED` when the owner cancels | Retry before expiry may resend the same invitation to the same device; after expiry create a fresh nonce and restart proof | No consent is consumed and no worker is enrolled while the Agent is offline or proof is incomplete |
+| Duplicate or replayed enrollment | `ALREADY_ENROLLED` for an idempotent repeat from the same authenticated device; `REPLAY_CHECK` for a reused nonce | `ALREADY_ENROLLED` returns the existing device record without creating a second worker; a replay from another identity or a terminal attempt becomes `REPLAY_REJECTED` | Do not create another lease or worker. The owner may open the existing device record, revoke it, then start a new invitation | A prior approval cannot be replayed, transferred to another identity or used to widen scopes |
+| Wrong pairing code / proof mismatch | `PROOF_REJECTED` with remaining-attempt guidance that does not reveal the correct code | `INVITATION_LOCKED` after the configured attempt limit; otherwise the current attempt remains rejected | Never retry the same rejected code automatically. After lockout, the owner must cancel and issue a new invitation/nonce | No consent is granted or consumed on a proof mismatch; the owner must review the identity and scopes again for a new invitation |
+| Previously revoked device reconnects | `REVOKE_RECONCILIATION` only while an authoritative revoke result is unknown | `REVOKED` after authoritative acknowledgement; stale reconnect attempts become `REVOKED_REJECTED` | The old identity, invitation, lease and credentials cannot be resumed. A legitimate return requires a fresh enrollment with a new invitation and proof | Revocation is not reversed by reconnect or local UI action; fresh owner consent is mandatory for any new enrollment |
+
+Additional rules:
+- A repeated request is idempotent only when the authenticated Agent identity, invitation nonce and request identity all match the still-live attempt. Any mismatch is a replay rejection, not a second enrollment.
+- The Hub shows success only after authoritative enrollment acknowledgement. A lost acknowledgement is `OUTCOME_UNKNOWN`; reconcile the same attempt before retrying, and never silently create a second worker.
+- Expiry, denial, lockout, replay rejection and revocation are distinct terminal states. They must not collapse into a generic red error or a green connected state.
+- The owner sees the exact capability/resource summary again for every new invitation. Consent from another device, prior nonce or earlier enrollment is never inherited.
+
 ## 5. State matrix
 
 | State | Entry evidence | Owner-visible action |
