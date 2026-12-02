@@ -71,6 +71,68 @@ jobs:
             echo "pull request input must be a JSON array" >&2
             exit 2
           fi
+          prs_rows_file="$(mktemp "$RUNNER_TEMP/dispatcher-pr-rows.XXXXXX")" || {
+            echo "cannot allocate temporary pull request rows file" >&2
+            exit 2
+          }
+          prs_rows_copy_file="$(mktemp "$RUNNER_TEMP/dispatcher-pr-rows-copy.XXXXXX")" || {
+            rm -f -- "$prs_rows_file" 2>/dev/null || true
+            echo "cannot allocate verified pull request rows copy" >&2
+            exit 2
+          }
+          rendered_rows_file="$(mktemp "$RUNNER_TEMP/dispatcher-rendered-rows.XXXXXX")" || {
+            rm -f -- "$prs_rows_file" "$prs_rows_copy_file" 2>/dev/null || true
+            echo "cannot allocate rendered rows file" >&2
+            exit 2
+          }
+          processed_rows_file="$(mktemp "$RUNNER_TEMP/dispatcher-processed-rows.XXXXXX")" || {
+            rm -f -- "$prs_rows_file" "$prs_rows_copy_file" "$rendered_rows_file" 2>/dev/null || true
+            echo "cannot allocate processed row count file" >&2
+            exit 2
+          }
+          rendered_bytes_file="$(mktemp "$RUNNER_TEMP/dispatcher-rendered-bytes.XXXXXX")" || {
+            rm -f -- "$prs_rows_file" "$prs_rows_copy_file" "$rendered_rows_file" "$processed_rows_file" 2>/dev/null || true
+            echo "cannot allocate rendered byte count file" >&2
+            exit 2
+          }
+          rendered_readback_file="$(mktemp "$RUNNER_TEMP/dispatcher-rendered-readback.XXXXXX")" || {
+            rm -f -- "$prs_rows_file" "$prs_rows_copy_file" "$rendered_rows_file" "$processed_rows_file" "$rendered_bytes_file" 2>/dev/null || true
+            echo "cannot allocate verified rendered rows file" >&2
+            exit 2
+          }
+          trap 'rm -f -- "$prs_rows_file" "$prs_rows_copy_file" "$rendered_rows_file" "$processed_rows_file" "$rendered_bytes_file" "$rendered_readback_file"' EXIT
+          if ! jq -c '.[]' <<< "$prs" > "$prs_rows_file"; then
+            echo "pull request inventory iterator failed; refusing partial rendering" >&2
+            exit 2
+          fi
+          expected_rows="$(jq 'length' <<< "$prs")"
+          expected_pr_row_bytes="$(wc -c < "$prs_rows_file" | tr -d '[:space:]')" || {
+            echo "pull request inventory source byte count could not be read" >&2
+            exit 2
+          }
+          if [[ ! "$expected_pr_row_bytes" =~ ^[0-9]+$ ]]; then
+            echo "pull request inventory source byte count is invalid" >&2
+            exit 2
+          fi
+          if ! cat "$prs_rows_file" > "$prs_rows_copy_file"; then
+            echo "pull request inventory staged rows could not be read completely" >&2
+            exit 2
+          fi
+          actual_pr_row_bytes="$(wc -c < "$prs_rows_copy_file" | tr -d '[:space:]')" || {
+            echo "pull request inventory staged byte count could not be read" >&2
+            exit 2
+          }
+          if [[ ! "$actual_pr_row_bytes" =~ ^[0-9]+$ || "$actual_pr_row_bytes" -ne "$expected_pr_row_bytes" ]]; then
+            echo "pull request inventory staged rows were shortened; refusing partial rendering" >&2
+            exit 2
+          fi
+          # cat is the checked reader for the actual rendering input. pipefail makes
+          # a late read error fail the whole render rather than looking like EOF.
+          set +e
+          cat "$prs_rows_copy_file" | {
+            set -e
+            processed_rows=0
+            rendered_bytes=0
           rows_file="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/glafira-render-rows.XXXXXX")" || { echo "cannot create renderer row workspace" >&2; exit 2; }
           workflow_paths_file="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/glafira-workflow-paths.XXXXXX")" || { rm -f "$rows_file"; echo "cannot create workflow path index workspace" >&2; exit 2; }
           workflow_paths_error_file="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/glafira-workflow-paths-error.XXXXXX")" || { rm -f "$rows_file" "$workflow_paths_file"; echo "cannot create workflow path diagnostic workspace" >&2; exit 2; }
@@ -187,6 +249,167 @@ jobs:
             | .[]
           ' "$prs_file"
           SCRIPT
+
+          cat > "$RUNNER_TEMP/publish-dispatcher-status.sh" <<'PUBLISH'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          renderer="$1"
+          prs_file="$2"
+          runs_file="$3"
+          summary="$4"
+          if [[ ! -e "$summary" && ! -L "$summary" ]]; then
+            (umask 077; : > "$summary") || {
+              echo "UNKNOWN: cannot initialize the step summary file." >&2
+              exit 1
+            }
+          fi
+          [[ -f "$summary" && ! -L "$summary" ]] || {
+            echo "UNKNOWN: step summary must be a regular, non-symlink file." >&2
+            exit 1
+          }
+          write_error() {
+            {
+              echo "## ERROR: Dispatcher reconciliation incomplete"
+              echo ""
+              echo "$1"
+              echo "Current identity is UNKNOWN; this run is not a successful reconciliation."
+            } >> "$summary"
+          }
+          rendered_rows="$(mktemp "$RUNNER_TEMP/glafira-dispatcher-rendered-rows.XXXXXX")" || {
+            write_error "Cannot allocate a private temporary file for rendered PR rows."
+            exit 1
+          }
+          expected_bytes_file="$rendered_rows.expected"
+          rendered_readback="$(mktemp "$RUNNER_TEMP/glafira-dispatcher-readback.XXXXXX")" || {
+            rm -f -- "$rendered_rows" 2>/dev/null || true
+            write_error "Cannot allocate a verified readback file for rendered PR rows."
+            exit 1
+          }
+          report_file="$(mktemp "$RUNNER_TEMP/glafira-dispatcher-report.XXXXXX")" || {
+            rm -f -- "$rendered_rows" "$rendered_readback" 2>/dev/null || true
+            write_error "Cannot allocate a complete status report staging file."
+            exit 1
+          }
+          report_header=""
+          report_footer=""
+          summary_candidate=""
+          trap 'rm -f -- "$rendered_rows" "$expected_bytes_file" "$rendered_readback" "$report_file" "${report_header:-}" "${report_footer:-}" "${summary_candidate:-}" 2>/dev/null || true' EXIT
+          if ! GLAFIRA_RENDERED_EXPECTED_BYTES_FILE="$expected_bytes_file" bash "$renderer" "$prs_file" "$runs_file" > "$rendered_rows"; then
+            write_error "PR rows could not be staged safely; no normal-looking partial table was published."
+            exit 1
+          fi
+          expected_bytes="$(cat "$expected_bytes_file")" || {
+            write_error "Expected rendered byte count could not be read; no normal status table was published."
+            exit 1
+          }
+          if [[ ! "$expected_bytes" =~ ^[0-9]+$ ]]; then
+            write_error "Expected rendered byte count is invalid; no normal status table was published."
+            exit 1
+          fi
+          staged_bytes="$(wc -c < "$rendered_rows" | tr -d '[:space:]')" || {
+            write_error "Rendered PR staging byte count could not be read."
+            exit 1
+          }
+          if [[ ! "$staged_bytes" =~ ^[0-9]+$ || "$staged_bytes" -ne "$expected_bytes" ]]; then
+            write_error "Rendered PR staging file was shortened before the report handoff; no normal status table was published."
+            exit 1
+          fi
+          if ! cat "$rendered_rows" > "$rendered_readback"; then
+            write_error "Rendered PR rows could not be read completely; no partial status table was published."
+            exit 1
+          fi
+          readback_bytes="$(wc -c < "$rendered_readback" | tr -d '[:space:]')" || {
+            write_error "Rendered PR readback byte count could not be read."
+            exit 1
+          }
+          if [[ ! "$readback_bytes" =~ ^[0-9]+$ || "$readback_bytes" -ne "$expected_bytes" ]]; then
+            write_error "Rendered PR readback was shortened; no normal status table was published."
+            exit 1
+          fi
+          report_header="$(mktemp "$RUNNER_TEMP/glafira-dispatcher-header.XXXXXX")" || {
+            write_error "Cannot allocate the status report header staging file."
+            exit 1
+          }
+          report_footer="$(mktemp "$RUNNER_TEMP/glafira-dispatcher-footer.XXXXXX")" || {
+            write_error "Cannot allocate the status report footer staging file."
+            exit 1
+          }
+          printf '%s\n' \
+            "# GLAFIRA Project Dispatcher" \
+            "" \
+            "Generated: $(date -u '+%Y-%m-%d %H:%M:%S UTC')" \
+            "" \
+            "| PR | Branch | Head SHA | Latest matching CI | Draft |" \
+            "|---:|---|---|---|:---:|" > "$report_header" || {
+              write_error "Complete status report header could not be staged."
+              exit 1
+            }
+          printf '%s\n' \
+            "" \
+            "Policy: GraphQL cursor pagination is authoritative; REST offset fallback is disabled. Fallback Actions runs require exact PR number, head SHA, and non-empty current base SHA. Skipped, cancelled, queued, partial or unknown states are not acceptance passes." > "$report_footer" || {
+              write_error "Complete status report footer could not be staged."
+              exit 1
+            }
+          header_bytes="$(wc -c < "$report_header" | tr -d '[:space:]')" || {
+            write_error "Status report header byte count could not be read."
+            exit 1
+          }
+          footer_bytes="$(wc -c < "$report_footer" | tr -d '[:space:]')" || {
+            write_error "Status report footer byte count could not be read."
+            exit 1
+          }
+          if [[ ! "$header_bytes" =~ ^[0-9]+$ || ! "$footer_bytes" =~ ^[0-9]+$ ]]; then
+            write_error "Status report header or footer byte count is invalid."
+            exit 1
+          fi
+          expected_report_bytes=$((header_bytes + expected_bytes + footer_bytes))
+          if ! cat "$report_header" "$rendered_readback" "$report_footer" > "$report_file"; then
+            write_error "Status report row staging failed; no normal table was published."
+            exit 1
+          fi
+          report_bytes="$(wc -c < "$report_file" | tr -d '[:space:]')" || {
+            write_error "Complete status report byte count could not be read."
+            exit 1
+          }
+          if [[ ! "$report_bytes" =~ ^[0-9]+$ || "$report_bytes" -ne "$expected_report_bytes" ]]; then
+            write_error "Status report staging was shortened; no normal table was published."
+            exit 1
+          fi
+          summary_bytes_before="$(wc -c < "$summary" | tr -d '[:space:]')" || {
+            write_error "Existing step summary byte count could not be read."
+            exit 1
+          }
+          report_bytes="$(wc -c < "$report_file" | tr -d '[:space:]')" || {
+            write_error "Complete status report byte count could not be read."
+            exit 1
+          }
+          if [[ ! "$summary_bytes_before" =~ ^[0-9]+$ || ! "$report_bytes" =~ ^[0-9]+$ ]]; then
+            write_error "Step summary byte counts are invalid."
+            exit 1
+          fi
+          summary_candidate="$(mktemp "${summary}.XXXXXX")" || {
+            write_error "Cannot allocate an atomic step-summary replacement."
+            exit 1
+          }
+          if ! cat "$summary" "$report_file" > "$summary_candidate"; then
+            write_error "Complete status report could not be staged with the existing summary."
+            exit 1
+          fi
+          summary_candidate_bytes="$(wc -c < "$summary_candidate" | tr -d '[:space:]')" || {
+            write_error "Staged step summary byte count could not be read."
+            exit 1
+          }
+          if [[ ! "$summary_candidate_bytes" =~ ^[0-9]+$ ]] || (( summary_candidate_bytes - summary_bytes_before != report_bytes )); then
+            write_error "Staged step summary was shortened; original summary remains intact."
+            exit 1
+          fi
+          if ! mv -f -- "$summary_candidate" "$summary"; then
+            write_error "Atomic step-summary replacement failed; original summary remains intact."
+            exit 1
+          fi
+          
+PUBLISH
+          chmod +x "$RUNNER_TEMP/publish-dispatcher-status.sh"
 
           cat > "$RUNNER_TEMP/fetch-open-prs.sh" <<'FETCH'
           #!/usr/bin/env bash
@@ -1034,6 +1257,56 @@ jobs:
           fetch_runs="$RUNNER_TEMP/fetch-workflow-runs.sh"
           tmp="$(mktemp -d)"
           trap 'rm -rf "$tmp"' EXIT
+
+          force_probe_failure() {
+            run_probe "injected top-level failure" 'exit 37'
+          }
+          no_probe_failure() { return 0; }
+          if run_probe "function with internal failure" 'probe() { false; true; }; probe' 2>"$tmp/dispatcher-function-probe.err"; then
+            echo "run_probe accepted a function that failed before a later success" >&2; exit 1
+          else
+            probe_status=$?
+            if [[ "$probe_status" -ne 1 ]]; then
+              print_probe_diagnostic "$tmp/dispatcher-function-probe.err"
+              echo "function probe returned unexpected exit $probe_status" >&2; exit 1
+            fi
+          fi
+          assert_probe_diagnostic "$tmp/dispatcher-function-probe.err" "Probe function with internal failure"
+          assert_probe_diagnostic "$tmp/dispatcher-function-probe.err" "Probe command failed (exit 1): false"
+          assert_probe_diagnostic "$tmp/dispatcher-function-probe.err" "returned exit 1"
+          if run_probe "pipeline failure with successful final stage" 'false | true; echo should-not-run' 2>"$tmp/dispatcher-pipeline-probe.err"; then
+            echo "run_probe accepted a failed pipeline because its final command succeeded" >&2; exit 1
+          else
+            probe_status=$?
+            if [[ "$probe_status" -ne 1 ]]; then
+              print_probe_diagnostic "$tmp/dispatcher-pipeline-probe.err"
+              echo "pipeline probe returned unexpected exit $probe_status" >&2; exit 1
+            fi
+          fi
+          assert_probe_diagnostic "$tmp/dispatcher-pipeline-probe.err" "Probe pipeline failure with successful final stage"
+          assert_probe_diagnostic "$tmp/dispatcher-pipeline-probe.err" "returned exit 1"
+          if run_probe "command substitution failure" 'value=""; value="$(false; printf hidden)"; printf "%s" "$value"' 2>"$tmp/dispatcher-command-substitution-probe.err"; then
+            echo "run_probe accepted a failed command substitution followed by a successful command" >&2; exit 1
+          else
+            probe_status=$?
+            if [[ "$probe_status" -ne 1 ]]; then
+              print_probe_diagnostic "$tmp/dispatcher-command-substitution-probe.err"
+              echo "command substitution probe returned unexpected exit $probe_status" >&2; exit 1
+            fi
+          fi
+          assert_probe_diagnostic "$tmp/dispatcher-command-substitution-probe.err" "Probe command substitution failure"
+          assert_probe_diagnostic "$tmp/dispatcher-command-substitution-probe.err" "returned exit 1"
+          if [[ "${GLAFIRA_FIXTURE_FORCE_PROBE_FAILURE:-0}" == "1" ]]; then
+            forced_probe_command=force_probe_failure
+          else
+            forced_probe_command=no_probe_failure
+          fi
+          if "$forced_probe_command"; then
+            :
+          else
+            forced_probe_status=$?
+            exit "$forced_probe_status"
+          fi
           cat > "$tmp/prs.json" <<'JSON'
           [
             {"number":553,"title":"current [link](https://evil.test) | title","headRefName":"docs/reconcile","headRefOid":"sha-current","baseRefName":"main","baseRefOid":"base-current","isDraft":false,"url":"https://example.test/pr/553","statusCheckRollup":[]},
@@ -1094,6 +1367,64 @@ jobs:
           ]
           JSON
           output="$(bash "$renderer" "$tmp/prs.json" "$tmp/runs.json")"
+          mkdir -p "$tmp/failing-cat-bin"
+          cat > "$tmp/failing-cat-bin/cat" <<'CAT'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          for argument in "$@"; do
+            case "$argument" in
+              *dispatcher-pr-rows-copy.*)
+                /usr/bin/head -n 1 "$argument"
+                exit 23
+                ;;
+            esac
+          done
+          exec /bin/cat "$@"
+          CAT
+          chmod +x "$tmp/failing-cat-bin/cat"
+          if PATH="$tmp/failing-cat-bin:$PATH" bash "$renderer" "$tmp/prs.json" "$tmp/runs.json" >"$tmp/renderer-read-failure.out" 2>"$tmp/renderer-read-failure.err"; then
+            echo "renderer accepted a failed read after partial row delivery" >&2; exit 1
+          fi
+          [[ ! -s "$tmp/renderer-read-failure.out" ]]
+          grep -Fq "pull request rows could not be read or formatted completely; refusing partial rendering (exit 23)" "$tmp/renderer-read-failure.err"
+          echo "renderer fails closed on a late staged-row read error: PASS"
+          mkdir -p "$tmp/short-renderer-cat-bin"
+          cat > "$tmp/short-renderer-cat-bin/cat" <<'CAT'
+          #!/usr/bin/env bash
+          for argument in "$@"; do
+            case "$argument" in
+              *dispatcher-rendered-rows.*)
+                /usr/bin/truncate -s 1 "$argument"
+                /bin/cat "$argument"
+                exit 0
+                ;;
+            esac
+          done
+          exec /bin/cat "$@"
+          CAT
+          chmod +x "$tmp/short-renderer-cat-bin/cat"
+          if PATH="$tmp/short-renderer-cat-bin:$PATH" bash "$renderer" "$tmp/prs.json" "$tmp/runs.json" >"$tmp/renderer-shortened-read.out" 2>"$tmp/renderer-shortened-read.err"; then
+            echo "renderer accepted a shortened rendered Markdown staging file" >&2; exit 1
+          fi
+          [[ ! -s "$tmp/renderer-shortened-read.out" ]]
+          grep -Fq "rendered PR rows were shortened during staging" "$tmp/renderer-shortened-read.err"
+          echo "renderer rejects shortened rendered Markdown before stdout: PASS"
+          mkdir -p "$tmp/failing-render-jq"
+          cat > "$tmp/failing-render-jq/jq" <<'JQ'
+          #!/usr/bin/env bash
+          if [[ "$*" == *".title //"* ]]; then exit 42; fi
+          exec /usr/bin/jq "$@"
+          JQ
+          chmod +x "$tmp/failing-render-jq/jq"
+          if PATH="$tmp/failing-render-jq:$PATH" bash "$renderer" "$tmp/prs.json" "$tmp/runs.json" >"$tmp/renderer-format-failure.out" 2>"$tmp/renderer-format-failure.err"; then
+            echo "renderer published rows after a field-formatting failure" >&2; exit 1
+          else
+            [[ "$?" -eq 2 ]]
+          fi
+          [[ ! -s "$tmp/renderer-format-failure.out" ]]
+          grep -Fq "pull request rows could not be read or formatted completely" "$tmp/renderer-format-failure.err"
+          echo "renderer fails closed on field-formatting errors: PASS"
+
           row553="$(grep -F '| [#553]' <<< "$output")"
           [[ "$row553" == *'Android CI: COMPLETED/success ([run](https://example.test/run/android-new))'* && "$row553" != *'android-old'* && "$row553" != *'wrong-base'* ]]
           grep -q 'DRAFT / NOT READY' <<< "$(grep -F '| [#554]' <<< "$output")"
@@ -1114,8 +1445,8 @@ jobs:
           grep -q 'GLAFIRA Java Format Check: COMPLETED/success' <<< "$row562"
           grep -q 'Security Scan: COMPLETED/success' <<< "$row562"
           if grep -q 'metadata-skipped' <<< "$row562"; then echo "metadata-skipped leaked into the rendered row" >&2; exit 1; fi
-          grep -q 'NO MATCHING RUN FOR EXACT PR/HEAD/BASE' <<< "$(grep -F '| [#563]' <<< "$output")"
-          grep -q 'NO MATCHING RUN FOR EXACT PR/HEAD/BASE' <<< "$(grep -F '| [#564]' <<< "$output")"
+          grep -q 'NO MATCHING RUN FOR EXACT PR/HEAD/BASE IN NEWEST 1,000 ACTIONS RUNS' <<< "$(grep -F '| [#563]' <<< "$output")"
+          grep -q 'NO MATCHING RUN FOR EXACT PR/HEAD/BASE IN NEWEST 1,000 ACTIONS RUNS' <<< "$(grep -F '| [#564]' <<< "$output")"
           jq -n '[{number:572,title:"malformed draft string",headRefName:"feature/draft-string",headRefOid:"draft-string-head",baseRefName:"main",baseRefOid:"draft-string-base",isDraft:"false",url:"https://example.test/572"}]' > "$tmp/string-draft.json"
            if bash "$renderer" "$tmp/string-draft.json" "$tmp/no-runs.json"; then
              echo "renderer accepted non-Boolean isDraft" >&2; exit 1
@@ -1173,6 +1504,144 @@ jobs:
           fi
           if grep -q 'evil.test' <<< "$output"; then echo "untrusted URL leaked into rendered title" >&2; exit 1; fi
           if grep -q '\[link\]' <<< "$output"; then echo "untrusted Markdown link syntax leaked into rendered title" >&2; exit 1; fi
+
+          # The production publisher must publish every distinct PR row, not just a header.
+          : > "$tmp/publisher-success.md"
+          bash "$RUNNER_TEMP/publish-dispatcher-status.sh" "$renderer" "$tmp/prs.json" "$tmp/runs.json" "$tmp/publisher-success.md"
+          expected_published_rows="$(jq 'length' "$tmp/prs.json")"
+          actual_published_rows="$(grep -c '^| \[#' "$tmp/publisher-success.md")"
+          [[ "$actual_published_rows" -eq "$expected_published_rows" ]]
+          grep -Fq '| [#553]' "$tmp/publisher-success.md"
+          grep -Fq '| [#566]' "$tmp/publisher-success.md"
+          echo "production publisher writes every distinct PR row to GITHUB_STEP_SUMMARY: PASS"
+          new_summary="$tmp/publisher-new-summary.md"
+          [[ ! -e "$new_summary" && ! -L "$new_summary" ]]
+          bash "$RUNNER_TEMP/publish-dispatcher-status.sh" "$renderer" "$tmp/prs.json" "$tmp/runs.json" "$new_summary"
+          [[ -f "$new_summary" && ! -L "$new_summary" ]]
+          [[ "$(grep -c '^| \[#' "$new_summary")" -eq "$expected_published_rows" ]]
+          echo "production publisher initializes a missing summary file: PASS"
+
+          # A renderer failure may add an UNKNOWN diagnostic, but never a normal-looking table.
+          cat > "$tmp/failing-renderer.sh" <<'FAIL_RENDERER'
+          #!/usr/bin/env bash
+          printf '%s\n' '| [#999](https://example.test/999) partial |'
+          exit 42
+          FAIL_RENDERER
+          chmod +x "$tmp/failing-renderer.sh"
+          if bash "$RUNNER_TEMP/publish-dispatcher-status.sh" "$tmp/failing-renderer.sh" "$tmp/prs.json" "$tmp/runs.json" "$tmp/publisher-failure.md"; then
+            echo "production publisher accepted renderer failure" >&2; exit 1
+          fi
+          grep -Fq "ERROR: Dispatcher reconciliation incomplete" "$tmp/publisher-failure.md"
+          ! grep -Fq "| PR |" "$tmp/publisher-failure.md"
+          ! grep -Fq "| [#999]" "$tmp/publisher-failure.md"
+          ! grep -Fq "# GLAFIRA Project Dispatcher" "$tmp/publisher-failure.md"
+
+          # A clean-EOF shortening during the publisher's second readback must be detected.
+          mkdir -p "$tmp/short-publisher-cat-bin"
+          cat > "$tmp/short-publisher-cat-bin/cat" <<'CAT'
+          #!/usr/bin/env bash
+          for argument in "$@"; do
+            case "$argument" in
+              *.expected)
+                ;;
+              *glafira-dispatcher-rendered-rows.*)
+                /usr/bin/truncate -s 1 "$argument"
+                /bin/cat "$argument"
+                exit 0
+                ;;
+            esac
+          done
+          exec /bin/cat "$@"
+          CAT
+          chmod +x "$tmp/short-publisher-cat-bin/cat"
+          if PATH="$tmp/short-publisher-cat-bin:$PATH" bash "$RUNNER_TEMP/publish-dispatcher-status.sh" "$renderer" "$tmp/prs.json" "$tmp/runs.json" "$tmp/publisher-shortened.md"; then
+            echo "production publisher accepted a shortened Markdown readback" >&2; exit 1
+          fi
+          grep -Fq "ERROR: Dispatcher reconciliation incomplete" "$tmp/publisher-shortened.md"
+          ! grep -Fq "| PR |" "$tmp/publisher-shortened.md"
+          ! grep -Fq "# GLAFIRA Project Dispatcher" "$tmp/publisher-shortened.md"
+          echo "production publisher rejects shortened Markdown readback before publishing table: PASS"
+
+          # A shortened final summary staging write must leave the existing summary
+          # intact; only the diagnostic may be appended after the staged write fails.
+          atomic_summary="$tmp/publisher-atomic.md"
+          printf '%s\n' 'preexisting summary marker' > "$atomic_summary"
+          mkdir -p "$tmp/short-summary-cat-bin"
+          cat > "$tmp/short-summary-cat-bin/cat" <<'CAT'
+          #!/usr/bin/env bash
+          case "${1:-}" in
+            *publisher-atomic.md)
+              printf '%s\n' 'short candidate'
+              exit 0
+              ;;
+          esac
+          exec /bin/cat "$@"
+          CAT
+          chmod +x "$tmp/short-summary-cat-bin/cat"
+          if PATH="$tmp/short-summary-cat-bin:$PATH" bash "$RUNNER_TEMP/publish-dispatcher-status.sh" "$renderer" "$tmp/prs.json" "$tmp/runs.json" "$atomic_summary"; then
+            echo "production publisher accepted a shortened final summary staging write" >&2; exit 1
+          fi
+          grep -Fq 'preexisting summary marker' "$atomic_summary"
+          grep -Fq 'Staged step summary was shortened' "$atomic_summary"
+          ! grep -Fq '| PR |' "$atomic_summary"
+          ! grep -Fq '# GLAFIRA Project Dispatcher' "$atomic_summary"
+          echo "production publisher preserves the existing summary when final staging is shortened: PASS"
+
+          # A clean-EOF short read while assembling the report must not publish a
+          # table with its final PR rows silently omitted.
+          row_short_summary="$tmp/publisher-row-short.md"
+          printf '%s\n' 'preexisting row summary marker' > "$row_short_summary"
+          mkdir -p "$tmp/short-row-cat-bin"
+          cat > "$tmp/short-row-cat-bin/cat" <<'CAT'
+          #!/usr/bin/env bash
+          if [[ "${2:-}" == *glafira-dispatcher-readback.* ]]; then
+            /bin/cat "$1"
+            head -c 8 "$2"
+            /bin/cat "$3"
+            exit 0
+          fi
+          exec /bin/cat "$@"
+          CAT
+          chmod +x "$tmp/short-row-cat-bin/cat"
+          if PATH="$tmp/short-row-cat-bin:$PATH" bash "$RUNNER_TEMP/publish-dispatcher-status.sh" "$renderer" "$tmp/prs.json" "$tmp/runs.json" "$row_short_summary"; then
+            echo "production publisher accepted a shortened report-row copy" >&2; exit 1
+          fi
+          grep -Fq 'preexisting row summary marker' "$row_short_summary"
+          grep -Fq 'Status report staging was shortened' "$row_short_summary"
+          ! grep -Fq '| PR |' "$row_short_summary"
+          ! grep -Fq '# GLAFIRA Project Dispatcher' "$row_short_summary"
+          echo "production publisher rejects a clean-EOF short row copy: PASS"
+
+          # Best-effort cleanup failure must not hide the original temporary-file
+          # allocation error from the owner-facing summary.
+          allocation_summary="$tmp/publisher-allocation-failure.md"
+          printf '%s\n' 'preexisting allocation summary marker' > "$allocation_summary"
+          mkdir -p "$tmp/fail-second-mktemp-bin" "$tmp/fail-rm-bin"
+          cat > "$tmp/fail-second-mktemp-bin/mktemp" <<'MKTEMP'
+          #!/usr/bin/env bash
+          count=0
+          if [[ -f "${MK_TEMP_COUNT_FILE:?}" ]]; then IFS= read -r count < "$MK_TEMP_COUNT_FILE"; fi
+          count=$((count + 1))
+          printf '%s\n' "$count" > "$MK_TEMP_COUNT_FILE"
+          if (( count == 2 )); then exit 1; fi
+          allocated_path="$(/usr/bin/mktemp "$@")" || exit $?
+          printf '%s\n' "$allocated_path" >> "$MK_TEMP_ALLOCATED_FILE"
+          printf '%s\n' "$allocated_path"
+          MKTEMP
+          cat > "$tmp/fail-rm-bin/rm" <<'RM'
+          #!/usr/bin/env bash
+          exit 1
+          RM
+          chmod +x "$tmp/fail-second-mktemp-bin/mktemp" "$tmp/fail-rm-bin/rm"
+          : > "$tmp/mktemp-allocated-paths"
+          if MK_TEMP_COUNT_FILE="$tmp/mktemp-count" MK_TEMP_ALLOCATED_FILE="$tmp/mktemp-allocated-paths" PATH="$tmp/fail-second-mktemp-bin:$tmp/fail-rm-bin:$PATH" bash "$RUNNER_TEMP/publish-dispatcher-status.sh" "$renderer" "$tmp/prs.json" "$tmp/runs.json" "$allocation_summary"; then
+            echo "publisher accepted a failed readback-file allocation" >&2; exit 1
+          fi
+          grep -Fq 'preexisting allocation summary marker' "$allocation_summary"
+          grep -Fq 'Cannot allocate a verified readback file' "$allocation_summary"
+          ! grep -Fq '| PR |' "$allocation_summary"
+          while IFS= read -r allocated_path; do /bin/rm -f -- "$allocated_path"; done < "$tmp/mktemp-allocated-paths"
+          echo "publisher reports allocation failure even when best-effort cleanup fails: PASS"
 
           mkdir -p "$tmp/fake-bin"
           # Inventory projection preserves base SHA but intentionally omits check-rollup data.
@@ -3142,6 +3611,43 @@ jobs:
             tail -n 160 "$RUNNER_TEMP/test-renderer.log" >&2
             exit 1
           fi
+
+          print_outer_probe_diagnostic() {
+            local diagnostic_file="$1"
+            if [[ -r "$diagnostic_file" ]]; then
+              echo "Captured fixture diagnostic (last 20 lines, 400 characters per line):" >&2
+              tail -n 20 "$diagnostic_file" | cut -c1-400 >&2 || true
+            fi
+          }
+
+          # Exercise both fixture-level injected failure paths and require the
+          # exact child exit status plus its matching diagnostic from each one.
+          for failure_flag in GLAFIRA_FIXTURE_FORCE_ERR_TRAP GLAFIRA_FIXTURE_FORCE_PROBE_FAILURE; do
+            failure_log="$RUNNER_TEMP/${failure_flag}.log"
+            failure_status=0
+            if env "${failure_flag}=1" bash "$RUNNER_TEMP/test-renderer.sh" >"$failure_log" 2>&1; then
+              echo "Dispatcher fixture unexpectedly accepted ${failure_flag}." >&2
+              print_outer_probe_diagnostic "$failure_log"
+              exit 1
+            else
+              failure_status=$?
+            fi
+            if [[ "$failure_status" -ne 37 ]]; then
+              printf 'Dispatcher fixture %s returned %s instead of 37. Diagnostics:\n' "$failure_flag" "$failure_status" >&2
+              print_outer_probe_diagnostic "$failure_log"
+              exit 1
+            fi
+            if [[ "$failure_flag" == "GLAFIRA_FIXTURE_FORCE_ERR_TRAP" ]]; then
+              expected_diagnostic="Dispatcher fixture failed (exit 37): bash -c 'exit 37'"
+            else
+              expected_diagnostic="Probe injected top-level failure (exit 37) returned exit 37"
+            fi
+            if ! grep -Fxq -- "$expected_diagnostic" "$failure_log"; then
+              printf 'Dispatcher fixture %s did not report its exact injected diagnostic. Diagnostics:\n' "$failure_flag" >&2
+              print_outer_probe_diagnostic "$failure_log"
+              exit 1
+            fi
+          done
       - name: Build cross-workstream status report
         env:
           GH_TOKEN: ${{ github.token }}

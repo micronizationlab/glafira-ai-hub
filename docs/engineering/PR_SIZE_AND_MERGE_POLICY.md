@@ -88,7 +88,7 @@ For a historical oversized PR (including #410), freeze the source branch. Extrac
 An exception is valid only when the owner/integrator approves it in writing before implementation begins. Approval at PR submission is retrospective and invalid. The PR must explain why the change is indivisible, identify every changed file, provide focused tests and state the review risk.
 
 - 201–300 changed lines: exceptional approval required.
-- More than 300 changed lines: no ordinary implementation exception; split the work.
+- More than 300 changed lines: no ordinary implementation exception; split the work. This general rule is subject only to a specific, written owner-authorized exception recorded under Section 9 for its named PR and existing scope.
 - Security, credential, ownership, backup/restore and migration changes should be smaller than the general limits whenever possible, not larger.
 
 **Default decision: split first, ask before exceeding the limit, and prefer the smallest independently testable PR.**
@@ -96,10 +96,16 @@ An exception is valid only when the owner/integrator approves it in writing befo
 
 ## 8. File-count-only exception and approval timing
 
-The file limit is independent of the line limit. A PR with 1–200 changed lines that needs 6–10 files is not automatically allowed by the 201–300-line exception row.
+The file limit is independent of the line limit. A PR with 1–200 changed lines that needs 6–10 files is not automatically allowed by the 201–300-line exception row. The pre-implementation approval deadline and general split requirements in this Section apply to ordinary exceptions; they do not override a specific written owner-authorized exception recorded under Section 9. Section 9 takes precedence only for the named PR and its already-existing scope.
 
 - A **file-count-only exception** may be approved only for one coherent, independently testable change with no more than 200 changed lines and 6–10 explicitly listed files.
 - Written owner/integrator approval must be recorded **before implementation begins**. The request must state why the files cannot be split, list every path, name the executor/reviewer, and identify the focused validation.
 - This exception does not permit 201–300 lines unless the separate line-count exception is also approved before implementation. If both limits are exceeded, both conditions must be satisfied in one written approval.
 - More than 10 files or more than 300 changed lines must be split; no exception is available under this policy.
 - Approval at PR submission, after implementation, or after review is retrospective and invalid. Execution-control, WBS, branch, helper and design-fallback documents must repeat this same pre-implementation deadline without alternative wording.
+
+## 9. Explicit owner-authorized exception — PR #843 (2026-12-01)
+
+The repository owner has explicitly authorized removal of both ordinary size ceilings — changed-line count and changed-file count — for the existing PR #843 (branch `fix/dispatcher-graphql-streaming-20261128`) as a one-time exception. PR #843 may retain its current five-file scope and exceed the normal 300-line ceiling without being split or reduced on size grounds. This authorization applies only to PR #843 and its already-existing Dispatcher repair scope. It does not authorize unrelated scope expansion, new PRs, or exceptions for any other PR. All normal correctness, security, review, exact-head CI, dependency-order and merge requirements remain in force. This exception is not precedent and does not amend the general limits in Sections 1 and 7.
+
+**Immutable approval baseline (2026-12-01 09:05:48 UTC):** The owner-authorized size waiver is pinned to the exact diff from base `4701c2926607ff0494b097a3030e32a8beee7bff` through approved head `b6c24831eac0f53d8d44fac19853f444e0721b0e` (five changed files, 441 changed lines). These SHAs define the approved revision; the mutable branch name is not the approval boundary. No later commit, even to one of the same five files, inherits this size waiver automatically. A later revision may receive an extended waiver only through a new explicit written owner approval naming its exact base SHA, head SHA, changed-file/line scope, and reason. Until then, assess later changes independently under the ordinary size policy. All correctness, security, review, exact-head CI, dependency-order and merge gates remain mandatory.
