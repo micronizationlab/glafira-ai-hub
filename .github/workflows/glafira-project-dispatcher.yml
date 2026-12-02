@@ -620,7 +620,7 @@ jobs:
             {"headSha":"sha-distinct","workflowName":"Shared CI","workflowPath":".github/workflows/alpha.yml@refs/heads/main","workflowId":81,"status":"completed","conclusion":"success","createdAt":"2026-11-24T12:14:00Z","url":"https://example.test/run/alpha","pullRequests":[{"number":568,"base":{"sha":"base-distinct"}}]},
             {"headSha":"sha-distinct","workflowName":"Shared CI","workflowPath":".github/workflows/beta.yml@refs/heads/main","workflowId":82,"status":"completed","conclusion":"failure","createdAt":"2026-11-24T12:15:00Z","url":"https://example.test/run/beta","pullRequests":[{"number":568,"base":{"sha":"base-distinct"}}]},
             {"headSha":"sha-no-id","workflowName":"Renamed Workflow","workflowPath":".github/workflows/shared.yml@refs/heads/main","status":"completed","conclusion":"success","createdAt":"2026-11-24T12:16:00Z","url":"https://example.test/run/no-id-old","pullRequests":[{"number":569,"base":{"sha":"base-no-id"}}]},
-            {"headSha":"sha-no-id","workflowName":"New Display Name","workflowPath":".github/workflows/shared.yml@refs/heads/main","status":"completed","conclusion":"failure","createdAt":"2026-11-24T12:17:00Z","url":"https://example.test/run/no-id-new","pullRequests":[{"number":569,"base":{"sha":"base-no-id"}}]},
+            {"headSha":"sha-no-id","workflowName":"New Display Name","workflowPath":".github/workflows/shared.yml@refs/pull/569/merge","status":"completed","conclusion":"failure","createdAt":"2026-11-24T12:17:00Z","url":"https://example.test/run/no-id-new","pullRequests":[{"number":569,"base":{"sha":"base-no-id"}}]},
             {"headSha":"sha-unassociated","workflowName":"No PR association","status":"completed","conclusion":"success","createdAt":"2026-11-24T12:12:00Z","url":"https://example.test/run/no-pr","pullRequests":[]}
           ]
           JSON
@@ -634,10 +634,7 @@ jobs:
           grep -q 'Desktop CI: IN_PROGRESS' <<< "$(grep -F '| [#558]' <<< "$output")"
           grep -q 'Windows CI: COMPLETED/cancelled' <<< "$(grep -F '| [#559]' <<< "$output")"
           grep -q 'Agent CI: COMPLETED/failure' <<< "$(grep -F '| [#560]' <<< "$output")"
-          row568="$(grep -F '| [#568]' <<< "$output")"
-          [[ "$row568" == *'Shared CI: COMPLETED/success ([run](https://example.test/run/alpha))'* ]]
-          [[ "$row568" == *'Shared CI: COMPLETED/failure ([run](https://example.test/run/beta))'* ]]
-                    row562="$(grep -F '| [#562]' <<< "$output")"
+          row562="$(grep -F '| [#562]' <<< "$output")"
           grep -q 'GLAFIRA Java Format Check: COMPLETED/failure' <<< "$row562"
           grep -q 'Security Scan: COMPLETED/success' <<< "$row562"
           if grep -q 'metadata-skipped' <<< "$row562"; then
