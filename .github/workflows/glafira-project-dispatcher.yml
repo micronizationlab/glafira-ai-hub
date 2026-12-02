@@ -477,6 +477,10 @@ PUBLISH
                 and .state == "OPEN"
                 and (.title | type) == "string"
                 and (.url | type) == "string" and (.url | startswith("https://")) and (.url[8:] | test("^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?([.][A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*(:[0-9]{1,5})?(/|$)"))
+                and (
+                  (.url[8:] | capture("^[^/:]+(?::(?<port>[0-9]{1,5}))?(/|$)").port) as $port
+                  | $port == null or ($port | tonumber) <= 65535
+                )
                 and (.headRefName | type) == "string" and .headRefName != ""
                 and (.headRefOid | type) == "string" and (.headRefOid | length) > 0 and (.headRefOid | explode | all(.[]; . >= 33 and . <= 126))
                 and (.baseRefOid | type) == "string" and (.baseRefOid | length) > 0 and (.baseRefOid | explode | all(.[]; . >= 33 and . <= 126))
@@ -1314,13 +1318,14 @@ printf '%s\n' "$normalized_pr" >> "$normalized_prs_file"
           jq -e 'length == 2 and .[0].baseRefOid == "b1" and .[0].statusCheckRollup[0].name == "Android CI" and .[0].statusCheckRollup[0].databaseId == 101 and .[1].number == 2 and .[1].statusCheckRollup[0].name == "Windows CI" and .[1].statusCheckRollup[0].databaseId == null' <<< "$gql_prs" >/dev/null
 
           # PR identity/render fields are validated before any nested status-check query.
-          for invalid_pr_case in fractional-number missing-title non-https-url empty-https-authority invalid-host-label; do
+          for invalid_pr_case in fractional-number missing-title non-https-url empty-https-authority invalid-host-label invalid-port-range; do
             case "$invalid_pr_case" in
               fractional-number) invalid_number='1.5'; invalid_title='invalid number'; invalid_url='https://example.test/1' ;;
               missing-title) invalid_number='1'; invalid_title=''; invalid_url='https://example.test/1' ;;
               non-https-url) invalid_number='1'; invalid_title='invalid URL'; invalid_url='http://example.test/1' ;;
               empty-https-authority) invalid_number='1'; invalid_title='invalid URL authority'; invalid_url='https:///1' ;;
               invalid-host-label) invalid_number='1'; invalid_title='invalid URL host label'; invalid_url='https://-invalid.example/1' ;;
+              invalid-port-range) invalid_number='1'; invalid_title='invalid URL port range'; invalid_url='https://example.test:99999/1' ;;
             esac
             jq -cn --arg case "$invalid_pr_case" --argjson number "$invalid_number" --arg title "$invalid_title" --arg url "$invalid_url" '
               {number:$number,state:"OPEN",title:$title,headRefName:"fixture",headRefOid:"fixture-head",baseRefOid:"fixture-base",isDraft:false,url:$url}
