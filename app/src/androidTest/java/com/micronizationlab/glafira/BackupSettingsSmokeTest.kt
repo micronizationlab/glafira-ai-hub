@@ -20,6 +20,7 @@ class BackupSettingsSmokeTest {
         val context = instrumentation.targetContext
         requireNoPendingRecoveryForUiSmokeTest(context)
         recoverUiSmokeTestPreferences(context)
+        recoverInterruptedProjectFileRestores(context.filesDir)
 
         val biometricPreferences = context.getSharedPreferences("glafira_prefs", android.content.Context.MODE_PRIVATE)
         val originalBiometricPresent = biometricPreferences.contains("biometric_enabled")
@@ -28,10 +29,11 @@ class BackupSettingsSmokeTest {
             GlafiraBackupWorker.BACKUP_PREFS,
             android.content.Context.MODE_PRIVATE
         )
-        val originalTreePresent = backupPreferences.contains(GlafiraBackupWorker.KEY_TREE_URI)
+        // SharedPreferences treats a null string as an absent key; capture the value once
+        // so presence and value cannot come from two different concurrent reads.
         val originalTreeUri = backupPreferences.getString(GlafiraBackupWorker.KEY_TREE_URI, null)
         persistBiometricPreferenceSnapshot(context, originalBiometricPresent, originalBiometric)
-        persistBackupTreePreferenceSnapshot(context, originalTreePresent, originalTreeUri)
+        persistBackupTreePreferenceSnapshot(context, originalTreeUri)
         var scenario: ActivityScenario<MainActivity>? = null
         var primaryFailure: Throwable? = null
         try {
@@ -114,7 +116,7 @@ class BackupSettingsSmokeTest {
                 cleanup = { scenario?.close() },
                 restore = {
                     val backupEditor = backupPreferences.edit()
-                    if (originalTreePresent) backupEditor.putString(GlafiraBackupWorker.KEY_TREE_URI, originalTreeUri)
+                    if (originalTreeUri != null) backupEditor.putString(GlafiraBackupWorker.KEY_TREE_URI, originalTreeUri)
                     else backupEditor.remove(GlafiraBackupWorker.KEY_TREE_URI)
                     // Attempt both durable restores even if the first one fails.
                     val biometricResult = runCatching {
@@ -134,7 +136,7 @@ class BackupSettingsSmokeTest {
                     }
                     val biometricFailure = biometricResult.exceptionOrNull()
                     val backupFailure = backupResult.exceptionOrNull()
-                    if (biometricFailure != null && backupFailure != null) {
+                    if (biometricFailure != null && backupFailure != null && biometricFailure !== backupFailure) {
                         biometricFailure.addSuppressed(backupFailure)
                     }
                     biometricFailure?.let { throw it }
