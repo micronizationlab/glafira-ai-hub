@@ -1089,6 +1089,7 @@ W08 is separately reserved: PR #801 merged at `995c143c252fc93454c45c646af18a065
 
 - **Append-only W09 lifecycle event:** reservation key `GLAFIRA-S000-W09|1.8.1.1.1.1.1|issue-676`; sequence `0002`; unique event ID `WBS-2026-12-01-GLAFIRA-S000-W09-READY-RESERVED-002`; from `READY`; to `RESERVED`; actor `micronizationlab`; timestamp `2026-12-01T16:34:46Z`; reason: owner-authorized W09 reservation PR #837 merged; evidence: exact merge commit `bafe791057f9d65e763b58da8d334031d069b414` (base `2f217db134a6fa953389674277b6f8689fda43ad`).
 - **Append-only W09 lifecycle event:** reservation key `GLAFIRA-S000-W09|1.8.1.1.1.1.1|issue-676`; sequence `0003`; unique event ID `WBS-2026-12-02-GLAFIRA-S000-W09-RESERVED-IN-PROGRESS-003`; from `RESERVED`; to `IN_PROGRESS`; actor `GLAFIRA`; timestamp `2026-12-02T04:00:08Z`; reason: exact post-merge Main/path ownership scan completed and exclusive UX deliverable activated; evidence: protected Main `6e0ff8a1648cd762bdc71d66f6c68cffdb7b0361`, absent target path, no open PR path claimant, and new branch creation from that exact SHA.
+- **Lifecycle sequencing audit (unresolved):** append-only event 0003 was committed before the first W09 result/artifact commit, contrary to WBS §16. The event and commit history are preserved without backdating or rewriting. No owner approval for a separate correction event is recorded; lifecycle-order compliance is not attested pending the owner's decision.
 
 ## WBS reservation — bounded shared file-maintenance lock and UI-safe storage access — 2026-12-02
 
