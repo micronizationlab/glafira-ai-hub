@@ -109,7 +109,7 @@ internal suspend fun executePendingMessage(
     var store: PendingMessageStore? = null
     var claimedByThisAttempt: PendingMessage? = null
     try {
-        // Preflight is deliberately isolated: failures here must not even resolve filesDir.
+        // Preflight never opens the pending queue; recovery probes may resolve filesDir.
         try {
             if (!networkCheckPassed && !networkAvailableProvider(context)) return
             val recoveryBlocked = if (recoveryCheckPassed) {
@@ -205,6 +205,14 @@ internal suspend fun executePendingMessage(
             }.exceptionOrNull()
             if (stateFailure != null && stateFailure !== error) error.addSuppressed(stateFailure)
             val directory = queueDirectory
+            if (stateFailure != null) {
+                val category = "queue_quarantine_${stateFailure.javaClass.simpleName}"
+                directory?.let {
+                    recordStorageDiagnostic(it, "pending_queue.json", category)
+                }
+                // Keep the fallback category-only: exception messages may contain user data.
+                android.util.Log.e("PendingDelivery", "stage=quarantine; category=$category")
+            }
             if (directory != null) {
                 runCatching {
                     recordStorageDiagnostic(
