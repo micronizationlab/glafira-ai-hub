@@ -1060,12 +1060,12 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 ) return@forEach
             }
             val rollbackOwner = File(root, "no-backup/glafira-backup-instrumentation-owner")
-            val rollbackOwnerPresent = try {
-                Files.exists(rollbackOwner.toPath(), LinkOption.NOFOLLOW_LINKS)
+            val rollbackOwnerAbsent = try {
+                Files.notExists(rollbackOwner.toPath(), LinkOption.NOFOLLOW_LINKS)
             } catch (_: SecurityException) {
-                true // Indeterminate ownership state is evidence to preserve.
+                false // Indeterminate ownership state is evidence to preserve.
             }
-            if (rollbackOwnerPresent || !Files.notExists(rollbackOwner.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+            if (!rollbackOwnerAbsent) {
                 return@forEach
             }
             val journal = File(root, "no-backup/glafira-restore-journal")
@@ -1117,12 +1117,12 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 owner.readText(Charsets.UTF_8) != "$runId\n$alias"
             ) return@forEach
             val rollbackOwner = File(root, "no-backup/glafira-backup-instrumentation-owner")
-            val rollbackOwnerPresent = try {
-                Files.exists(rollbackOwner.toPath(), LinkOption.NOFOLLOW_LINKS)
+            val rollbackOwnerAbsent = try {
+                Files.notExists(rollbackOwner.toPath(), LinkOption.NOFOLLOW_LINKS)
             } catch (_: SecurityException) {
-                true // Indeterminate ownership state is evidence to preserve.
+                false // Indeterminate ownership state is evidence to preserve.
             }
-            if (rollbackOwnerPresent || !Files.notExists(rollbackOwner.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+            if (!rollbackOwnerAbsent) {
                 return@forEach
             }
             val journalPresent = try {
