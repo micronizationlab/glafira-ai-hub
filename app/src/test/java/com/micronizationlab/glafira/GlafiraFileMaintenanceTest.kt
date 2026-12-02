@@ -52,6 +52,17 @@ class GlafiraFileMaintenanceTest {
     }
 
     @Test
+    fun draftRevisionIsSharedAcrossChatScreenLifetimes() {
+        val historyKey = "draft-revision-test-${System.nanoTime()}"
+        val firstScreen = ChatDraftRevisionRegistry.forChat(historyKey)
+        val reopenedScreen = ChatDraftRevisionRegistry.forChat(historyKey)
+
+        firstScreen.incrementAndGet()
+
+        assertEquals(1L, reopenedScreen.get())
+    }
+
+    @Test
     fun draftWriteRejectsDeletedProject() {
         val activeProjects = listOf(Project("active", "Активный"))
         val failure = runCatching {
