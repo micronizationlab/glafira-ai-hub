@@ -644,6 +644,15 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         syncDirectoryWithoutFollowingLinks(journal)
     }
 
+    /**
+     * Removes this run's rollback journal while holding the fixture lifetime lock.
+     *
+     * The lock is the coordination boundary for fixture writers: identity checks and
+     * secure directory handles protect against accidental replacement and symlink
+     * traversal by cooperating fixture operations. They do not make a pathname-based
+     * rename/unlink sequence atomic against a process that deliberately ignores the
+     * fixture lock and mutates the same parent directory concurrently.
+     */
     private fun deleteOwnedRollbackJournalWithoutFollowingLinks(
         journal: File,
         runId: String,
@@ -851,7 +860,9 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                 }
                             }
                             beforeJournalPathValidation()
-                            // Check identity both before and after fsync; never unlink a replacement.
+                            // Check identity before and after fsync. This protects the
+                            // cooperating fixture-writer boundary; an external writer that
+                            // ignores the lifetime lock is outside this cleanup contract.
                             val beforeSync = noBackup.getFileAttributeView(
                                 journalName, BasicFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS
                             )?.readAttributes() ?: throw IOException("Rollback journal disappeared before sync.")
@@ -1003,9 +1014,10 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             ) { "Rollback journal was replaced before empty directory removal." }
 
             // Move the validated directory entry out of its public name before the
-            // final emptiness check. If a writer replaced the original name after
-            // validation, the moved inode will fail the identity check and remain
-            // quarantined rather than being recursively or blindly removed.
+            // final emptiness check. The post-move inode check detects replacement
+            // before quarantine validation. This is not an atomic compare-and-unlink
+            // against processes that bypass the fixture lifetime lock; see the
+            // function contract above.
             val quarantineName = journalName.fileSystem.getPath(
                 ".cleanup-" + runId + "-journal-" + UUID.randomUUID()
             )
