@@ -614,7 +614,10 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             roots.forEach { root ->
                 if (Files.isSymbolicLink(root.toPath())) preserve = true
                 else if (existsNoFollowOrFail(root.toPath())) {
-                    if (!Files.isDirectory(root.toPath(), LinkOption.NOFOLLOW_LINKS)) preserve = true
+                    if (!Files.isDirectory(root.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                        preserve = true
+                        return@forEach
+                    }
                     val rootOwner = fixtureRootOwnerMarker(root)
                     val rootOwnerExists = existsNoFollowOrFail(rootOwner.toPath())
                     if (fixtureType == "PORTABLE" && !rootOwnerExists) preserve = true
