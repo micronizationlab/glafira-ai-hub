@@ -673,7 +673,7 @@ fun ChatScreen(
     var draftInitialized by remember(historyKey) { mutableStateOf(false) }
     LaunchedEffect(historyKey) {
         try {
-            val savedDraft = withContext(Dispatchers.IO) { loadDraft(context, project.id, agent.n) }
+            val savedDraft = withContext(draftIoDispatcher) { loadDraft(context, project.id, agent.n) }
             if (!draftInitialized) inputText = savedDraft
         } catch (error: Exception) {
             ToastHelper.short(context, error.message ?: "Не удалось загрузить черновик.")
@@ -685,7 +685,7 @@ fun ChatScreen(
         if (!draftInitialized) return@LaunchedEffect
         delay(250)
         try {
-            withContext(Dispatchers.IO.limitedParallelism(1)) {
+            withContext(draftIoDispatcher) {
                 saveDraft(context, project.id, agent.n, inputText)
             }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -747,6 +747,7 @@ fun ChatScreen(
     var showDeleteProjectDialog by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    val draftIoDispatcher = remember { Dispatchers.IO.limitedParallelism(1) }
 
     LaunchedEffect(Unit) {
         TtsHelper.init(context)
@@ -837,10 +838,16 @@ fun ChatScreen(
         if (text.isBlank()) return
         // Local owner commands must remain available even while backup recovery blocks dispatch.
         if (agent.n == "ГЛАФИРА" && isGitHubConnectCommand(text)) {
-            clearDraft(context, project.id, agent.n)
-            if (inputText == text) inputText = ""
-            onOpenSettings()
-            ToastHelper.short(context, "Открыл настройки подключения GitHub.")
+            scope.launch {
+                try {
+                    withContext(draftIoDispatcher) { clearDraft(context, project.id, agent.n) }
+                    if (inputText == text) inputText = ""
+                    onOpenSettings()
+                    ToastHelper.short(context, "Открыл настройки подключения GitHub.")
+                } catch (error: Exception) {
+                    ToastHelper.short(context, error.message ?: "Не удалось очистить черновик.")
+                }
+            }
             return
         }
         if (isLoading || recoveryCheckInProgress) return
@@ -874,51 +881,68 @@ fun ChatScreen(
             }
             return
         }
-        val now = Date()
-        val projectContext = buildProjectContext(context, project.id, agent.n)
-        val fullPrompt = if (projectContext.isBlank()) agent.prompt else "${agent.prompt}\n\n$projectContext"
-        val pending = PendingMessage(
-            project.id, agent.n, text,
-            SimpleDateFormat("HH:mm", Locale.getDefault()).format(now),
-            if (agent.n == "ГЛАФИРА") loadGlafiraPrimaryProvider(context).name else agent.providerId.name,
-            date = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(now),
-            systemPrompt = fullPrompt
-        )
-        var recoveryPendingAtAdmission = false
-        try {
-            // Recheck recovery while holding the same file-maintenance lock as restore.
-            // Queue admission, history publication and draft clearing are one serialized step.
-            val accepted = GlafiraFileMaintenance.withExclusive {
-                if (GlafiraBackupRecoveryStatus.hasInterruptedRestoreFast(context)) {
-                    recoveryPendingAtAdmission = true
-                    false
-                } else {
-                    val admitted = PendingMessageStore(context.filesDir).addIfNoOutstanding(pending)
-                    if (admitted) {
-                        messages = appendPendingUserMessage(context, pending)
-                        if (inputText == text) {
-                            clearDraft(context, project.id, agent.n)
-                            inputText = ""
+        val requestedProjectId = project.id
+        val requestedAgentName = agent.n
+        val requestedSelectionToken = chatSelectionToken
+        val clearCurrentDraft = inputText == text
+        recoveryCheckInProgress = true
+        scope.launch {
+            try {
+                val admission = withContext(draftIoDispatcher) {
+                    val now = Date()
+                    val projectContext = buildProjectContext(context, requestedProjectId, requestedAgentName)
+                    val fullPrompt = if (projectContext.isBlank()) agent.prompt else "${agent.prompt}\n\n$projectContext"
+                    val pending = PendingMessage(
+                        requestedProjectId, requestedAgentName, text,
+                        SimpleDateFormat("HH:mm", Locale.getDefault()).format(now),
+                        if (requestedAgentName == "ГЛАФИРА") loadGlafiraPrimaryProvider(context).name else agent.providerId.name,
+                        date = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(now),
+                        systemPrompt = fullPrompt
+                    )
+                    var recoveryPendingAtAdmission = false
+                    var updatedMessages: List<Msg>? = null
+                    val accepted = GlafiraFileMaintenance.withExclusive {
+                        if (GlafiraBackupRecoveryStatus.hasInterruptedRestoreFast(context)) {
+                            recoveryPendingAtAdmission = true
+                            false
+                        } else {
+                            val admitted = PendingMessageStore(context.filesDir).addIfNoOutstanding(pending)
+                            if (admitted) {
+                                updatedMessages = appendPendingUserMessage(context, pending)
+                                if (clearCurrentDraft) clearDraft(context, requestedProjectId, requestedAgentName)
+                            }
+                            admitted
                         }
                     }
-                    admitted
+                    Triple(pending to fullPrompt, accepted to recoveryPendingAtAdmission, updatedMessages)
                 }
+                val (pendingAndPrompt, admissionStatus, updatedMessages) = admission
+                val (pending, fullPrompt) = pendingAndPrompt
+                val (accepted, recoveryPendingAtAdmission) = admissionStatus
+                if (recoveryPendingAtAdmission) {
+                    ToastHelper.short(context, "Сначала заверши восстановление резервной копии в настройках.")
+                    return@launch
+                }
+                if (!accepted) {
+                    ToastHelper.short(context, "В этом чате уже есть незавершённый запрос.")
+                    return@launch
+                }
+                val stillSelected = latestProjectId == requestedProjectId &&
+                    latestAgentName == requestedAgentName &&
+                    latestChatSelectionToken === requestedSelectionToken
+                if (stillSelected) {
+                    updatedMessages?.let { messages = it }
+                    pendingMessages = pendingMessages + pending
+                    if (clearCurrentDraft && inputText == text) inputText = ""
+                }
+                SoundHelper.playSent()
+                PendingDeliveryRuntime.dispatch(context, pending, fullPrompt)
+            } catch (error: Exception) {
+                ToastHelper.short(context, "Не удалось сохранить сообщение. Черновик оставлен: ${error.message ?: "ошибка хранилища"}")
+            } finally {
+                recoveryCheckInProgress = false
             }
-            if (recoveryPendingAtAdmission) {
-                ToastHelper.short(context, "Сначала заверши восстановление резервной копии в настройках.")
-                return
-            }
-            if (!accepted) {
-                ToastHelper.short(context, "В этом чате уже есть незавершённый запрос.")
-                return
-            }
-        } catch (error: Exception) {
-            ToastHelper.short(context, "Не удалось сохранить сообщение. Черновик оставлен.")
-            return
         }
-        pendingMessages = pendingMessages + pending
-        SoundHelper.playSent()
-        PendingDeliveryRuntime.dispatch(context, pending, fullPrompt)
     }
 
     retryConfirmation?.let { pending ->
