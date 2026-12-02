@@ -1,0 +1,133 @@
+package com.micronizationlab.glafira
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+
+class GlafiraFileMaintenanceTest {
+    @get:Rule
+    val temporary = TemporaryFolder()
+
+    @Test
+    fun reentrantMaintenanceCallsCompleteOnTheOwningThread() {
+        var entered = false
+
+        GlafiraFileMaintenance.withExclusive {
+            GlafiraFileMaintenance.withExclusive {
+                entered = true
+            }
+        }
+
+        assertTrue(entered)
+    }
+
+    @Test
+    fun contendedLockTimesOutWithinBoundAndDoesNotEnterProtectedBlock() {
+        val pool = Executors.newSingleThreadExecutor()
+        val acquired = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val enteredByWaiter = AtomicBoolean(false)
+        try {
+            val holder = pool.submit {
+                GlafiraFileMaintenance.withExclusive {
+                    acquired.countDown()
+                    check(release.await(10, TimeUnit.SECONDS))
+                }
+            }
+            assertTrue(acquired.await(2, TimeUnit.SECONDS))
+
+            val started = System.nanoTime()
+            val failure = runCatching {
+                GlafiraFileMaintenance.withExclusive {
+                    enteredByWaiter.set(true)
+                }
+            }.exceptionOrNull()
+            val elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+
+            assertTrue("Expected IOException but received $failure", failure is IOException)
+            assertTrue("Lock wait exceeded 5.5 seconds: ${elapsedMillis}ms", elapsedMillis <= 5_500)
+            assertFalse("Protected block must not run after timeout", enteredByWaiter.get())
+
+            release.countDown()
+            holder.get(2, TimeUnit.SECONDS)
+            GlafiraFileMaintenance.withExclusive { enteredByWaiter.set(true) }
+            assertTrue("Lock must remain usable after owner releases it", enteredByWaiter.get())
+        } finally {
+            release.countDown()
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun interruptionRestoresInterruptFlagAndDoesNotEnterProtectedBlock() {
+        val pool = Executors.newSingleThreadExecutor()
+        val acquired = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val waiterStarted = CountDownLatch(1)
+        val failure = AtomicReference<Throwable?>()
+        val interruptRestored = AtomicBoolean(false)
+        val enteredByWaiter = AtomicBoolean(false)
+        try {
+            val holder = pool.submit {
+                GlafiraFileMaintenance.withExclusive {
+                    acquired.countDown()
+                    check(release.await(10, TimeUnit.SECONDS))
+                }
+            }
+            assertTrue(acquired.await(2, TimeUnit.SECONDS))
+
+            val waiter = Thread {
+                waiterStarted.countDown()
+                try {
+                    GlafiraFileMaintenance.withExclusive {
+                        enteredByWaiter.set(true)
+                    }
+                } catch (error: Throwable) {
+                    failure.set(error)
+                    interruptRestored.set(Thread.currentThread().isInterrupted)
+                }
+            }
+            waiter.start()
+            assertTrue(waiterStarted.await(2, TimeUnit.SECONDS))
+            Thread.sleep(100)
+            waiter.interrupt()
+            waiter.join(2_000)
+
+            assertFalse("Interrupted waiter should terminate promptly", waiter.isAlive)
+            assertTrue("Expected IOException", failure.get() is IOException)
+            assertNotNull(failure.get()?.cause)
+            assertTrue("Original InterruptedException must be retained", failure.get()?.cause is InterruptedException)
+            assertTrue("Interrupt status must be restored", interruptRestored.get())
+            assertFalse("Protected block must not run after interruption", enteredByWaiter.get())
+
+            release.countDown()
+            holder.get(2, TimeUnit.SECONDS)
+            GlafiraFileMaintenance.withExclusive { enteredByWaiter.set(true) }
+            assertTrue(enteredByWaiter.get())
+        } finally {
+            release.countDown()
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun blockFailureStillReleasesMaintenanceLock() {
+        val expected = IllegalStateException("test failure")
+        val actual = runCatching {
+            GlafiraFileMaintenance.withExclusive { throw expected }
+        }.exceptionOrNull()
+
+        assertEquals(expected, actual)
+        GlafiraFileMaintenance.withExclusive { assertTrue(true) }
+    }
+}
