@@ -420,9 +420,14 @@ jobs:
               if [[ "$diagnostic" =~ [Rr]ate[[:space:]]limit[[:space:]]exceeded|secondary[[:space:]]rate[[:space:]]limit|HTTP[[:space:]]429 ]] &&
                  (( attempt < max_attempts )); then
                 retry_after="$(awk 'BEGIN { IGNORECASE = 1 } tolower($1) == "retry-after:" { gsub(/\r/, "", $2); print $2; exit }' <<< "$response")"
+                remaining="$(awk 'BEGIN { IGNORECASE = 1 } tolower($1) == "x-ratelimit-remaining:" { gsub(/\r/, "", $2); print $2; exit }' <<< "$response")"
                 reset_epoch="$(awk 'BEGIN { IGNORECASE = 1 } tolower($1) == "x-ratelimit-reset:" { gsub(/\r/, "", $2); print $2; exit }' <<< "$response")"
                 if [[ "$retry_after" =~ ^[0-9]+$ ]]; then
                   wait_seconds="$retry_after"
+                elif [[ "$remaining" =~ ^[0-9]+$ ]] && (( remaining > 0 )); then
+                  # Secondary abuse limits may keep primary quota remaining and omit Retry-After.
+                  # Wait one minute before retrying rather than sleeping until the primary reset.
+                  wait_seconds=60
                 elif [[ "$reset_epoch" =~ ^[0-9]+$ ]]; then
                   now="$(date +%s)"
                   wait_seconds=$((reset_epoch - now + 1))
@@ -1160,6 +1165,37 @@ jobs:
           [[ "$(cat "$tmp/retry-after-sleeps")" == "9" ]]
           jq -e 'length == 1 and .[0].headSha == "rate-limit-head" and any(.[0].pullRequests[]; .number == 7009 and .base.sha == "rate-limit-base")' "$tmp/retry-after-runs.json" >/dev/null
           echo "dispatcher honors server-provided Retry-After without leaking response headers into JSON: PASS"
+
+          # Secondary abuse limits can leave primary quota remaining and omit Retry-After.
+          cat > "$tmp/fake-bin/date" <<'DATE_SECONDARY'
+          #!/usr/bin/env bash
+          printf '1000\\n'
+          DATE_SECONDARY
+          cat > "$tmp/fake-bin/gh" <<'GH_SECONDARY'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          count=0
+          [[ ! -f "$DISPATCHER_SECONDARY_COUNTER" ]] || count="$(cat "$DISPATCHER_SECONDARY_COUNTER")"
+          count=$((count + 1))
+          printf '%s' "$count" > "$DISPATCHER_SECONDARY_COUNTER"
+          if [[ "$count" -eq 1 ]]; then
+            printf 'HTTP/2.0 403 Forbidden\\r\\nX-RateLimit-Remaining: 42\\r\\nX-RateLimit-Reset: 2000\\r\\n\\r\\n{"message":"secondary rate limit"}\\n'
+            echo "gh: secondary rate limit exceeded (HTTP 403)" >&2
+            exit 1
+          fi
+          printf '%s\\n' '{"total_count":1,"workflow_runs":[{"head_sha":"secondary-head","name":"CI","path":".github/workflows/ci.yml","workflow_id":19,"display_title":"secondary-limit fixture","status":"completed","conclusion":"success","created_at":"2026-12-02T00:00:00Z","html_url":"https://example.test/run/secondary","pull_requests":[{"number":7010,"base":{"sha":"secondary-base"}}]}]}'
+          GH_SECONDARY
+          cat > "$tmp/fake-bin/sleep" <<'SLEEP_SECONDARY'
+          #!/usr/bin/env bash
+          printf '%s\\n' "$1" >> "$DISPATCHER_SECONDARY_SLEEP_LOG"
+          SLEEP_SECONDARY
+          chmod +x "$tmp/fake-bin/date" "$tmp/fake-bin/gh" "$tmp/fake-bin/sleep"
+          DISPATCHER_SECONDARY_COUNTER="$tmp/secondary-count" DISPATCHER_SECONDARY_SLEEP_LOG="$tmp/secondary-sleeps" PATH="$tmp/fake-bin:$PATH" \\
+            bash "$fetch_runs" micronizationlab/glafira-ai-hub "$tmp/rate-limit-prs.json" > "$tmp/secondary-runs.json"
+          [[ "$(cat "$tmp/secondary-count")" -eq 2 ]]
+          [[ "$(cat "$tmp/secondary-sleeps")" == "60" ]]
+          jq -e 'length == 1 and .[0].headSha == "secondary-head" and any(.[0].pullRequests[]; .number == 7010 and .base.sha == "secondary-base")' "$tmp/secondary-runs.json" >/dev/null
+          echo "dispatcher handles secondary abuse limits with remaining primary quota: PASS"
 
           # Primary quota reset headers are converted to a bounded wait.
           cat > "$tmp/fake-bin/date" <<'DATE_RESET'
