@@ -186,11 +186,21 @@ jobs:
           pr_page_file="$(mktemp "$RUNNER_TEMP/glafira-pr-page.XXXXXX")"
           while [[ "$has_next" == "true" ]]; do
             : > "$pr_page_file"
+            remaining_page_bytes=$((max_inventory_bytes - total_page_bytes))
+            if (( remaining_page_bytes < 0 )); then
+              echo "UNKNOWN: cumulative GraphQL PR inventory exceeded the 20 MiB response budget." >&2
+              exit 1
+            fi
             if [[ "$first_pr_page" == "true" ]]; then
-              if gh api graphql -f query="$query" > "$pr_page_file" 2>"$graphql_error"; then
+              if gh api graphql -f query="$query" 2>"$graphql_error" | head -c "$((remaining_page_bytes + 1))" > "$pr_page_file"; then
                 first_pr_page="false"
               else
                 gh_status=$?
+                received_page_bytes="$(wc -c < "$pr_page_file" | tr -d '[:space:]')"
+                if [[ "$received_page_bytes" =~ ^[0-9]+$ ]] && (( received_page_bytes > remaining_page_bytes )); then
+                  echo "UNKNOWN: cumulative GraphQL PR inventory exceeded the 20 MiB response budget while receiving a page." >&2
+                  exit 1
+                fi
                 transport_detail="$(tail -c 8192 "$graphql_error" 2>/dev/null || true)"
                 transport_safe="$(redact_detail "$transport_detail" 700)"
                 [[ -n "$transport_safe" ]] || transport_safe="No transport diagnostic was captured."
@@ -205,10 +215,15 @@ jobs:
               fi
               jq -n -c --slurpfile seen "$seen_pr_cursors_file" --arg cursor "$cursor" '$seen[0] + {($cursor): true}' > "$seen_pr_cursors_file.next"
               mv -- "$seen_pr_cursors_file.next" "$seen_pr_cursors_file"
-              if gh api graphql -f query="$query" -f endCursor="$cursor" > "$pr_page_file" 2>"$graphql_error"; then
+              if gh api graphql -f query="$query" -f endCursor="$cursor" 2>"$graphql_error" | head -c "$((remaining_page_bytes + 1))" > "$pr_page_file"; then
                 :
               else
                 gh_status=$?
+                received_page_bytes="$(wc -c < "$pr_page_file" | tr -d '[:space:]')"
+                if [[ "$received_page_bytes" =~ ^[0-9]+$ ]] && (( received_page_bytes > remaining_page_bytes )); then
+                  echo "UNKNOWN: cumulative GraphQL PR inventory exceeded the 20 MiB response budget while receiving a page." >&2
+                  exit 1
+                fi
                 transport_detail="$(tail -c 8192 "$graphql_error" 2>/dev/null || true)"
                 transport_safe="$(redact_detail "$transport_detail" 700)"
                 [[ -n "$transport_safe" ]] || transport_safe="No transport diagnostic was captured."
@@ -300,12 +315,22 @@ jobs:
                 echo '{}' > "$seen_check_cursors_file"
                 while [[ "$has_next" == "true" ]]; do
                   : > "$check_page_file"
+                  remaining_page_bytes=$((max_inventory_bytes - total_page_bytes))
+                  if (( remaining_page_bytes < 0 )); then
+                    echo "UNKNOWN: cumulative PR and status-check inventory exceeded the 20 MiB response budget." >&2
+                    exit 1
+                  fi
                   check_page_is_initial="$first_check_page"
                   if [[ "$first_check_page" == "true" ]]; then
-                    if gh api graphql -f query="$check_query" -f headOid="$sha" > "$check_page_file" 2>"$graphql_check_error"; then
+                    if gh api graphql -f query="$check_query" -f headOid="$sha" 2>"$graphql_check_error" | head -c "$((remaining_page_bytes + 1))" > "$check_page_file"; then
                       first_check_page="false"
                     else
                       gh_status=$?
+                      received_page_bytes="$(wc -c < "$check_page_file" | tr -d '[:space:]')"
+                      if [[ "$received_page_bytes" =~ ^[0-9]+$ ]] && (( received_page_bytes > remaining_page_bytes )); then
+                        echo "UNKNOWN: cumulative PR and status-check inventory exceeded the 20 MiB response budget while receiving a page." >&2
+                        exit 1
+                      fi
                       transport_detail="$(tail -c 8192 "$graphql_check_error" 2>/dev/null || true)"
                       transport_safe="$(redact_detail "$transport_detail" 700)"
                       [[ -n "$transport_safe" ]] || transport_safe="No transport diagnostic was captured."
@@ -320,10 +345,15 @@ jobs:
                     fi
                     jq -n -c --slurpfile seen "$seen_check_cursors_file" --arg cursor "$cursor" '$seen[0] + {($cursor): true}' > "$seen_check_cursors_file.next"
                     mv -- "$seen_check_cursors_file.next" "$seen_check_cursors_file"
-                    if gh api graphql -f query="$check_query" -f headOid="$sha" -f cursor="$cursor" > "$check_page_file" 2>"$graphql_check_error"; then
+                    if gh api graphql -f query="$check_query" -f headOid="$sha" -f cursor="$cursor" 2>"$graphql_check_error" | head -c "$((remaining_page_bytes + 1))" > "$check_page_file"; then
                       :
                     else
                       gh_status=$?
+                      received_page_bytes="$(wc -c < "$check_page_file" | tr -d '[:space:]')"
+                      if [[ "$received_page_bytes" =~ ^[0-9]+$ ]] && (( received_page_bytes > remaining_page_bytes )); then
+                        echo "UNKNOWN: cumulative PR and status-check inventory exceeded the 20 MiB response budget while receiving a page." >&2
+                        exit 1
+                      fi
                       transport_detail="$(tail -c 8192 "$graphql_check_error" 2>/dev/null || true)"
                       transport_safe="$(redact_detail "$transport_detail" 700)"
                       [[ -n "$transport_safe" ]] || transport_safe="No transport diagnostic was captured."
