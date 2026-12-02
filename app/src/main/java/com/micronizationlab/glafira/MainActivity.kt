@@ -781,7 +781,9 @@ fun ChatScreen(
         draftInitialized = false
         draftLoadError = null
         try {
-            val savedDraft = withContext(draftIoDispatcher) { loadDraft(context, project.id, agent.n) }
+            val savedDraft = withContext(Dispatchers.IO) {
+                ChatStorageQueue.submit { loadDraft(context, project.id, agent.n) }.get()
+            }
             inputText = savedDraft
             draftInitialized = true
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -870,7 +872,7 @@ fun ChatScreen(
 
     fun enqueueDraftSave(value: String) {
         try {
-            draftIoDispatcher.executor.execute {
+            ChatStorageQueue.submit {
                 try {
                     saveDraft(context, project.id, agent.n, value)
                 } catch (error: Exception) {
@@ -1021,7 +1023,13 @@ fun ChatScreen(
         if (agent.n == "ГЛАФИРА" && isGitHubConnectCommand(text)) {
             scope.launch {
                 try {
-                    withContext(draftIoDispatcher) { clearDraft(context, project.id, agent.n) }
+                    withContext(Dispatchers.IO) {
+                        ChatStorageQueue.submit {
+                            if (loadDraft(context, project.id, agent.n) == text) {
+                                clearDraft(context, project.id, agent.n)
+                            }
+                        }.get()
+                    }
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
@@ -1081,7 +1089,7 @@ fun ChatScreen(
         recoveryCheckInProgress = true
         scope.launch {
             try {
-                val admission = withContext(draftIoDispatcher) {
+                val admissionFuture = ChatStorageQueue.submit {
                     val now = Date()
                     val projectContext = buildProjectContext(context, requestedProjectId, requestedAgentName)
                     val fullPrompt = if (projectContext.isBlank()) agent.prompt else "${agent.prompt}\n\n$projectContext"
@@ -1135,6 +1143,7 @@ fun ChatScreen(
                         storageWarning
                     )
                 }
+                val admission = withContext(Dispatchers.IO) { admissionFuture.get() }
                 val (admissionData, storageWarning) = admission
                 val (pendingAndPrompt, admissionStatus, updatedMessages) = admissionData
                 val (pending, fullPrompt) = pendingAndPrompt
