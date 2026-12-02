@@ -1947,7 +1947,7 @@ jobs:
           if PATH="$tmp/validation-secret-jq-bin:$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/validation-secret.stdout" 2>"$tmp/validation-secret.err"; then
             echo "validation diagnostic containing a synthetic fine-grained credential was accepted" >&2; exit 1
           else
-            [[ "$?" -eq 1 ]]
+            [[ "$?" -eq 2 ]]
           fi
           [[ ! -s "$tmp/validation-secret.stdout" ]]
           grep -Fq '[REDACTED]' "$tmp/validation-secret.err"
