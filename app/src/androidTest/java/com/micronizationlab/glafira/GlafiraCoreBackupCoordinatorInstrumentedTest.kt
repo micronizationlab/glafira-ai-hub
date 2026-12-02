@@ -661,6 +661,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         beforeJournalPathValidation: () -> Unit = {},
         beforeJournalDelete: () -> Unit = {},
         beforeJournalEntryRemoval: (Path) -> Unit = {},
+        afterJournalEntryQuarantineMove: () -> Unit = {},
         afterRetryMarkerRemoval: () -> Unit = {},
         fixtureOwnerRunId: String = runId,
         additionalAllowedNames: Set<String> = emptySet()
@@ -969,6 +970,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                             expectedJournal, journalDirectoryFd, expectedJournalKey,
                                             expectedJournalStat.st_dev, expectedJournalStat.st_ino
                                         )
+                                        afterJournalEntryQuarantineMove()
                                     }
                                 }
                             }
@@ -1670,8 +1672,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             }
             assertTrue("Injected key deletion failure is preserved", failure === injected)
             assertEquals(
-                "Only the validated retry record remains until Keystore deletion succeeds",
-                setOf("test-owner"),
+                "Only the owner marker and durable cleanup manifest remain until Keystore deletion succeeds",
+                setOf("test-owner", "cleanup-plan"),
                 journal.list().orEmpty().toSet()
             )
             assertTrue("The journal directory remains as the retry anchor", rollbackJournalDirectoryPresent(journal))
@@ -1818,6 +1820,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         beforeJournalPathValidation: () -> Unit = {},
         beforeJournalDelete: () -> Unit = {},
         beforeJournalEntryRemoval: (Path) -> Unit = {},
+        afterJournalEntryQuarantineMove: () -> Unit = {},
         afterRetryMarkerRemoval: () -> Unit = {},
         block: suspend () -> T
     ): T {
@@ -1877,6 +1880,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                         beforeJournalPathValidation = beforeJournalPathValidation,
                                         beforeJournalDelete = beforeJournalDelete,
                                         beforeJournalEntryRemoval = beforeJournalEntryRemoval,
+                                        afterJournalEntryQuarantineMove = afterJournalEntryQuarantineMove,
                                         afterRetryMarkerRemoval = afterRetryMarkerRemoval
                                     )
                                 } else if (rollbackKeyExists()) {
@@ -2008,6 +2012,44 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             assertFalse("Original journal name remains absent", Files.exists(entry, LinkOption.NOFOLLOW_LINKS))
         } finally {
             deleteTreeWithoutFollowingLinks(directory)
+        }
+    }
+
+    @Test
+    fun cleanupRetryRevalidatesTheIdentityPersistedBeforeAnInterruptedQuarantineMove() = runBlocking {
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
+        val source = File(context.cacheDir, "rollback-manifest-retry-source-$testRunId").apply { writeText("manifest-retry") }
+        val encrypted = File(context.cacheDir, "rollback-manifest-retry-encrypted-$testRunId")
+        try {
+            val failure = assertThrows(IllegalStateException::class.java) {
+                runBlocking {
+                    withOwnedRollbackKey(
+                        afterJournalEntryQuarantineMove = {
+                            throw IOException("simulated interruption after durable quarantine move")
+                        }
+                    ) {
+                        check(journal.mkdir())
+                        writeTestJournalOwnerMarker(journal, testRunId)
+                        File(journal, "restore.pending").writeText("manifest-owned-entry")
+                        rollbackCipher.encrypt(source, encrypted)
+                    }
+                }
+            }
+            assertTrue("The injected interruption is retained as cleanup evidence",
+                failure.message.orEmpty().contains("Preserving fixture root, journal and fixture key"))
+            assertTrue("The pre-move identity manifest survives interruption", File(journal, "cleanup-plan").isFile)
+            assertTrue("The moved entry remains available for identity validation",
+                File(journal, ".cleanup-" + testRunId + "-restore.pending").isFile)
+            assertTrue("The rollback key remains until retry completes", rollbackKeyExists())
+
+            retryOwnedRollbackCleanup()
+
+            assertFalse("Retry removes the journal after validating the persisted entry identity", journal.exists())
+            assertFalse("Retry removes the rollback key only after journal cleanup", rollbackKeyExists())
+            assertFalse("Retry clears external ownership only after successful cleanup", rollbackOwnerMarker().exists())
+        } finally {
+            source.delete()
+            encrypted.delete()
         }
     }
 
