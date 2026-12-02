@@ -1392,13 +1392,13 @@ jobs:
           # An oversized reset timestamp is rejected before Bash arithmetic can overflow.
           cat > "$tmp/fake-bin/gh" <<'GH_RESET_OVERSIZED'
           #!/usr/bin/env bash
-          printf 'HTTP/2.0 403 Forbidden\\r\\nX-RateLimit-Remaining: 0\\r\\nX-RateLimit-Reset: 999999999999999999999999\\r\\n\\r\\n{"message":"API rate limit exceeded"}\\n'
+          printf 'HTTP/2.0 403 Forbidden\r\nX-RateLimit-Remaining: 0\r\nX-RateLimit-Reset: 999999999999999999999999\r\n\r\n{"message":"API rate limit exceeded"}\n'
           echo "gh: API rate limit exceeded for installation (HTTP 403)" >&2
           exit 1
           GH_RESET_OVERSIZED
           cat > "$tmp/fake-bin/sleep" <<'SLEEP_RESET_OVERSIZED'
           #!/usr/bin/env bash
-          printf '%s\\n' "$1" >> "$DISPATCHER_RESET_OVERSIZED_SLEEP_LOG"
+          printf '%s\n' "$1" >> "$DISPATCHER_RESET_OVERSIZED_SLEEP_LOG"
           SLEEP_RESET_OVERSIZED
           chmod +x "$tmp/fake-bin/gh" "$tmp/fake-bin/sleep"
           if DISPATCHER_RESET_OVERSIZED_SLEEP_LOG="$tmp/reset-oversized-sleeps" PATH="$tmp/fake-bin:$PATH" \
@@ -1420,14 +1420,14 @@ jobs:
           count=$((count + 1))
           printf '%s' "$count" > "$DISPATCHER_RESET_BUDGET_COUNTER"
           if [[ "$count" -eq 1 ]]; then
-            printf 'HTTP/2.0 429 Too Many Requests\\r\\nRetry-After: 90\\r\\n\\r\\n{"message":"API rate limit exceeded"}\\n'
+            printf 'HTTP/2.0 429 Too Many Requests\r\nRetry-After: 90\r\n\r\n{"message":"API rate limit exceeded"}\n'
             echo "gh: API rate limit exceeded (HTTP 429)" >&2
             exit 1
           elif [[ "$count" -eq 2 ]]; then
-            printf 'HTTP/2.0 200 OK\\r\\nContent-Type: application/json\\r\\n\\r\\n{"total_count":0,"workflow_runs":[]}\\n'
+            printf 'HTTP/2.0 200 OK\r\nContent-Type: application/json\r\n\r\n{"total_count":0,"workflow_runs":[]}\n'
             exit 0
           fi
-          printf 'HTTP/2.0 429 Too Many Requests\\r\\nRetry-After: 60\\r\\n\\r\\n{"message":"API rate limit exceeded"}\\n'
+          printf 'HTTP/2.0 429 Too Many Requests\r\nRetry-After: 60\r\n\r\n{"message":"API rate limit exceeded"}\n'
           echo "gh: API rate limit exceeded (HTTP 429)" >&2
           exit 1
           GH_RESET_BUDGET
