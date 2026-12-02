@@ -828,7 +828,7 @@ jobs:
           mkdir -p "$tmp/failing-final-count-jq"
           cat > "$tmp/failing-final-count-jq/jq" <<'JQ'
           #!/usr/bin/env bash
-          if [[ "$*" == *"length == $expected"* ]]; then exit 1; fi
+          if [[ "$*" == *'length == $expected'* ]]; then exit 1; fi
           exec /usr/bin/jq "$@"
           JQ
           chmod +x "$tmp/failing-final-count-jq/jq"
