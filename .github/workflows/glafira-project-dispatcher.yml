@@ -47,14 +47,21 @@ jobs:
             exit 2
           fi
           rows_file="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/glafira-render-rows.XXXXXX")" || { echo "cannot create renderer row workspace" >&2; exit 2; }
-          trap 'rm -f "$rows_file"' EXIT
+          workflow_paths_file="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/glafira-workflow-paths.XXXXXX")" || { rm -f "$rows_file"; echo "cannot create workflow path index workspace" >&2; exit 2; }
+          trap 'rm -f "$rows_file" "$workflow_paths_file"' EXIT
           if ! jq -c '.[]' <<< "$prs" > "$rows_file"; then
             echo "cannot materialize validated PR rows" >&2
             exit 2
           fi
-          workflow_paths="{}"
+          # Build the history-wide workflow path index once per report and keep it
+          # in a file so a large Actions history never becomes one jq argv argument.
           if jq -e 'type == "array"' >/dev/null 2>&1 <<< "$runs"; then
-            workflow_paths="$(jq -c '[.[] | select((.workflowId // "") != "" and ((.workflowPath // "") | type) == "string" and (.workflowPath // "") != "")] | map({key: (.workflowId | tostring), value: (.workflowPath | split("@")[0])}) | from_entries' <<< "$runs")"
+            if ! jq -c '[.[] | select((.workflowId // "") != "" and ((.workflowPath // "") | type) == "string" and (.workflowPath // "") != "")] | map({key: (.workflowId | tostring), value: (.workflowPath | split("@")[0])}) | from_entries' <<< "$runs" > "$workflow_paths_file"; then
+              echo "cannot build workflow path index" >&2
+              exit 2
+            fi
+          else
+            printf '{}\n' > "$workflow_paths_file" || { echo "cannot stage empty workflow path index" >&2; exit 2; }
           fi
           while IFS= read -r pr; do
             number="$(jq -r '.number' <<< "$pr")"
@@ -71,7 +78,7 @@ jobs:
             elif ! jq -e 'type == "array"' >/dev/null 2>&1 <<< "$runs"; then
               ci="UNKNOWN / ACTIONS API UNAVAILABLE"
             else
-              matching="$(jq -c --arg sha "$sha" --arg base "$base_sha" --argjson number "$number" --argjson paths "$workflow_paths" '
+              matching="$(jq -c --arg sha "$sha" --arg base "$base_sha" --argjson number "$number" --slurpfile paths "$workflow_paths_file" '
                 . as $all
                 | [$all[] |
                     select(($sha | type) == "string" and $sha != "" and (.headSha | type) == "string" and .headSha != "" and .headSha == $sha) |
@@ -83,7 +90,7 @@ jobs:
                     . + {normalizedWorkflowPath:
                       (if ((.workflowPath // "") | type) == "string" and (.workflowPath // "") != ""
                        then (.workflowPath | split("@")[0])
-                       else ($paths[(.workflowId // "") | tostring] // "") end)}]
+                       else ($paths[0][(.workflowId // "") | tostring] // "") end)}]
                 | sort_by(.createdAt // "") | reverse | group_by(
                     (.normalizedWorkflowPath // "") as $path
                     | ((.workflowId // "") | tostring) as $id
@@ -164,7 +171,9 @@ jobs:
                 length > 0
                 and all(.[]; (.data.repository.pullRequests.nodes | type) == "array"
                   and .data.repository.pullRequests.pageInfo != null
-                  and (.data.repository.pullRequests.totalCount | type) == "number")
+                  and (.data.repository.pullRequests.totalCount | type) == "number"
+                  and .data.repository.pullRequests.totalCount >= 0
+                  and (.data.repository.pullRequests.totalCount | floor) == .data.repository.pullRequests.totalCount)
                 and (.[-1].data.repository.pullRequests.pageInfo.hasNextPage == false)
               ' >/dev/null 2>&"$validation_fd" <<< "$pages"; then
                 exec {validation_fd}>&-
