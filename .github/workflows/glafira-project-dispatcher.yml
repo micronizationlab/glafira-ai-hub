@@ -137,17 +137,29 @@ jobs:
             echo "pull request inventory staged rows were shortened; refusing partial rendering" >&2
             exit 2
           fi
-          # cat is the checked reader for the actual rendering input. pipefail makes
-          # a late read error fail the whole render rather than looking like EOF.
+          # Read the staged PR rows completely; a late read error must not look like EOF.
           set +e
-          cat "$prs_rows_copy_file" | {
-            set -e
-            processed_rows=0
-            rendered_bytes=0
+          cat "$prs_rows_copy_file" > "$prs_rows_file"
+          pr_read_status=$?
+          set -e
+          if [[ "$pr_read_status" -ne 0 ]]; then
+            echo "pull request rows could not be read or formatted completely; refusing partial rendering (exit $pr_read_status)" >&2
+            exit 2
+          fi
+          actual_readback_bytes="$(wc -c < "$prs_rows_file" | tr -d '[:space:]')" || {
+            echo "pull request row readback byte count could not be read" >&2
+            exit 2
+          }
+          if [[ ! "$actual_readback_bytes" =~ ^[0-9]+$ || "$actual_readback_bytes" -ne "$expected_pr_row_bytes" ]]; then
+            echo "pull request rows were shortened during readback; refusing partial rendering" >&2
+            exit 2
+          fi
+          processed_rows=0
+          rendered_bytes=0
           rows_file="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/glafira-render-rows.XXXXXX")" || { echo "cannot create renderer row workspace" >&2; exit 2; }
           workflow_paths_file="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/glafira-workflow-paths.XXXXXX")" || { rm -f "$rows_file"; echo "cannot create workflow path index workspace" >&2; exit 2; }
           workflow_paths_error_file="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/glafira-workflow-paths-error.XXXXXX")" || { rm -f "$rows_file" "$workflow_paths_file"; echo "cannot create workflow path diagnostic workspace" >&2; exit 2; }
-          trap 'rm -f "$rows_file" "$workflow_paths_file" "$workflow_paths_error_file"' EXIT
+          trap 'rm -f -- "$prs_rows_file" "$prs_rows_copy_file" "$rendered_rows_file" "$processed_rows_file" "$rendered_bytes_file" "$rendered_readback_file" "$rows_file" "$workflow_paths_file" "$workflow_paths_error_file" 2>/dev/null || true' EXIT
           if ! "$jq_bin" -c '.[]' "$prs_file" > "$rows_file"; then
             echo "cannot materialize validated PR rows" >&2
             exit 2
@@ -185,7 +197,7 @@ jobs:
           fi
           # Build the exact PR/head/base run index once, then render all PR rows in
           # one jq pass. This avoids rescanning the 1,000-run history for every PR.
-          "$jq_bin" -r -L "$RUNNER_TEMP" --slurpfile runs "$normalized_runs" '
+          if ! "$jq_bin" -r -L "$RUNNER_TEMP" --slurpfile runs "$normalized_runs" '
             include "dispatcher-run-evidence";
             def clean_title:
               (.title // "") | tostring
@@ -258,7 +270,47 @@ jobs:
                   end
               ]
             | .[]
-          ' "$prs_file"
+          ' "$prs_file" > "$rendered_rows_file"; then
+            echo "pull request rows could not be read or formatted completely" >&2
+            exit 2
+          fi
+          rendered_row_count="$(wc -l < "$rendered_rows_file" | tr -d '[:space:]')" || {
+            echo "rendered PR row count could not be read" >&2
+            exit 2
+          }
+          if [[ ! "$rendered_row_count" =~ ^[0-9]+$ || "$rendered_row_count" -ne "$expected_rows" ]]; then
+            echo "rendered PR rows were incomplete; refusing partial rendering" >&2
+            exit 2
+          fi
+          rendered_bytes="$(wc -c < "$rendered_rows_file" | tr -d '[:space:]')" || {
+            echo "rendered PR byte count could not be read" >&2
+            exit 2
+          }
+          if [[ ! "$rendered_bytes" =~ ^[0-9]+$ ]]; then
+            echo "rendered PR byte count is invalid" >&2
+            exit 2
+          fi
+          printf '%s\n' "$rendered_row_count" > "$processed_rows_file"
+          printf '%s\n' "$rendered_bytes" > "$rendered_bytes_file"
+          if ! cat "$rendered_rows_file" > "$rendered_readback_file"; then
+            echo "rendered PR rows could not be read completely" >&2
+            exit 2
+          fi
+          rendered_readback_bytes="$(wc -c < "$rendered_readback_file" | tr -d '[:space:]')" || {
+            echo "rendered PR readback byte count could not be read" >&2
+            exit 2
+          }
+          if [[ ! "$rendered_readback_bytes" =~ ^[0-9]+$ || "$rendered_readback_bytes" -ne "$rendered_bytes" ]]; then
+            echo "rendered PR rows were shortened during staging" >&2
+            exit 2
+          fi
+          if [[ -n "$GLAFIRA_RENDERED_EXPECTED_BYTES_FILE" ]]; then
+            printf '%s\n' "$rendered_bytes" > "$GLAFIRA_RENDERED_EXPECTED_BYTES_FILE" || {
+              echo "expected rendered byte count could not be staged" >&2
+              exit 2
+            }
+          fi
+          cat "$rendered_readback_file"
           SCRIPT
 
           cat > "$RUNNER_TEMP/publish-dispatcher-status.sh" <<'PUBLISH'
