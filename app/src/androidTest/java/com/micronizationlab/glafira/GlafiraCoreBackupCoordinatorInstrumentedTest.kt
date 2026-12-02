@@ -1302,6 +1302,14 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             assertTrue("In-journal retry marker survives", File(journal, "test-owner").isFile)
         } finally {
             lateEntry?.delete()
+            if (rollbackJournalDirectoryPresent(journal) && rollbackKeyExists()) {
+                deleteOwnedRollbackJournalWithoutFollowingLinks(
+                    journal,
+                    testRunId,
+                    afterJournalDeletion = { if (rollbackKeyExists()) rollbackCipher.deleteKey() }
+                )
+                clearRollbackOwnerMarker(testRunId)
+            }
             source.delete()
             encrypted.delete()
         }
