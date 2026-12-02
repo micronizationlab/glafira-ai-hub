@@ -1431,8 +1431,12 @@ jobs:
           echo "gh: API rate limit exceeded (HTTP 429)" >&2
           exit 1
           GH_RESET_BUDGET
-          chmod +x "$tmp/fake-bin/gh"
-          if DISPATCHER_RESET_BUDGET_COUNTER="$tmp/reset-budget-count" DISPATCHER_RESET_SLEEP_LOG="$tmp/reset-budget-sleeps" PATH="$tmp/fake-bin:$PATH" \
+          cat > "$tmp/fake-bin/sleep" <<'SLEEP_RESET_BUDGET'
+          #!/usr/bin/env bash
+          printf '%s\n' "$1" >> "$DISPATCHER_RESET_BUDGET_SLEEP_LOG"
+          SLEEP_RESET_BUDGET
+          chmod +x "$tmp/fake-bin/gh" "$tmp/fake-bin/sleep"
+          if DISPATCHER_RESET_BUDGET_COUNTER="$tmp/reset-budget-count" DISPATCHER_RESET_BUDGET_SLEEP_LOG="$tmp/reset-budget-sleeps" PATH="$tmp/fake-bin:$PATH" \
             bash "$fetch_runs" micronizationlab/glafira-ai-hub "$tmp/rate-limit-prs.json" > "$tmp/reset-budget-runs.json" 2> "$tmp/reset-budget-error.log"; then
             echo "cumulative API quota wait exceeded the configured budget" >&2; exit 1
           fi
