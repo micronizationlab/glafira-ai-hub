@@ -1479,7 +1479,9 @@ fun ChatScreen(
                             try {
                                 val cleared = withContext(draftIoDispatcher) {
                                     GlafiraCoreMaintenanceGate.withExecution {
-                                        clearChat(context, clearingHistoryKey)
+                                        GlafiraFileMaintenance.withExclusive {
+                                            clearChat(context, clearingHistoryKey)
+                                        }
                                     }
                                 }
                                 if (cleared) {
