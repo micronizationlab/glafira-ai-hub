@@ -14,6 +14,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -30,8 +31,9 @@ class PendingDeliveryInstrumentedTest {
     @Before
     fun setUp() {
         val app = ApplicationProvider.getApplicationContext<Context>()
-        root = File(app.cacheDir, "pending-delivery-${java.util.UUID.randomUUID()}")
-        check(root.mkdir())
+        val candidateRoot = File(app.cacheDir, "pending-delivery-${java.util.UUID.randomUUID()}")
+        check(candidateRoot.mkdir())
+        root = candidateRoot
         cache = File(root, "cache").apply { check(mkdir()) }
         files = File(root, "files").apply { check(mkdir()) }
         noBackup = File(root, "no-backup").apply { check(mkdir()) }
@@ -142,9 +144,8 @@ class PendingDeliveryInstrumentedTest {
         assertEquals(0, providerCalls)
 
         val recoveryFailureContext = object : ContextWrapper(context) {
-            override fun getApplicationContext(): Context = this
-            override fun getNoBackupFilesDir(): File {
-                throw java.io.IOException("restore preflight failed")
+            override fun getApplicationContext(): Context {
+                throw java.io.IOException("restore application-context preflight failed")
             }
             override fun getFilesDir(): File {
                 filesDirCalls++
@@ -243,13 +244,15 @@ class PendingDeliveryInstrumentedTest {
         var receivedProvider: ProviderId? = null
         var receivedClaim: PendingMessage? = null
         var receivedHistory: List<Msg> = emptyList()
-        // The marker is private to this test fixture; no shared application cache path is touched.
-        val externalRecoveryMarker = File(cache, "glafira-rollback-recovery-leftover.tmp")
-        check(externalRecoveryMarker.createNewFile())
-        externalRecoveryMarker.writeBytes(byteArrayOf(0x47, 0x4c, 0x41, 0x46))
+        val conversationKey = "${pending.projectId}_${pending.agentName}"
+        historyStore(files, conversationKey).update({ emptyList() }) {
+            listOf(
+                Msg("earlier user turn", true, "11:58", "2026-12-02", "prior-user-turn"),
+                Msg("earlier assistant turn", false, "11:59", "2026-12-02", "prior-assistant-turn")
+            )
+        }
 
-        try {
-            executePendingMessage(
+        executePendingMessage(
                 context = context,
                 pending = pending,
                 prompt = "fallback prompt must not replace persisted prompt",
@@ -262,10 +265,7 @@ class PendingDeliveryInstrumentedTest {
                     receivedHistory = history
                     AiProviderResult.Success("deterministic provider result")
                 }
-            )
-        } finally {
-            check(externalRecoveryMarker.delete())
-        }
+        )
 
         assertEquals("normal dispatch reaches the provider exactly once", 1, providerCalls)
         assertEquals("provider receives the non-fallback queued provider", expectedProvider, receivedProvider)
@@ -275,9 +275,15 @@ class PendingDeliveryInstrumentedTest {
         assertEquals("provider receives the durable in-flight claim", PendingDeliveryState.IN_FLIGHT, claim.state)
         assertEquals("claim attempt is persisted before provider invocation", 1, claim.attempts)
         assertTrue("claim is bound to a non-empty session", claim.session.isNotBlank())
-        assertTrue(
-            "provider receives a user row with the pending operation ID",
-            receivedHistory.any { it.isUser && it.operationId == pending.id && it.text == pending.text }
+        assertEquals(
+            "provider receives all earlier turns and the pending message in conversation order",
+            listOf("earlier user turn", "earlier assistant turn", pending.text),
+            receivedHistory.map { it.text }
+        )
+        assertEquals(listOf(true, false, true), receivedHistory.map { it.isUser })
+        assertEquals(
+            listOf("prior-user-turn", "prior-assistant-turn", pending.id),
+            receivedHistory.map { it.operationId }
         )
         val completed = store.all().single()
         assertEquals(PendingDeliveryState.COMPLETED, completed.state)
@@ -370,6 +376,8 @@ class PendingDeliveryInstrumentedTest {
             time = "12:06"
         )
         val store = PendingMessageStore(files).apply { add(pending) }
+        val expectedCancellation = java.util.concurrent.CancellationException("provider request cancelled after dispatch")
+        val expectedStorageFailure = java.io.IOException("injected unknown-outcome persistence failure")
         var caught: java.util.concurrent.CancellationException? = null
 
         try {
@@ -379,10 +387,10 @@ class PendingDeliveryInstrumentedTest {
                 prompt = "test",
                 networkCheckPassed = true,
                 markCancellationOutcome = { _, _ ->
-                    throw java.io.IOException("injected unknown-outcome persistence failure")
+                    throw expectedStorageFailure
                 },
                 providerCall = { _, _, _, _, _ ->
-                    throw java.util.concurrent.CancellationException("provider request cancelled after dispatch")
+                    throw expectedCancellation
                 }
             )
         } catch (cancelled: java.util.concurrent.CancellationException) {
@@ -390,9 +398,10 @@ class PendingDeliveryInstrumentedTest {
         }
 
         val cancellation = checkNotNull(caught) { "The original provider cancellation must be preserved." }
+        assertSame("the exact provider cancellation instance must be rethrown", expectedCancellation, cancellation)
         assertTrue(
-            "The persistence failure is attached to the original cancellation",
-            cancellation.suppressed.any { it is java.io.IOException }
+            "the exact injected persistence failure is attached to the original cancellation",
+            cancellation.suppressed.any { it === expectedStorageFailure }
         )
         val diagnostics = File(files, "storage_diagnostics.log")
         assertTrue("A best-effort diagnostic is recorded for the failed outcome write", diagnostics.isFile)
