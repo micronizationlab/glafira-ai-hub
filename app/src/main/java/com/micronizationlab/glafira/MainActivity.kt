@@ -51,6 +51,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.asCoroutineDispatcher
+import java.util.concurrent.Executors
 import java.text.SimpleDateFormat
 import java.util.*
 import kotlin.math.PI
@@ -747,7 +749,10 @@ fun ChatScreen(
     var showDeleteProjectDialog by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    val draftIoDispatcher = remember { Dispatchers.IO.limitedParallelism(1) }
+    val draftIoDispatcher = remember { Executors.newSingleThreadExecutor().asCoroutineDispatcher() }
+    DisposableEffect(draftIoDispatcher) {
+        onDispose { draftIoDispatcher.close() }
+    }
 
     LaunchedEffect(Unit) {
         TtsHelper.init(context)
