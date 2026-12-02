@@ -1153,6 +1153,50 @@ jobs:
           jq -e 'length == 1 and .[0].headSha == "rate-limit-head" and any(.[0].pullRequests[]; .number == 7009 and .base.sha == "rate-limit-base")' "$tmp/retry-after-runs.json" >/dev/null
           echo "dispatcher honors server-provided Retry-After without leaking response headers into JSON: PASS"
 
+          # Primary quota reset headers are converted to a bounded wait.
+          cat > "$tmp/fake-bin/date" <<'DATE_RESET'
+          #!/usr/bin/env bash
+          printf '1000\\n'
+          DATE_RESET
+          cat > "$tmp/fake-bin/gh" <<'GH_RESET'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          count=0
+          [[ ! -f "$DISPATCHER_RESET_COUNTER" ]] || count="$(cat "$DISPATCHER_RESET_COUNTER")"
+          count=$((count + 1))
+          printf '%s' "$count" > "$DISPATCHER_RESET_COUNTER"
+          if [[ "$count" -eq 1 ]]; then
+            printf 'HTTP/2.0 403 Forbidden\\r\\nX-RateLimit-Reset: 1009\\r\\n\\r\\n{"message":"API rate limit exceeded"}\\n'
+            echo "gh: API rate limit exceeded for installation (HTTP 403)" >&2
+            exit 1
+          fi
+          printf '%s\\n' '{"total_count":1,"workflow_runs":[{"head_sha":"rate-limit-head","name":"CI","path":".github/workflows/ci.yml","workflow_id":19,"display_title":"reset-header fixture","status":"completed","conclusion":"success","created_at":"2026-12-02T00:00:00Z","html_url":"https://example.test/run/reset-header","pull_requests":[{"number":7009,"base":{"sha":"rate-limit-base"}}]}]}'
+          GH_RESET
+          chmod +x "$tmp/fake-bin/date" "$tmp/fake-bin/gh"
+          DISPATCHER_RESET_COUNTER="$tmp/reset-count" DISPATCHER_RETRY_AFTER_SLEEP_LOG="$tmp/reset-sleeps" PATH="$tmp/fake-bin:$PATH" \\
+            bash "$fetch_runs" micronizationlab/glafira-ai-hub "$tmp/rate-limit-prs.json" > "$tmp/reset-runs.json"
+          [[ "$(cat "$tmp/reset-count")" -eq 2 ]]
+          [[ "$(cat "$tmp/reset-sleeps")" == "10" ]]
+          jq -e 'length == 1 and .[0].headSha == "rate-limit-head" and any(.[0].pullRequests[]; .number == 7009 and .base.sha == "rate-limit-base")' "$tmp/reset-runs.json" >/dev/null
+          echo "dispatcher honors X-RateLimit-Reset with bounded wait: PASS"
+
+          # Reset windows beyond the local budget fail immediately, never sleeping unboundedly.
+          cat > "$tmp/fake-bin/gh" <<'GH_RESET_TOO_FAR'
+          #!/usr/bin/env bash
+          printf 'HTTP/2.0 403 Forbidden\\r\\nX-RateLimit-Reset: 2000\\r\\n\\r\\n{"message":"API rate limit exceeded"}\\n'
+          echo "gh: API rate limit exceeded for installation (HTTP 403)" >&2
+          exit 1
+          GH_RESET_TOO_FAR
+          chmod +x "$tmp/fake-bin/gh"
+          if DISPATCHER_RESET_COUNTER="$tmp/reset-too-far-count" DISPATCHER_RETRY_AFTER_SLEEP_LOG="$tmp/reset-too-far-sleeps" PATH="$tmp/fake-bin:$PATH" \\
+            bash "$fetch_runs" micronizationlab/glafira-ai-hub "$tmp/rate-limit-prs.json" > "$tmp/reset-too-far-runs.json" 2> "$tmp/reset-too-far-error.log"; then
+            echo "long X-RateLimit-Reset window was incorrectly accepted" >&2; exit 1
+          fi
+          grep -Fq "beyond the bounded 120s retry budget" "$tmp/reset-too-far-error.log"
+          [[ ! -e "$tmp/reset-too-far-sleeps" ]]
+          [[ ! -s "$tmp/reset-too-far-runs.json" ]]
+          echo "dispatcher refuses unbounded API quota waits: PASS"
+
           # Persistent rate limits remain explicit failures; they never yield partial evidence.
           cat > "$tmp/fake-bin/gh" <<'GH_RATE_LIMIT_ALWAYS'
           #!/usr/bin/env bash
