@@ -411,7 +411,7 @@ PUBLISH
             fi
             pr_page_is_initial="$first_pr_page"
             if [[ "$first_pr_page" == "true" ]]; then
-              if gh api graphql -f query="$query" 2>"$graphql_error" | head -c "$((remaining_page_bytes + 1))" > "$pr_page_file"; then
+              if gh api graphql -f query="$query" 2> >(head -c 8192 > "$graphql_error") | head -c "$((remaining_page_bytes + 1))" > "$pr_page_file"; then
                 first_pr_page="false"
               else
                 gh_status=$?
@@ -434,7 +434,7 @@ PUBLISH
               fi
               jq -n -c --slurpfile seen "$seen_pr_cursors_file" --arg cursor "$cursor" '$seen[0] + {($cursor): true}' > "$seen_pr_cursors_file.next"
               mv -- "$seen_pr_cursors_file.next" "$seen_pr_cursors_file"
-              if gh api graphql -f query="$query" -f endCursor="$cursor" 2>"$graphql_error" | head -c "$((remaining_page_bytes + 1))" > "$pr_page_file"; then
+              if gh api graphql -f query="$query" -f endCursor="$cursor" 2> >(head -c 8192 > "$graphql_error") | head -c "$((remaining_page_bytes + 1))" > "$pr_page_file"; then
                 :
               else
                 gh_status=$?
@@ -557,7 +557,7 @@ PUBLISH
                   fi
                   check_page_is_initial="$first_check_page"
                   if [[ "$first_check_page" == "true" ]]; then
-                    if gh api graphql -f query="$check_query" -f headOid="$sha" 2>"$graphql_check_error" | head -c "$((remaining_page_bytes + 1))" > "$check_page_file"; then
+                    if gh api graphql -f query="$check_query" -f headOid="$sha" 2> >(head -c 8192 > "$graphql_check_error") | head -c "$((remaining_page_bytes + 1))" > "$check_page_file"; then
                       first_check_page="false"
                     else
                       gh_status=$?
@@ -580,7 +580,7 @@ PUBLISH
                     fi
                     jq -n -c --slurpfile seen "$seen_check_cursors_file" --arg cursor "$cursor" '$seen[0] + {($cursor): true}' > "$seen_check_cursors_file.next"
                     mv -- "$seen_check_cursors_file.next" "$seen_check_cursors_file"
-                    if gh api graphql -f query="$check_query" -f headOid="$sha" -f cursor="$cursor" 2>"$graphql_check_error" | head -c "$((remaining_page_bytes + 1))" > "$check_page_file"; then
+                    if gh api graphql -f query="$check_query" -f headOid="$sha" -f cursor="$cursor" 2> >(head -c 8192 > "$graphql_check_error") | head -c "$((remaining_page_bytes + 1))" > "$check_page_file"; then
                       :
                     else
                       gh_status=$?
