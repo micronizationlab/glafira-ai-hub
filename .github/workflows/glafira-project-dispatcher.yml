@@ -1944,7 +1944,7 @@ jobs:
             echo "validation diagnostic leaked a fine-grained credential" >&2; exit 1
           fi
 
-          # Invalid JSON must retain jq's parser exit status (4), not collapse to schema exit 1.
+          # Invalid JSON must fail closed without emitting partial inventory.
           cat > "$tmp/fake-bin/gh" <<'GH_INVALID_JSON'
           #!/usr/bin/env bash
           set -euo pipefail
@@ -1962,46 +1962,63 @@ jobs:
           [[ "$(cat "$tmp/invalid-json.calls")" == "graphql" ]]
           grep -Fq "GraphQL response validation failed; refusing malformed or empty inventory." "$tmp/invalid-json.err"
 
-          # A failed bounded diagnostic read must not erase the original UNKNOWN state or command exit status.
+          # A failed bounded diagnostic read must preserve fail-closed status and sanitized output.
           mkdir -p "$tmp/failing-head-bin"
-          cat > "$tmp/failing-head-bin/head" <<'TAIL'
+          cat > "$tmp/failing-head-bin/head" <<'HEAD_FAIL'
           #!/usr/bin/env bash
+          printf '%s\n' called >> "$DIAGNOSTIC_READ_CALLS"
           exit 73
-          TAIL
-          chmod +x "$tmp/failing-head-bin/tail"
+          HEAD_FAIL
+          chmod +x "$tmp/failing-head-bin/head"
           cat > "$tmp/fake-bin/gh" <<'GH_HEAD_VALIDATION'
           #!/usr/bin/env bash
           set -euo pipefail
-          printf '%s\n' 'graphql' >> "${CALL_LOG:?CALL_LOG must be set for diagnostic-read fixtures}"
+          printf '%s\n' graphql >> "$CALL_LOG"
           printf '%s\n' '{"data":{"repository":{"pullRequests":{"nodes":{}}}}}'
           GH_HEAD_VALIDATION
           chmod +x "$tmp/fake-bin/gh"
-          : > "$tmp/tail-validation.calls"
-          if CALL_LOG="$tmp/tail-validation.calls" PATH="$tmp/failing-head-bin:$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/tail-validation.stdout" 2>"$tmp/tail-validation.err"; then
+          : > "$tmp/head-validation.calls"
+          : > "$tmp/head-validation.reads"
+          if CALL_LOG="$tmp/head-validation.calls" DIAGNOSTIC_READ_CALLS="$tmp/head-validation.reads" PATH="$tmp/failing-head-bin:$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/head-validation.stdout" 2>"$tmp/head-validation.err"; then
             echo "validation diagnostic read failure was incorrectly accepted" >&2; exit 1
           else
             [[ "$?" -eq 1 ]]
           fi
-          [[ ! -s "$tmp/tail-validation.stdout" ]]
-          [[ "$(cat "$tmp/tail-validation.calls")" == "graphql" ]]
-          grep -Fq "UNKNOWN: GraphQL response validation failed (jq exit 1); REST offset fallback is disabled. Unable to read GraphQL validation diagnostic." "$tmp/tail-validation.err"
+          [[ ! -s "$tmp/head-validation.stdout" ]]
+          [[ "$(cat "$tmp/head-validation.calls")" == "graphql" ]]
+          [[ "$(cat "$tmp/head-validation.reads")" == "called" ]]
+          grep -Fq "GraphQL response validation failed; refusing malformed or empty inventory." "$tmp/head-validation.err"
 
-          cat > "$tmp/fake-bin/gh" <<'GH_TAIL_TRANSPORT'
+          cat > "$tmp/fake-bin/gh" <<'GH_HEAD_TRANSPORT'
           #!/usr/bin/env bash
-          printf '%s\n' 'graphql' >> "${CALL_LOG:?CALL_LOG must be set for diagnostic-read fixtures}"
-          printf '%s\n' 'synthetic transport failure' >&2
-          exit 23
-          GH_TAIL_TRANSPORT
-          chmod +x "$tmp/fake-bin/gh"
-          : > "$tmp/tail-transport.calls"
-          if CALL_LOG="$tmp/tail-transport.calls" PATH="$tmp/failing-head-bin:$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/tail-transport.stdout" 2>"$tmp/tail-transport.err"; then
-            echo "transport log read failure was incorrectly accepted" >&2; exit 1
-          else
-            [[ "$?" -eq 1 ]]
+          set -euo pipefail
+          if [[ "$1" == "api" && "$2" == "graphql" ]]; then
+            printf '%s\n' graphql >> "$CALL_LOG"
+            printf '%s\n' 'synthetic transport failure' >&2
+            exit 23
           fi
-          [[ ! -s "$tmp/tail-transport.stdout" ]]
-          [[ "$(cat "$tmp/tail-transport.calls")" == "graphql" ]]
-          grep -Fq "UNKNOWN: GraphQL cursor-based open-PR inventory unavailable (gh exit 23); REST offset fallback is disabled. Unable to read GraphQL transport diagnostic." "$tmp/tail-transport.err"
+          if [[ "$1" == "api" && "$2" == "--paginate" ]]; then
+            printf '%s\n' rest >> "$CALL_LOG"
+            printf '%s\n' 'synthetic REST failure' >&2
+            exit 23
+          fi
+          exit 99
+          GH_HEAD_TRANSPORT
+          chmod +x "$tmp/fake-bin/gh"
+          : > "$tmp/head-transport.calls"
+          : > "$tmp/head-transport.reads"
+          if CALL_LOG="$tmp/head-transport.calls" DIAGNOSTIC_READ_CALLS="$tmp/head-transport.reads" PATH="$tmp/failing-head-bin:$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/head-transport.stdout" 2>"$tmp/head-transport.err"; then
+            echo "transport diagnostic read failure was incorrectly accepted" >&2; exit 1
+          else
+            [[ "$?" -eq 2 ]]
+          fi
+          [[ ! -s "$tmp/head-transport.stdout" ]]
+          grep -Fxq graphql "$tmp/head-transport.calls"
+          grep -Fxq rest "$tmp/head-transport.calls"
+          [[ "$(wc -l < "$tmp/head-transport.calls" | tr -d '[:space:]')" -eq 2 ]]
+          [[ "$(wc -l < "$tmp/head-transport.reads" | tr -d '[:space:]')" -eq 2 ]]
+          grep -Fq "ERROR: REST PR inventory request failed (exit 23): REST diagnostic unavailable." "$tmp/head-transport.err"
+
           # Transport diagnostics must redact Bearer and fine-grained credentials
           # without swallowing punctuation immediately following the credential.
           cat > "$tmp/fake-bin/gh" <<'GH_BEARER_PUNCTUATION'
