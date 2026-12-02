@@ -401,7 +401,7 @@ jobs:
           # remain immediate failures. Exhaustion still fails closed as UNKNOWN.
           gh_api_with_rate_limit_retry() {
             local attempt=1 max_attempts=4 delay_seconds=15 max_wait_seconds=120
-            local status=0 response diagnostic retry_after reset_epoch wait_seconds now total_wait_seconds=0
+            local status=0 response diagnostic retry_after retry_after_decimal remaining reset_epoch wait_seconds now total_wait_seconds=0
             local request_error="$tmp.api-request-error"
             while (( attempt <= max_attempts )); do
               : > "$request_error"
