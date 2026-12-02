@@ -2324,6 +2324,31 @@ jobs:
           printf '%s\n' '{"workflow_runs":[{"path":{"unexpected":"object"},"name":"bad path","workflow_id":1,"display_title":"test","head_sha":"bad","pull_requests":[] }]}'
           GH_BAD_PATH
           chmod +x "$tmp/fake-bin/gh"
+          # Direct history-fetch callers reject malformed draft flags before any Actions API request.
+          mkdir -p "$tmp/no-api-bin"
+          cat > "$tmp/no-api-bin/gh" <<'GH_MALFORMED_DRAFT_NO_API'
+          #!/usr/bin/env bash
+          printf 'called\\n' >> "$DISPATCHER_DRAFT_GH_CALLS"
+          exit 99
+          GH_MALFORMED_DRAFT_NO_API
+          chmod +x "$tmp/no-api-bin/gh"
+          for malformed_draft_case in string missing; do
+            if [[ "$malformed_draft_case" == "string" ]]; then
+              printf '%s\\n' '[{"number":7001,"headRefOid":"h1","baseRefOid":"b1","isDraft":"false"}]' > "$tmp/malformed-draft-prs.json"
+            else
+              printf '%s\\n' '[{"number":7001,"headRefOid":"h1","baseRefOid":"b1"}]' > "$tmp/malformed-draft-prs.json"
+            fi
+            if DISPATCHER_DRAFT_GH_CALLS="$tmp/malformed-draft-gh-calls" PATH="$tmp/no-api-bin:$PATH" bash "$fetch_runs" micronizationlab/glafira-ai-hub "$tmp/malformed-draft-prs.json" > "$tmp/malformed-draft.stdout" 2> "$tmp/malformed-draft.stderr"; then
+              echo "malformed isDraft value was accepted: $malformed_draft_case" >&2; exit 1
+            else
+              [[ "$?" -eq 2 ]]
+            fi
+            grep -Fq 'Boolean isDraft' "$tmp/malformed-draft.stderr"
+            [[ ! -s "$tmp/malformed-draft.stdout" ]]
+          done
+          [[ ! -f "$tmp/malformed-draft-gh-calls" ]]
+          echo "dispatcher rejects missing and non-Boolean isDraft before targeted lookups: PASS"
+
           printf '%s\n' '[{"number":7001,"headRefOid":"h1","baseRefOid":"b1","isDraft":false}]' > "$tmp/bad-path-prs.json"
           if PATH="$tmp/fake-bin:$PATH" bash "$fetch_runs" micronizationlab/glafira-ai-hub "$tmp/bad-path-prs.json" >"$tmp/bad-path.stdout" 2>"$tmp/bad-path.stderr"; then
             echo "Actions history accepted an object-valued workflow path" >&2; exit 1
