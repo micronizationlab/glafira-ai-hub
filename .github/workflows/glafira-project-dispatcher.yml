@@ -221,7 +221,7 @@ jobs:
           else
             render_status=$?
             printf "pull request rows could not be read or formatted completely; refusing partial rendering (exit %s)\n" "$render_status" >&2
-            exit "$render_status"
+            exit 2
           fi
           expected_rendered_bytes="$(wc -c < "$rendered_rows_file" | tr -d '[:space:]')" || {
             echo "rendered PR row byte count could not be read" >&2
