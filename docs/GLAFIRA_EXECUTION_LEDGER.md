@@ -919,3 +919,10 @@ The supplement assigns the stable reservation key to the already-recorded immuta
 - **Local verification:** jq 1.7 accepted the valid schema fixture, rejected the malformed API envelope, and produced the expected normalized association output. This was a focused local schema check, not execution of the full embedded workflow test suite.
 - **CI:** no GitHub Actions pull-request runs are currently visible for exact head `ca6de158d0760105157ad859ca89b6b6c3788536`; full workflow validation remains pending.
 - **Review/merge:** all 114 existing review threads remain resolved. PR base is still `4701c2926607ff0494b097a3030e32a8beee7bff`; current PR diff is 5 files, +1640/−73; mergeable=false. Do not merge or retarget until exact-head CI and branch ancestry are reconciled. The immutable size-waiver record remains pinned to the earlier approved head `b6c24831eac0f53d8d44fac19853f444e0721b0e`; this correction does not silently extend that approval.
+
+
+### Dispatcher defect-removal correction 0002 — bounded Actions history label — 2026-12-02
+
+- **Finding:** the Actions fallback deliberately inspects only the newest 1,000 runs, but a missing exact PR/head/base match was labelled simply `NO MATCHING RUN FOR EXACT PR/HEAD/BASE`. That wording implied a repository-wide absence even though the search window is explicitly bounded.
+- **Fix:** commit `c77b5fe41ffbd477b6cd61f5f8d778ffb7fd43a5` changes the renderer status to `NO MATCHING RUN FOR EXACT PR/HEAD/BASE IN NEWEST 1,000 ACTIONS RUNS` and updates the three fixture assertions to match. This preserves the non-passing status while making the evidence window explicit.
+- **Verification:** source change inspected; no exact-head GitHub Actions run is available yet, so the embedded fixture assertions are not claimed as executed.
