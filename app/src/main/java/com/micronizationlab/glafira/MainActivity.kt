@@ -292,7 +292,10 @@ private fun WorkspaceApp() {
                 onProjectPickerOpen = {
                     scope.launch {
                         try {
-                            projects = withContext(Dispatchers.IO) { loadProjects(context) }
+                            val loaded = withContext(Dispatchers.IO) { loadProjects(context) }
+                            if (loaded.isEmpty()) throw java.io.IOException("Каталог проектов пуст.")
+                            projects = loaded
+                            currentProject = loaded.firstOrNull { it.id == currentProject.id } ?: loaded.first()
                         } catch (cancelled: kotlinx.coroutines.CancellationException) {
                             throw cancelled
                         } catch (error: Exception) {
