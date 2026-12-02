@@ -577,21 +577,29 @@ jobs:
               )
             ' >/dev/null 2>"$diagnostic_file"
           }
-          if pages="$(gh_api_with_rate_limit_retry "$graphql_stderr" --graphql graphql -f query="$query")" && valid_graphql_pages "$graphql_stderr" <<< "$pages"; then
-            if jq -s '[
-              .[].data.repository.pullRequests.nodes[] |
-              {
-                number, title, headRefName, headRefOid, baseRefName, baseRefOid, isDraft, url,
-                statusCheckRollup: []
-              }
-            ]' <<< "$pages" > "$projection_file" 2>"$graphql_stderr"; then
-              cat "$projection_file"
-              exit 0
+          if pages="$(gh_api_with_rate_limit_retry "$graphql_stderr" --graphql graphql -f query="$query")"; then
+            if valid_graphql_pages "$rest_validation_stderr" <<< "$pages"; then
+              if jq -s '[
+                .[].data.repository.pullRequests.nodes[] |
+                {
+                  number, title, headRefName, headRefOid, baseRefName, baseRefOid, isDraft, url,
+                  statusCheckRollup: []
+                }
+              ]' <<< "$pages" > "$projection_file" 2>"$graphql_stderr"; then
+                cat "$projection_file"
+                exit 0
+              else
+                projection_status=$?
+                projection_diagnostic="$(redact_diagnostic "$graphql_stderr" 512)"
+                [[ -n "$projection_diagnostic" ]] || projection_diagnostic="GraphQL projection diagnostic unavailable."
+                echo "UNKNOWN: GraphQL response projection failed (jq exit $projection_status); REST offset fallback is disabled. $projection_diagnostic" >&2
+                exit 1
+              fi
             else
-              projection_status=$?
-              projection_diagnostic="$(redact_diagnostic "$graphql_stderr" 512)"
-              [[ -n "$projection_diagnostic" ]] || projection_diagnostic="GraphQL projection diagnostic unavailable."
-              echo "UNKNOWN: GraphQL response projection failed (jq exit $projection_status); REST offset fallback is disabled. $projection_diagnostic" >&2
+              validation_status=$?
+              validation_diagnostic="$(redact_diagnostic "$rest_validation_stderr" 512)"
+              [[ -n "$validation_diagnostic" ]] || validation_diagnostic="GraphQL validation diagnostic unavailable."
+              echo "ERROR: GraphQL response validation failed (jq exit $validation_status): $validation_diagnostic" >&2
               exit 1
             fi
           fi
