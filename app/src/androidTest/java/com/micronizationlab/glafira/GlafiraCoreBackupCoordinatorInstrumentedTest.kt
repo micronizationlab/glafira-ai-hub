@@ -1242,7 +1242,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                     Files.move(movedRoot.toPath(), testRoot.toPath(), StandardCopyOption.ATOMIC_MOVE)
                 }
             }
-            withOwnedRollbackKey { }
+            retryOwnedRollbackCleanup()
             source.delete()
             encrypted.delete()
         }
@@ -1293,7 +1293,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 }
                 if (Files.notExists(movedOriginal.toPath(), LinkOption.NOFOLLOW_LINKS)) displacedNoBackupEvidence = null
             }
-            withOwnedRollbackKey { }
+            retryOwnedRollbackCleanup()
             // Preserve a displaced original if restoration failed; it contains owner proof.
             source.delete()
             encrypted.delete()
@@ -1384,7 +1384,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                     Files.move(movedOriginal.toPath(), journal.toPath(), StandardCopyOption.ATOMIC_MOVE)
                 }
             }
-            withOwnedRollbackKey { }
+            retryOwnedRollbackCleanup()
             // Preserve a displaced original if restoration failed; it contains owner proof.
             source.delete()
             encrypted.delete()
@@ -1537,6 +1537,30 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         }
     }
 
+    private fun retryOwnedRollbackCleanup() {
+        assertNoActiveCoreWork()
+        val runId = testRunId
+        withFixtureLocks {
+            val owner = rollbackOwnerMarker()
+            check(owner.isFile && !Files.isSymbolicLink(owner.toPath()) &&
+                owner.readText(Charsets.UTF_8) == runId
+            ) { "Cleanup-only retry requires the existing fixture owner proof." }
+            val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
+            if (rollbackJournalDirectoryPresent(journal)) {
+                deleteOwnedRollbackJournalWithoutFollowingLinks(
+                    journal,
+                    runId,
+                    afterJournalDeletion = { if (rollbackKeyExists()) deleteFixtureRollbackKey() }
+                )
+            } else {
+                check(!rollbackKeyExists()) {
+                    "Preserving fixture key because no validated journal retry record exists."
+                }
+            }
+            clearRollbackOwnerMarker(runId)
+        }
+    }
+
     private suspend fun <T> withOwnedRollbackKey(
         deleteKey: () -> Unit = ::deleteFixtureRollbackKey,
         beforeFixtureHandleValidation: () -> Unit = {},
@@ -1561,6 +1585,10 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                     check(Files.isRegularFile(ownerPath, LinkOption.NOFOLLOW_LINKS) &&
                         !Files.isSymbolicLink(ownerPath) && owner.readText(Charsets.UTF_8) == runId
                     ) { "Existing rollback owner proof does not authorize this fixture retry." }
+                    val retainedJournal = File(context.noBackupFilesDir, "glafira-restore-journal")
+                    check(!rollbackJournalDirectoryPresent(retainedJournal) && !rollbackKeyExists()) {
+                        "Retained rollback evidence requires cleanup-only retry; refusing to start a fresh restore."
+                    }
                 } else {
                     writeRollbackOwnerMarker(runId)
                 }
@@ -1795,7 +1823,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             assertFalse("Rollback key cleanup completed before marker finalization", rollbackKeyExists())
             assertTrue("External owner record remains until directory removal is durable", rollbackOwnerMarker().isFile)
 
-            withOwnedRollbackKey { }
+            retryOwnedRollbackCleanup()
 
             assertFalse("Retry removes the empty journal directory", journal.exists())
             assertFalse("External owner proof is cleared only after durable removal", rollbackOwnerMarker().exists())
