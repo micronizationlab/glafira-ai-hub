@@ -57,6 +57,7 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Future
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.text.SimpleDateFormat
 import java.util.*
@@ -89,6 +90,14 @@ internal fun <T> awaitChatStorage(future: Future<T>): T = try {
     future.get()
 } catch (error: ExecutionException) {
     throw error.cause ?: error
+}
+
+/** Draft revisions survive ChatScreen disposal/recreation for the same chat. */
+internal object ChatDraftRevisionRegistry {
+    private val revisions = ConcurrentHashMap<String, AtomicLong>()
+
+    fun forChat(historyKey: String): AtomicLong =
+        revisions.computeIfAbsent(historyKey) { AtomicLong(0L) }
 }
 
 private class ChatScreenTransientState {
@@ -805,7 +814,7 @@ fun ChatScreen(
     }
 
     var inputText by remember(historyKey) { mutableStateOf("") }
-    val draftRevision = remember(historyKey) { AtomicLong(0L) }
+    val draftRevision = remember(historyKey) { ChatDraftRevisionRegistry.forChat(historyKey) }
     val transientState = remember(historyKey) { ChatScreenTransientState() }
     LaunchedEffect(historyKey, transientState.draftLoadAttempt) {
         transientState.draftInitialized = false
