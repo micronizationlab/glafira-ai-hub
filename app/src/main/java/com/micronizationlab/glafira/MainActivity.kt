@@ -719,22 +719,30 @@ fun ChatScreen(
     var retryConfirmation by remember { mutableStateOf<PendingMessage?>(null) }
     LaunchedEffect(historyKey) {
         while (true) {
-            withContext(Dispatchers.IO) {
-                Triple(
-                    loadHistory(context, historyKey),
-                    loadPendingQueue(context).filter {
-                        it.projectId == project.id && it.agentName == agent.n &&
-                            it.state != PendingDeliveryState.COMPLETED && it.state != PendingDeliveryState.CANCELLED
-                    },
-                    loadPinned(context, historyKey)
-                )
-            }.let { (history, pending, loadedPinned) ->
+            try {
+                val shouldLoadPinned = !historyInitialized
+                val (history, pending, loadedPinned) = withContext(Dispatchers.IO) {
+                    Triple(
+                        loadHistory(context, historyKey),
+                        loadPendingQueue(context).filter {
+                            it.projectId == project.id && it.agentName == agent.n &&
+                                it.state != PendingDeliveryState.COMPLETED && it.state != PendingDeliveryState.CANCELLED
+                        },
+                        if (shouldLoadPinned) loadPinned(context, historyKey) else null
+                    )
+                }
                 messages = history
                 pendingMessages = pending
-                pinned = loadedPinned
-                if (!historyInitialized) {
+                if (shouldLoadPinned) {
+                    pinned = loadedPinned.orEmpty()
                     lastObservedMessage = history.lastOrNull()
                     historyInitialized = true
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: java.io.IOException) {
+                runCatching {
+                    recordStorageDiagnostic(context.filesDir, "chat_$historyKey.json", "poll_${error.javaClass.simpleName}")
                 }
             }
             delay(1_000)
@@ -976,11 +984,15 @@ fun ChatScreen(
                         systemPrompt = fullPrompt
                     )
                     var recoveryPendingAtAdmission = false
+                    var projectMissingAtAdmission = false
                     var updatedMessages: List<Msg>? = null
                     var storageWarning: String? = null
                     val accepted = GlafiraFileMaintenance.withExclusive {
                         if (GlafiraBackupRecoveryStatus.hasInterruptedRestoreFast(context)) {
                             recoveryPendingAtAdmission = true
+                            false
+                        } else if (loadProjects(context).none { it.id == requestedProjectId }) {
+                            projectMissingAtAdmission = true
                             false
                         } else {
                             val admitted = PendingMessageStore(context.filesDir).addIfNoOutstanding(pending)
@@ -1014,6 +1026,10 @@ fun ChatScreen(
                 val (accepted, recoveryPendingAtAdmission) = admissionStatus
                 if (recoveryPendingAtAdmission) {
                     ToastHelper.short(context, "Сначала заверши восстановление резервной копии в настройках.")
+                    return@launch
+                }
+                if (projectMissingAtAdmission) {
+                    ToastHelper.short(context, "Этот проект уже удалён. Выбери существующий проект и повтори отправку.")
                     return@launch
                 }
                 if (!accepted) {
@@ -1474,9 +1490,17 @@ fun ChatScreen(
                                     val targetKey = "${project.id}_$name"
                                     val today = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
                                     val sysMsg = Msg("[Передано от ${agent.n}]:\n$transferText", false, SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date()), today)
-                                    appendHistory(context, targetKey, listOf(sysMsg))
-                                    showTransferDialog = false
-                                    copyToClipboard(context, "Передано агенту $name")
+                                    scope.launch {
+                                        try {
+                                            withContext(Dispatchers.IO) { appendHistory(context, targetKey, listOf(sysMsg)) }
+                                            showTransferDialog = false
+                                            copyToClipboard(context, "Передано агенту $name")
+                                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                            throw cancelled
+                                        } catch (error: java.io.IOException) {
+                                            ToastHelper.short(context, error.message ?: "Не удалось сохранить передачу агенту.")
+                                        }
+                                    }
                                 }.padding(vertical = 8.dp)
                             )
                         }
