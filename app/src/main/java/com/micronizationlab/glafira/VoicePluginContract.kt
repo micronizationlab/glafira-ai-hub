@@ -189,7 +189,7 @@ class VoiceAssistantRuntime(
         val session = VoiceSession(
             UUID.randomUUID().toString(),
             pluginId,
-            requestedCapabilities.toSet(),
+            java.util.Collections.unmodifiableSet(requestedCapabilities.toSet()),
             now
         )
         activeSession = session
@@ -277,8 +277,7 @@ class VoiceAssistantRuntime(
 
     @Synchronized
     private fun isActive(session: VoiceSession): Boolean =
-        enabled && activeSession?.sessionId == session.sessionId &&
-            activeSession?.pluginId == session.pluginId
+        enabled && activeSession == session
 
     companion object {
         const val MAX_AUDIO_BYTES = 10 * 1024 * 1024
