@@ -3046,7 +3046,7 @@ jobs:
           cat > "$tmp/fake-bin/gh" <<'GH_STALE'
           #!/usr/bin/env bash
           set -euo pipefail
-          if [[ "$1" == "api" && "$2" == "graphql" && "$3" == "--paginate" ]]; then
+          if [[ "$1" == "api" && "$2" == "graphql" && "$3" == "-f" && "$4" == query=* ]]; then
             count="$(cat "$SCAN_COUNTER")"
             count=$((count + 1))
             printf '%s\n' "$count" > "$SCAN_COUNTER"
@@ -3082,7 +3082,7 @@ jobs:
           cat > "$tmp/fake-bin/gh" <<'GH_ROLLUP'
           #!/usr/bin/env bash
           set -euo pipefail
-          if [[ "$1" == "api" && "$2" == "graphql" && "$3" == "--paginate" ]]; then
+          if [[ "$1" == "api" && "$2" == "graphql" && "$3" == "-f" && "$4" == query=* ]]; then
             cat <<'JSON'
           {"data":{"repository":{"pullRequests":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":"cursor-terminal"},"nodes":[{"number":7001,"title":"rollup-only","headRefName":"main","headRefOid":"head-rollup","baseRefOid":"base-rollup","isDraft":false,"url":"https://example.test/7001","headRef":{"target":{"oid":"head-rollup","statusCheckRollup":{"contexts":{"nodes":[{"__typename":"CheckRun","name":"Android CI","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check"}]}}}}}]}}}}
           JSON
@@ -3109,7 +3109,7 @@ jobs:
           cat > "$tmp/fake-bin/gh" <<'GH_HISTORY_FAIL'
           #!/usr/bin/env bash
           set -euo pipefail
-          if [[ "$1" == "api" && "$2" == "graphql" && "$3" == "--paginate" ]]; then
+          if [[ "$1" == "api" && "$2" == "graphql" && "$3" == "-f" && "$4" == query=* ]]; then
             printf '%s\n' '{"data":{"repository":{"pullRequests":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":"cursor-terminal"},"nodes":[{"number":7002,"title":"history-required","headRefName":"main","headRefOid":"head-history","baseRefOid":"base-history","isDraft":false,"url":"https://example.test/7002","headRef":{"target":{"oid":"head-history","statusCheckRollup":{"contexts":{"nodes":[]}}}}}]}}}}'
             exit 0
           elif [[ "$1" == "api" && "$2" == "graphql" && "$3" == "-f" ]]; then
