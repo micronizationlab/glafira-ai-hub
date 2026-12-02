@@ -88,7 +88,7 @@ For a historical oversized PR (including #410), freeze the source branch. Extrac
 An exception is valid only when the owner/integrator approves it in writing before implementation begins. Approval at PR submission is retrospective and invalid. The PR must explain why the change is indivisible, identify every changed file, provide focused tests and state the review risk.
 
 - 201–300 changed lines: exceptional approval required.
-- More than 300 changed lines: no ordinary implementation exception; split the work.
+- More than 300 changed lines: no ordinary implementation exception; split the work. This general rule is subject only to a specific, written owner-authorized exception recorded under Section 9 for its named PR and existing scope.
 - Security, credential, ownership, backup/restore and migration changes should be smaller than the general limits whenever possible, not larger.
 
 **Default decision: split first, ask before exceeding the limit, and prefer the smallest independently testable PR.**
