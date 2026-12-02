@@ -1122,6 +1122,25 @@ jobs:
           else
             [[ "$?" -eq 2 ]]
           fi
+          mkdir -p "$tmp/recording-jq"
+          cat > "$tmp/recording-jq/jq" <<'JQ_RECORD'
+          #!/usr/bin/env bash
+          echo invoked >> "$JQ_CALL_LOG"
+          exit 99
+          JQ_RECORD
+          chmod +x "$tmp/recording-jq/jq"
+          : > "$tmp/stdin-guard-jq.calls"
+          if printf '%s\\n' '[]' | JQ_CALL_LOG="$tmp/stdin-guard-jq.calls" PATH="$tmp/recording-jq:$PATH" bash "$comparator" - "$tmp/large-prs.json"; then
+            echo "previous stdin marker passed the valid-stdin guard" >&2; exit 1
+          else
+            [[ "$?" -eq 2 ]]
+          fi
+          if printf '%s\\n' '[]' | JQ_CALL_LOG="$tmp/stdin-guard-jq.calls" PATH="$tmp/recording-jq:$PATH" bash "$comparator" "$tmp/large-prs.json" -; then
+            echo "latest stdin marker passed the valid-stdin guard" >&2; exit 1
+          else
+            [[ "$?" -eq 2 ]]
+          fi
+          [[ ! -s "$tmp/stdin-guard-jq.calls" ]]
           jq '. + [{number: 5001, headRefOid: "head-new", baseRefOid: "base"}]' "$tmp/large-prs.json" > "$tmp/large-prs-added.json"
           if bash "$comparator" "$tmp/large-prs.json" "$tmp/large-prs-added.json"; then
             echo "added PR was incorrectly ignored" >&2; exit 1
@@ -1178,6 +1197,25 @@ jobs:
           : > "$tmp/fetch-calls.log"
           reconcile_result="$(FETCH_CALL_LOG="$tmp/fetch-calls.log" bash "$reconcile" "$tmp/large-prs.json" "$tmp/reconcile-latest.json" "$tmp/fetch-same-prs.sh" "$comparator" "$tmp/large-prs.json")"
           [[ "$reconcile_result" == "UNCHANGED" ]]
+          dash_dir="$tmp/dash-destination"
+          mkdir -p "$dash_dir"
+          dash_result="$(bash "$reconcile" "$tmp/large-prs.json" "$dash_dir/-" "$tmp/fetch-same-prs.sh" "$comparator" "$tmp/large-prs.json")"
+          [[ "$dash_result" == "UNCHANGED" && -f "$dash_dir/-" ]]
+          symlink_target="$tmp/symlink-target"
+          mkdir -p "$symlink_target/subdir"
+          ln -s "$symlink_target/subdir" "$tmp/symlink-parent"
+          symlink_result="$(bash "$reconcile" "$tmp/large-prs.json" "$tmp/symlink-parent/../physical-snapshot.json" "$tmp/fetch-same-prs.sh" "$comparator" "$tmp/large-prs.json")"
+          [[ "$symlink_result" == "UNCHANGED" && -f "$symlink_target/physical-snapshot.json" && ! -e "$tmp/physical-snapshot.json" ]]
+          mkdir -p "$tmp/reconcile-dash-cwd"
+          cp "$tmp/large-prs.json" "$tmp/reconcile-dash-cwd/-"
+          fetch_count_before="$(wc -l < "$tmp/fetch-calls.log")"
+          if (cd "$tmp/reconcile-dash-cwd" && bash "$reconcile" - "$tmp/reconcile-dash-latest.json" "$tmp/fetch-same-prs.sh" "$comparator" "$tmp/large-prs.json") 2>"$tmp/reconcile-dash-previous.err"; then
+            echo "previous stdin marker was accepted by reconciliation" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          grep -Fq "previous PR snapshot must be a file path" "$tmp/reconcile-dash-previous.err"
+          [[ "$(wc -l < "$tmp/fetch-calls.log")" -eq "$fetch_count_before" ]]
           changed_result="$(FETCH_CALL_LOG="$tmp/fetch-calls.log" bash "$reconcile" "$tmp/large-prs.json" "$tmp/reconcile-changed.json" "$tmp/fetch-same-prs.sh" "$comparator" "$tmp/large-prs-head-delta.json")"
           [[ "$changed_result" == "CHANGED" ]]
           [[ "$(wc -l < "$tmp/fetch-calls.log")" -eq 2 ]]
