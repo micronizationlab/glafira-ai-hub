@@ -915,6 +915,14 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             } catch (_: NoSuchFileException) {
                 null
             }
+            val entriesBeforeRetryMarkerRemoval = journalDirectory.toList().map { it.fileName.toString() }
+            val expectedEntriesBeforeRetryMarkerRemoval =
+                if (markerAttributes == null) emptySet() else setOf("test-owner")
+            check(entriesBeforeRetryMarkerRemoval.size == entriesBeforeRetryMarkerRemoval.toSet().size &&
+                entriesBeforeRetryMarkerRemoval.toSet() == expectedEntriesBeforeRetryMarkerRemoval
+            ) {
+                "Rollback journal gained unexpected entries before retry-marker removal."
+            }
             if (markerAttributes != null) {
                 check(markerAttributes.isRegularFile && !markerAttributes.isSymbolicLink) {
                     "Refusing to remove a linked rollback journal retry record."
