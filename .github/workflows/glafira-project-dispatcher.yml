@@ -550,6 +550,7 @@ jobs:
           }
           valid_graphql_pages() {
             local diagnostic_file="$1"
+            local validation_status=0
             jq -s -e '
               length > 0
               and all(.[]; (.errors // [] | length) == 0
@@ -570,7 +571,12 @@ jobs:
                 [.[].data.repository.pullRequests.nodes[].number] as $numbers
                 | ($numbers | length) == ($numbers | unique | length)
               )
-            ' >/dev/null 2>"$diagnostic_file"
+            ' >/dev/null 2>"$diagnostic_file" || validation_status=$?
+            case "$validation_status" in
+              0) return 0 ;;
+              1) return 1 ;; # Valid jq execution, schema predicate evaluated false.
+              *) return 2 ;; # jq itself failed; never hide execution errors with REST fallback.
+            esac
           }
           if pages="$(gh_api_with_rate_limit_retry "$graphql_stderr" --graphql graphql -f query="$query")" && [[ -n "$pages" ]]; then
             if valid_graphql_pages "$rest_validation_stderr" <<< "$pages"; then
@@ -598,6 +604,11 @@ jobs:
             else
               validation_status=$?
               validation_diagnostic="$(redact_diagnostic "$rest_validation_stderr" 512)"
+              if (( validation_status > 1 )); then
+                [[ -n "$validation_diagnostic" ]] || validation_diagnostic="jq GraphQL validator execution failed."
+                echo "UNKNOWN: GraphQL validator execution failed (jq exit $validation_status); REST fallback is disabled. $validation_diagnostic" >&2
+                exit 1
+              fi
               [[ -n "$validation_diagnostic" ]] || validation_diagnostic="GraphQL validation diagnostic unavailable."
               page_count="$(jq -s 'length' <<< "$pages" 2>/dev/null || printf '0')"
               if [[ "$page_count" =~ ^[0-9]+$ && "$page_count" -gt 1 ]]; then
@@ -1120,8 +1131,8 @@ jobs:
             echo "UNKNOWN: previous PR inventory snapshot is missing or unreadable: $previous_file" >&2
             exit 1
           fi
-          if [[ -d "$latest_file" || -L "$latest_file" ]]; then
-            echo "UNKNOWN: cannot create second PR snapshot: destination must be a regular file path." >&2
+          if [[ ( -e "$latest_file" && ! -f "$latest_file" ) || -L "$latest_file" ]]; then
+            echo "UNKNOWN: cannot create second PR snapshot: destination already exists and is not a regular file path." >&2
             exit 1
           fi
           # Preserve the caller's initial snapshot; only the private working copy
@@ -1358,86 +1369,6 @@ jobs:
           mv -f "$report_staging" "$summary_file"
           trap - EXIT
           STABLE_REPORT
-          cat > "$RUNNER_TEMP/build-dispatcher-status-report.sh" <<'BUILD_REPORT'
-          #!/usr/bin/env bash
-          set -euo pipefail
-          report_file="$RUNNER_TEMP/glafira-project-dispatcher-report.md"
-          : > "$report_file"
-          publish_dispatcher_summary() {
-            [[ -f "$report_file" ]] || return 0
-            local report_bytes
-            report_bytes="$(wc -c < "$report_file")"
-            if (( report_bytes > 900000 )); then
-              {
-                echo "# GLAFIRA Project Dispatcher"
-                echo ""
-                echo "The full report is ${report_bytes} bytes and exceeds the 900,000-byte step-summary safety limit."
-                echo "Full report artifact: glafira-project-dispatcher-report-${GITHUB_RUN_ID:-local}"
-                echo ""
-                echo "Report preview (first 8 KiB):"
-                head -c 8192 "$report_file"
-                echo ""
-              } >> "$GITHUB_STEP_SUMMARY"
-            else
-              cat "$report_file" >> "$GITHUB_STEP_SUMMARY"
-            fi
-          }
-          trap publish_dispatcher_summary EXIT
-          fetch_error="$RUNNER_TEMP/glafira-open-prs-fetch.stderr"
-          if ! bash "$RUNNER_TEMP/fetch-open-prs.sh" "$GH_REPO" > "$RUNNER_TEMP/glafira-open-prs.json" 2>"$fetch_error"; then
-            failure_detail="$(head -c 800 "$fetch_error" 2>/dev/null | tr '\n' ' ' || true)"
-            [[ -n "$failure_detail" ]] || failure_detail="PR inventory diagnostic unavailable."
-            echo "ERROR: Initial open-PR inventory fetch failed: $failure_detail" >&2
-            {
-              echo "# GLAFIRA Project Dispatcher"
-              echo ""
-              echo "ERROR: Initial GraphQL cursor-based open-PR inventory is unavailable; REST fallback also failed, so no status is reported as passing."
-              echo ""
-              echo "Fetch diagnostic: $failure_detail"
-              echo ""
-              echo "Current identity is UNKNOWN."
-            } >> "$report_file"
-            exit 1
-          fi
-          if [[ -s "$fetch_error" ]]; then
-            while IFS= read -r warning; do
-              [[ -z "$warning" ]] || printf 'WARN: %s\n' "$warning" >&2
-            done < "$fetch_error"
-          fi
-          if initial_count="$(bash "$RUNNER_TEMP/count-initial-inventory.sh" "$RUNNER_TEMP/glafira-open-prs.json" "$report_file")"; then
-            echo "Initial open-PR inventory count: $initial_count"
-          else
-            echo "ERROR: initial inventory count helper failed; current identity remains UNKNOWN." >&2
-            cat "$report_file" >&2 || true
-            exit 1
-          fi
-          printf '[]\n' > "$RUNNER_TEMP/glafira-workflow-runs.json"
-          if reconciliation_result="$(bash "$RUNNER_TEMP/reconcile-and-report.sh" "$RUNNER_TEMP/glafira-open-prs.json" "$RUNNER_TEMP/glafira-open-prs.latest.json" "$RUNNER_TEMP/fetch-open-prs.sh" "$RUNNER_TEMP/compare-pr-inventory.sh" "$GH_REPO" "$report_file" "$RUNNER_TEMP/fetch-workflow-runs.sh" "$RUNNER_TEMP/glafira-workflow-runs.json")"; then
-            echo "PR inventory reconciliation result: $reconciliation_result"
-            case "$reconciliation_result" in
-              UNCHANGED)
-                echo "PR inventory unchanged during reconciliation; exact PR/head/base identity re-confirmed." >> "$report_file"
-                ;;
-              CHANGED)
-                echo "PR inventory changed during reconciliation; rendering the latest stable snapshot. Exact run matching remains mandatory." >> "$report_file"
-                ;;
-            esac
-          else
-            exit 1
-          fi
-          if latest_count="$(bash "$RUNNER_TEMP/count-initial-inventory.sh" "$RUNNER_TEMP/glafira-open-prs.latest.json" "$report_file")"; then
-            echo "Stable open-PR inventory count: $latest_count"
-          else
-            echo "ERROR: stable inventory count failed; current identity remains UNKNOWN." >&2
-            cat "$report_file" >&2 || true
-            exit 1
-          fi
-          if ! bash "$RUNNER_TEMP/render-stable-report.sh" "$RUNNER_TEMP/glafira-open-prs.latest.json" "$RUNNER_TEMP/glafira-workflow-runs.json" "$report_file"; then
-            echo "ERROR: stable report renderer failed; current identity remains UNKNOWN." >&2
-            cat "$report_file" >&2 || true
-            exit 1
-          fi
-          BUILD_REPORT
           chmod +x "$RUNNER_TEMP/build-dispatcher-status-report.sh"
           cat > "$RUNNER_TEMP/build-dispatcher-status-report.sh" <<'BUILD'
           #!/usr/bin/env bash
