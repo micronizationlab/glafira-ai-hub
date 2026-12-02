@@ -1879,9 +1879,9 @@ printf '%s\n' "$normalized_pr" >> "$normalized_prs_file"
           # An API error envelope or wrong workflow_runs shape must not become an empty inventory.
           for malformed_response in api-error wrong-array-shape; do
             if [[ "$malformed_response" == "api-error" ]]; then
-              printf '%s\\n' '{"message":"rate limit exceeded"}' > "$tmp/$malformed_response.json"
+              printf '%s\n' '{"message":"rate limit exceeded"}' > "$tmp/$malformed_response.json"
             else
-              printf '%s\\n' '{"workflow_runs":{"unexpected":"object"}}' > "$tmp/$malformed_response.json"
+              printf '%s\n' '{"workflow_runs":{"unexpected":"object"}}' > "$tmp/$malformed_response.json"
             fi
             if malformed_inventory="$(FAKE_GH_RESPONSE="$tmp/$malformed_response.json" PATH="$tmp/fake-bin:$PATH" bash "$fetch_runs" micronizationlab/glafira-ai-hub 2>"$tmp/$malformed_response.err")"; then
               echo "malformed Actions response '$malformed_response' was accepted" >&2; exit 1
