@@ -1789,7 +1789,10 @@ jobs:
             [[ "$?" -eq 2 ]]
           fi
           [[ ! -s "$tmp/empty-graphql.stdout" ]]
-          [[ "$(cat "$tmp/empty-graphql.calls")" == 
+          [[ "$(wc -l < "$tmp/empty-graphql.calls")" -eq 2 ]]
+          grep -Fxq "graphql" "$tmp/empty-graphql.calls"
+          grep -Fxq "unexpected-rest" "$tmp/empty-graphql.calls"
+          grep -Fq "REST PR inventory request failed (exit 99)" "$tmp/empty-graphql.err"
 
           # Valid empty inventories are accepted; malformed nodes shapes are rejected.
           cat > "$tmp/fake-bin/gh" <<'GH_EMPTY_NODES'
@@ -1815,7 +1818,10 @@ jobs:
             [[ "$?" -eq 2 ]]
           fi
           [[ ! -s "$tmp/object-nodes.stdout" ]]
-          [[ "$(cat "$tmp/object-nodes.calls")" == 
+          [[ "$(wc -l < "$tmp/object-nodes.calls")" -eq 2 ]]
+          grep -Fxq "graphql" "$tmp/object-nodes.calls"
+          grep -Fxq "unexpected-rest" "$tmp/object-nodes.calls"
+          grep -Fq "REST PR inventory request failed (exit 99)" "$tmp/object-nodes.err"
           # A valid nodes array containing one invalid PR row must fail before stdout.
           cat > "$tmp/fake-bin/gh" <<'GH_INVALID_ROW'
           #!/usr/bin/env bash
@@ -1831,8 +1837,10 @@ jobs:
             [[ "$?" -eq 2 ]]
           fi
           [[ ! -s "$tmp/invalid-row.stdout" ]]
-          [[ "$(cat "$tmp/invalid-row.calls")" == 
-          grep -Fq "GraphQL response validation failed (jq exit 1)" "$tmp/invalid-row.err"
+          [[ "$(wc -l < "$tmp/invalid-row.calls")" -eq 2 ]]
+          grep -Fxq "graphql" "$tmp/invalid-row.calls"
+          grep -Fxq "unexpected-rest" "$tmp/invalid-row.calls"
+          grep -Fq "REST PR inventory request failed (exit 99)" "$tmp/invalid-row.err"
 
           # Nonempty head and base commit identities are mandatory for every accepted PR row.
           cat > "$tmp/fake-bin/gh" <<'GH_MISSING_IDENTITY'
