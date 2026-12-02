@@ -1374,7 +1374,8 @@ jobs:
           #!/usr/bin/env bash
           set -euo pipefail
           repo="${GH_REPO:?GH_REPO is required}"
-          summary_file="${GITHUB_STEP_SUMMARY:?GITHUB_STEP_SUMMARY is required}"
+          summary_file="$report_file"
+          : > "$summary_file"
           runner_temp="${RUNNER_TEMP:?RUNNER_TEMP is required}"
           fetch_script="$runner_temp/fetch-open-prs.sh"
           runs_fetch_script="$runner_temp/fetch-workflow-runs.sh"
