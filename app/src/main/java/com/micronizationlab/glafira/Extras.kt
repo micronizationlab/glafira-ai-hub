@@ -12,6 +12,7 @@ private fun draftKey(projectId: String, agentName: String): String {
     return "draft_v2_" + encoder.encodeToString(projectId.toByteArray(Charsets.UTF_8)) + "." + encoder.encodeToString(agentName.toByteArray(Charsets.UTF_8))
 }
 
+/** Blocking storage API. Android callers must execute it on a worker dispatcher. */
 fun saveDraft(context: Context, projectId: String, agentName: String, text: String) = GlafiraFileMaintenance.withExclusive {
     val prefs = context.getSharedPreferences("glafira_prefs", Context.MODE_PRIVATE)
     if (!prefs.edit().putString(draftKey(projectId, agentName), text).commit()) {
@@ -20,6 +21,7 @@ fun saveDraft(context: Context, projectId: String, agentName: String, text: Stri
     }
 }
 
+/** Blocking storage API. Android callers must execute it on a worker dispatcher. */
 fun loadDraft(context: Context, projectId: String, agentName: String): String = GlafiraFileMaintenance.withExclusive {
     val prefs = context.getSharedPreferences("glafira_prefs", Context.MODE_PRIVATE)
     val key = draftKey(projectId, agentName)
