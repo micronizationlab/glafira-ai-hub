@@ -92,7 +92,7 @@ internal fun <T> awaitChatStorage(future: Future<T>): T = try {
     throw error.cause ?: error
 }
 
-/** Draft revisions survive ChatScreen disposal/recreation for the same chat. */
+/** Monotonic per-chat edit generations survive navigation so stale async clears cannot erase newer drafts. */
 internal object ChatDraftRevisionRegistry {
     private val revisions = ConcurrentHashMap<String, AtomicLong>()
 
