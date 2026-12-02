@@ -972,19 +972,22 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     fun rollbackOwnerMarkerNoReplacePreservesInterveningMarker() {
         val marker = rollbackOwnerMarker()
         assertFalse(marker.exists())
-        assertThrows(java.nio.file.FileAlreadyExistsException::class.java) {
-            writeRollbackOwnerMarker(testRunId, beforePublish = { temporary ->
-                assertTrue(temporary.isFile)
-                assertEquals(testRunId, temporary.readText(Charsets.UTF_8))
-                FileOutputStream(marker, false).use { output ->
-                    output.write("competing-owner".toByteArray(Charsets.UTF_8))
-                    output.fd.sync()
-                }
-            })
+        try {
+            assertThrows(java.nio.file.FileAlreadyExistsException::class.java) {
+                writeRollbackOwnerMarker(testRunId, beforePublish = { temporary ->
+                    assertTrue(temporary.isFile)
+                    assertEquals(testRunId, temporary.readText(Charsets.UTF_8))
+                    FileOutputStream(marker, false).use { output ->
+                        output.write("competing-owner".toByteArray(Charsets.UTF_8))
+                        output.fd.sync()
+                    }
+                })
+            }
+            assertEquals("competing-owner", marker.readText(Charsets.UTF_8))
+            assertTrue(marker.parentFile?.listFiles { file -> file.name.startsWith(".${marker.name}.") }?.isEmpty() != false)
+        } finally {
+            marker.delete()
         }
-        assertEquals("competing-owner", marker.readText(Charsets.UTF_8))
-        assertTrue(marker.parentFile?.listFiles { file -> file.name.startsWith(".${marker.name}.") }?.isEmpty() != false)
-        marker.delete()
     }
 
     @Test
@@ -1083,16 +1086,19 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val alias = "glafira_test_rollback_" + runId.replace("-", "")
         val marker = fixtureKeyOwnerMarker(alias, runId)
         assertFalse(marker.exists())
-        assertThrows(java.nio.file.FileAlreadyExistsException::class.java) {
-            registerFixtureKeyAlias(alias, runId, beforePublish = { temporary ->
-                assertTrue(temporary.isFile)
-                assertEquals(alias, temporary.readText(Charsets.UTF_8))
-                marker.writeText("competing-alias-owner", Charsets.UTF_8)
-            })
+        try {
+            assertThrows(java.nio.file.FileAlreadyExistsException::class.java) {
+                registerFixtureKeyAlias(alias, runId, beforePublish = { temporary ->
+                    assertTrue(temporary.isFile)
+                    assertEquals(alias, temporary.readText(Charsets.UTF_8))
+                    marker.writeText("competing-alias-owner", Charsets.UTF_8)
+                })
+            }
+            assertEquals("competing-alias-owner", marker.readText(Charsets.UTF_8))
+            assertTrue(marker.parentFile?.listFiles { file -> file.name.startsWith(".${marker.name}.") }?.isEmpty() != false)
+        } finally {
+            marker.delete()
         }
-        assertEquals("competing-alias-owner", marker.readText(Charsets.UTF_8))
-        assertTrue(marker.parentFile?.listFiles { file -> file.name.startsWith(".\${marker.name}.") }?.isEmpty() != false)
-        marker.delete()
     }
 
     @Test
@@ -1101,7 +1107,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val alias = "glafira_test_rollback_" + runId.replace("-", "")
         val root = File(appContext.cacheDir, ".glafira-backup-test-staging-$runId")
         assertTrue(root.mkdir())
-        val temporary = File(root, ".fixture.owner.$runId.\${UUID.randomUUID()}.tmp")
+        val temporary = File(root, ".fixture.owner.$runId.${UUID.randomUUID()}.tmp")
         try {
             FileOutputStream(temporary, false).use { output ->
                 output.write("$runId\n$alias".toByteArray(Charsets.UTF_8))
