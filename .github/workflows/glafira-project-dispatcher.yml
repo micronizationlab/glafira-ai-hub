@@ -601,7 +601,7 @@ jobs:
               [[ -n "$validation_diagnostic" ]] || validation_diagnostic="GraphQL validation diagnostic unavailable."
               page_count="$(jq -s 'length' <<< "$pages" 2>/dev/null || printf '0')"
               if [[ "$page_count" =~ ^[0-9]+$ && "$page_count" -gt 1 ]]; then
-                echo "ERROR: multi-page GraphQL response failed validation (jq exit $validation_status); refusing to discard a potentially partial inventory. $validation_diagnostic" >&2
+                echo "ERROR: GraphQL response validation failed (jq exit $validation_status) for a multi-page response; refusing to discard a potentially partial inventory. $validation_diagnostic" >&2
                 exit 1
               fi
               # A malformed single GraphQL page can be safely replaced only by a
