@@ -3066,8 +3066,11 @@ jobs:
           exit 99
           GH_STALE
           chmod +x "$tmp/fake-bin/gh"
+          mkdir -p "$tmp/gh-only-bin"
+          cp "$tmp/fake-bin/gh" "$tmp/gh-only-bin/gh"
+          chmod +x "$tmp/gh-only-bin/gh"
           printf '0\n' > "$tmp/report-stale-scan-count"
-          if ! GH_REPO="micronizationlab/glafira-ai-hub" SCAN_COUNTER="$tmp/report-stale-scan-count" GITHUB_STEP_SUMMARY="$tmp/report-stale-snapshot.md" GLAFIRA_GH_BIN="$tmp/fake-bin/gh" env -u 'BASH_FUNC_gh%%' PATH="$tmp/fake-bin:$PATH" bash "$RUNNER_TEMP/build-dispatcher-status-report.sh"; then
+          if ! GH_REPO="micronizationlab/glafira-ai-hub" SCAN_COUNTER="$tmp/report-stale-scan-count" GITHUB_STEP_SUMMARY="$tmp/report-stale-snapshot.md" GLAFIRA_GH_BIN="$tmp/gh-only-bin/gh" env -u 'BASH_FUNC_gh%%' PATH="$tmp/gh-only-bin:$PATH" bash "$RUNNER_TEMP/build-dispatcher-status-report.sh"; then
             echo "production report failed to reconcile a changed PR identity after Actions history retrieval" >&2
             cat "$tmp/report-stale-snapshot.md" >&2 || true
             exit 1
