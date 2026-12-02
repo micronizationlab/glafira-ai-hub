@@ -73,6 +73,13 @@ internal object ChatStorageQueue {
         executor.submit<T> { kotlinx.coroutines.runBlocking { block() } }
 }
 
+private class ChatScreenTransientState {
+    var draftInitialized by mutableStateOf(false)
+    var draftLoadError by mutableStateOf<String?>(null)
+    var draftLoadAttempt by mutableIntStateOf(0)
+    var transferInProgress by mutableStateOf(false)
+}
+
 // Shared ICQ/XP palette is declared once in GlafiraDesignSystem.kt.
 
 enum class AgentGroup(val title: String) {
@@ -786,23 +793,21 @@ fun ChatScreen(
     }
 
     var inputText by remember(historyKey) { mutableStateOf("") }
-    var draftInitialized by remember(historyKey) { mutableStateOf(false) }
-    var draftLoadError by remember(historyKey) { mutableStateOf<String?>(null) }
-    var draftLoadAttempt by remember(historyKey) { mutableIntStateOf(0) }
-    LaunchedEffect(historyKey, draftLoadAttempt) {
-        draftInitialized = false
-        draftLoadError = null
+    val transientState = remember(historyKey) { ChatScreenTransientState() }
+    LaunchedEffect(historyKey, transientState.draftLoadAttempt) {
+        transientState.draftInitialized = false
+        transientState.draftLoadError = null
         try {
             val savedDraft = withContext(Dispatchers.IO) {
                 ChatStorageQueue.submit { loadDraft(context, project.id, agent.n) }.get()
             }
             inputText = savedDraft
-            draftInitialized = true
+            transientState.draftInitialized = true
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            draftLoadError = error.message ?: "Не удалось загрузить черновик."
-            ToastHelper.short(context, draftLoadError!!)
+            transientState.draftLoadError = error.message ?: "Не удалось загрузить черновик."
+            ToastHelper.short(context, transientState.draftLoadError!!)
         }
     }
     var selectedPhotoUri by remember(historyKey) { mutableStateOf<Uri?>(null) }
@@ -863,7 +868,7 @@ fun ChatScreen(
     var isSearching by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var showTransferDialog by remember { mutableStateOf(false) }
-    var transferInProgress by remember { mutableStateOf(false) }
+    var transientState.transferInProgress by remember { mutableStateOf(false) }
     var showPinnedPanel by remember { mutableStateOf(false) }
     var messageActionIndex by remember { mutableStateOf<Int?>(null) }
     var showClearConfirm by remember { mutableStateOf(false) }
@@ -964,7 +969,7 @@ fun ChatScreen(
             val spoken = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
             val text = spoken?.firstOrNull().orEmpty()
             if (text.isNotBlank()) {
-                if (!draftInitialized) {
+                if (!transientState.draftInitialized) {
                     ToastHelper.short(context, "Результат распознавания не применён: черновик ещё не загружен.")
                 } else {
                     inputText = (inputText + " " + text).trim()
@@ -1009,7 +1014,7 @@ fun ChatScreen(
     }
 
     fun startVoiceInput() {
-        if (!draftInitialized) {
+        if (!transientState.draftInitialized) {
             ToastHelper.short(context, "Сначала загрузите черновик.")
             return
         }
@@ -1503,22 +1508,22 @@ fun ChatScreen(
                             )
                         }
                     }
-                    if (draftLoadError != null) {
+                    if (transientState.draftLoadError != null) {
                         Text(
                             "Черновик не загружен. Повторить",
                             color = Red,
                             fontSize = 11.sp,
-                            modifier = Modifier.clickable { draftLoadAttempt++ }.padding(horizontal = 8.dp, vertical = 4.dp)
+                            modifier = Modifier.clickable { transientState.draftLoadAttempt++ }.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
                     }
                     Row(Modifier.fillMaxWidth().padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(
-                        Modifier.size(36.dp).border(1.dp, if (isListening) Red else if (draftInitialized) Gr else Tx, RoundedCornerShape(2.dp)).clickable(enabled = draftInitialized) { startVoiceInput() },
+                        Modifier.size(36.dp).border(1.dp, if (isListening) Red else if (transientState.draftInitialized) Gr else Tx, RoundedCornerShape(2.dp)).clickable(enabled = transientState.draftInitialized) { startVoiceInput() },
                         contentAlignment = Alignment.Center
                     ) { Text(if (isListening) "🔴" else "🎤", fontSize = 16.sp) }
                     Spacer(Modifier.width(6.dp))
                     Box(
-                        Modifier.size(36.dp).border(1.dp, if (draftInitialized) Gr else Tx, RoundedCornerShape(2.dp)).clickable(enabled = draftInitialized) {
+                        Modifier.size(36.dp).border(1.dp, if (transientState.draftInitialized) Gr else Tx, RoundedCornerShape(2.dp)).clickable(enabled = transientState.draftInitialized) {
                             photoPickerLauncher.launch(
                                 androidx.activity.result.PickVisualMediaRequest(
                                     ActivityResultContracts.PickVisualMedia.ImageOnly
@@ -1530,7 +1535,7 @@ fun ChatScreen(
                     Spacer(Modifier.width(6.dp))
                     TextField(
                         value = inputText,
-                        enabled = draftInitialized,
+                        enabled = transientState.draftInitialized,
                         onValueChange = {
                             inputText = it
                             enqueueDraftSave(it)
@@ -1540,7 +1545,7 @@ fun ChatScreen(
                         colors = TextFieldDefaults.colors(focusedContainerColor = Color.White, unfocusedContainerColor = Color.White, focusedTextColor = Color(0xFF202020), unfocusedTextColor = Color(0xFF202020), focusedIndicatorColor = Gr, unfocusedIndicatorColor = Line)
                     )
                     Box(
-                        Modifier.size(36.dp).border(1.dp, if (draftInitialized) Gr else Tx, RoundedCornerShape(2.dp)).clickable(enabled = draftInitialized) {
+                        Modifier.size(36.dp).border(1.dp, if (transientState.draftInitialized) Gr else Tx, RoundedCornerShape(2.dp)).clickable(enabled = transientState.draftInitialized) {
                             if (inputText.isNotBlank()) {
                                 sendMessage(inputText)
                             }
@@ -1647,9 +1652,9 @@ fun ChatScreen(
                                 color = Gr,
                                 fontSize = 14.sp,
                                 fontFamily = FontFamily.Monospace,
-                                modifier = Modifier.fillMaxWidth().clickable(enabled = !transferInProgress) {
-                                    if (transferInProgress) return@clickable
-                                    transferInProgress = true
+                                modifier = Modifier.fillMaxWidth().clickable(enabled = !transientState.transferInProgress) {
+                                    if (transientState.transferInProgress) return@clickable
+                                    transientState.transferInProgress = true
                                     val tail = messages.takeLast(5)
                                     val transferText = tail.joinToString("\n") { m ->
                                         val who = if (m.isUser) "Пользователь" else agent.n
@@ -1677,7 +1682,7 @@ fun ChatScreen(
                                         } catch (error: Exception) {
                                             ToastHelper.short(context, error.message ?: "Не удалось сохранить передачу агенту.")
                                         } finally {
-                                            transferInProgress = false
+                                            transientState.transferInProgress = false
                                         }
                                     }
                                 }.padding(vertical = 8.dp)
