@@ -1472,6 +1472,9 @@ jobs:
             exit 1
           fi
           if ! bash "$reconcile" "$initial_file" "$latest_file" "$fetch_script" "$comparator" "$repo" "$runs_fetch_script" "$runs_file" > "$runner_temp/reconciliation-result.log" 2>"$reconciliation_error"; then
+            if grep -Fq "PR inventory fetch failed on reconciliation attempt" "$reconciliation_error"; then
+              printf '%s\n' "Second PR inventory fetch or exact PR/head/base comparison failed." >> "$summary_file"
+            fi
             bash "$failure_summary_script" "$summary_file" "$reconciliation_error"
             exit 1
           fi
