@@ -129,18 +129,14 @@ internal object ChatDraftSaveQueue {
     }
 }
 
-/** Monotonic per-chat edit generations are reclaimed after screens and queued work release the key. */
+/** Strongly held per-chat edit generations stay shared across screens and queued work. */
 internal object ChatDraftRevisionRegistry {
-    private val revisions = WeakHashMap<String, AtomicLong>()
+    private val revisions = HashMap<String, AtomicLong>()
 
     @Synchronized
     fun forChat(historyKey: String): AtomicLong =
         revisions.getOrPut(historyKey) { AtomicLong(0L) }
 
-    @Synchronized
-    fun keepAlive(historyKey: String, revision: AtomicLong) {
-        revisions[historyKey] = revision
-    }
 }
 
 private class ChatScreenTransientState {
@@ -883,7 +879,6 @@ fun ChatScreen(
 
     var inputText by remember(historyKey) { mutableStateOf("") }
     val draftRevision = remember(historyKey) { ChatDraftRevisionRegistry.forChat(historyKey) }
-    ChatDraftRevisionRegistry.keepAlive(historyKey, draftRevision)
     val transientState = remember(historyKey) { ChatScreenTransientState() }
     LaunchedEffect(historyKey, transientState.draftLoadAttempt) {
         transientState.draftInitialized = false
@@ -965,7 +960,7 @@ fun ChatScreen(
     var showTransferDialog by remember { mutableStateOf(false) }
     var showPinnedPanel by remember { mutableStateOf(false) }
     var messageActionIndex by remember { mutableStateOf<Int?>(null) }
-    var showClearConfirm by remember { mutableStateOf(false) }
+    var showClearConfirm by remember(historyKey) { mutableStateOf(false) }
     var clearInProgress by remember(historyKey) { mutableStateOf(false) }
     var pinMutationGeneration by remember(historyKey) { mutableIntStateOf(0) }
     var expandedMessages by remember { mutableStateOf(setOf<Int>()) }
@@ -989,8 +984,6 @@ fun ChatScreen(
         val queuedHistoryKey = historyKey
         try {
             ChatDraftSaveQueue.enqueue(queuedHistoryKey) {
-                // Keep the weak registry key alive until this queued write completes.
-                ChatDraftRevisionRegistry.forChat(queuedHistoryKey)
                 try {
                     saveDraft(context, project.id, agent.n, value)
                 } catch (error: Exception) {
