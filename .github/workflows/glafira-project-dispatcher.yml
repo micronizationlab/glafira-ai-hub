@@ -2199,6 +2199,90 @@ jobs:
           grep -Fq 'Current identity is UNKNOWN' "$tmp/oversized-reconciliation-summary.md"
           echo "dispatcher primary REST diagnostic remains visible and bounded: PASS"
 
+          # PR inventory GraphQL 403s are retried before falling back or declaring UNKNOWN.
+          mkdir -p "$tmp/inventory-retry-bin"
+          cat > "$tmp/inventory-retry-bin/sleep" <<'SLEEP_INVENTORY_RETRY'
+          #!/usr/bin/env bash
+          printf '%s\\n' "$1" >> "$DISPATCHER_INVENTORY_SLEEP_LOG"
+          SLEEP_INVENTORY_RETRY
+          cat > "$tmp/inventory-retry-bin/gh" <<'GH_GRAPHQL_RATE_RETRY'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          [[ "$1" == "api" && "$2" == "graphql" ]] || exit 94
+          count=0
+          [[ ! -f "$DISPATCHER_INVENTORY_GRAPHQL_COUNTER" ]] || count="$(cat "$DISPATCHER_INVENTORY_GRAPHQL_COUNTER")"
+          count=$((count + 1))
+          printf '%s' "$count" > "$DISPATCHER_INVENTORY_GRAPHQL_COUNTER"
+          if [[ "$count" -eq 1 ]]; then
+            echo "gh: API rate limit exceeded for installation (HTTP 403)" >&2
+            exit 1
+          fi
+          cat "$DISPATCHER_GRAPHQL_FIXTURE"
+          GH_GRAPHQL_RATE_RETRY
+          chmod +x "$tmp/inventory-retry-bin/gh" "$tmp/inventory-retry-bin/sleep"
+          DISPATCHER_INVENTORY_GRAPHQL_COUNTER="$tmp/inventory-graphql-count" DISPATCHER_INVENTORY_SLEEP_LOG="$tmp/inventory-graphql-sleeps" DISPATCHER_GRAPHQL_FIXTURE="$tmp/graphql-complete.jsonl" PATH="$tmp/inventory-retry-bin:$PATH" \\
+            bash "$fetch_prs" micronizationlab/glafira-ai-hub > "$tmp/inventory-graphql-retry.json"
+          [[ "$(cat "$tmp/inventory-graphql-count")" -eq 2 ]]
+          [[ "$(cat "$tmp/inventory-graphql-sleeps")" == "15" ]]
+          jq -e 'length == 1 and .[0].number == 7002' "$tmp/inventory-graphql-retry.json" >/dev/null
+          echo "dispatcher retries transient GraphQL installation rate limits: PASS"
+
+          # The REST fallback uses the same bounded retry policy when GraphQL is unavailable.
+          cat > "$tmp/inventory-retry-bin/gh" <<'GH_REST_RATE_RETRY'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          if [[ "$1" == "api" && "$2" == "graphql" ]]; then
+            echo "GraphQL transport unavailable" >&2
+            exit 1
+          fi
+          [[ "$1" == "api" && "$2" == "--paginate" ]] || exit 94
+          count=0
+          [[ ! -f "$DISPATCHER_INVENTORY_REST_COUNTER" ]] || count="$(cat "$DISPATCHER_INVENTORY_REST_COUNTER")"
+          count=$((count + 1))
+          printf '%s' "$count" > "$DISPATCHER_INVENTORY_REST_COUNTER"
+          if [[ "$count" -eq 1 ]]; then
+            echo "gh: API rate limit exceeded for installation (HTTP 403)" >&2
+            exit 1
+          fi
+          jq -s '.' "$DISPATCHER_REST_FIXTURE"
+          GH_REST_RATE_RETRY
+          DISPATCHER_INVENTORY_REST_COUNTER="$tmp/inventory-rest-count" DISPATCHER_INVENTORY_SLEEP_LOG="$tmp/inventory-rest-sleeps" DISPATCHER_REST_FIXTURE="$tmp/rest-valid.json" PATH="$tmp/inventory-retry-bin:$PATH" \\
+            bash "$fetch_prs" micronizationlab/glafira-ai-hub > "$tmp/inventory-rest-retry.json" 2> "$tmp/inventory-rest-retry.err"
+          [[ "$(cat "$tmp/inventory-rest-count")" -eq 2 ]]
+          [[ "$(cat "$tmp/inventory-rest-sleeps")" == "15" ]]
+          jq -e 'length == 1 and .[0].number == 7001' "$tmp/inventory-rest-retry.json" >/dev/null
+          echo "dispatcher retries transient REST installation rate limits: PASS"
+
+          # Persistent installation throttling remains UNKNOWN; it never becomes an empty inventory.
+          cat > "$tmp/inventory-retry-bin/gh" <<'GH_PERSISTENT_RATE_LIMIT'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          if [[ "$1" == "api" && "$2" == "graphql" ]]; then
+            count=0
+            [[ ! -f "$DISPATCHER_INVENTORY_GRAPHQL_COUNTER" ]] || count="$(cat "$DISPATCHER_INVENTORY_GRAPHQL_COUNTER")"
+            printf '%s' "$((count + 1))" > "$DISPATCHER_INVENTORY_GRAPHQL_COUNTER"
+          elif [[ "$1" == "api" && "$2" == "--paginate" ]]; then
+            count=0
+            [[ ! -f "$DISPATCHER_INVENTORY_REST_COUNTER" ]] || count="$(cat "$DISPATCHER_INVENTORY_REST_COUNTER")"
+            printf '%s' "$((count + 1))" > "$DISPATCHER_INVENTORY_REST_COUNTER"
+          else
+            exit 94
+          fi
+          echo "gh: API rate limit exceeded for installation (HTTP 403)" >&2
+          exit 1
+          GH_PERSISTENT_RATE_LIMIT
+          if DISPATCHER_INVENTORY_GRAPHQL_COUNTER="$tmp/persistent-graphql-count" DISPATCHER_INVENTORY_REST_COUNTER="$tmp/persistent-rest-count" DISPATCHER_INVENTORY_SLEEP_LOG="$tmp/persistent-inventory-sleeps" PATH="$tmp/inventory-retry-bin:$PATH" \\
+            bash "$fetch_prs" micronizationlab/glafira-ai-hub > "$tmp/persistent-inventory.stdout" 2> "$tmp/persistent-inventory.stderr"; then
+            echo "persistent installation rate limiting was incorrectly accepted" >&2; exit 1
+          else
+            [[ "$?" -eq 2 ]]
+          fi
+          [[ "$(cat "$tmp/persistent-graphql-count")" -eq 4 ]]
+          [[ "$(cat "$tmp/persistent-rest-count")" -eq 4 ]]
+          grep -Fq 'API rate limit exceeded for installation' "$tmp/persistent-inventory.stderr"
+          [[ ! -s "$tmp/persistent-inventory.stdout" ]]
+          echo "dispatcher persistent inventory rate limits fail closed after bounded retries: PASS"
+
           # Malformed Actions workflow paths are rejected before projection/indexing.
           cat > "$tmp/fake-bin/gh" <<'GH_BAD_PATH'
           #!/usr/bin/env bash
