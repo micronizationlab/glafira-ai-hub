@@ -124,8 +124,14 @@ class PendingDeliveryInstrumentedTest {
         var receivedHistory: List<Msg> = emptyList()
         val appCache = ApplicationProvider.getApplicationContext<Context>().cacheDir
         val externalRecoveryMarker = File(appCache, "glafira-rollback-recovery-leftover.tmp")
-        val markerExistedBefore = externalRecoveryMarker.exists()
-        val markerBytesBefore = if (markerExistedBefore) externalRecoveryMarker.readBytes() else null
+        val markerPath = externalRecoveryMarker.toPath()
+        val markerExistedBefore = Files.exists(markerPath, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+        val markerWasSymlink = Files.isSymbolicLink(markerPath)
+        val markerBytesBefore = if (Files.isRegularFile(markerPath, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+            externalRecoveryMarker.readBytes()
+        } else {
+            null
+        }
         if (!markerExistedBefore) externalRecoveryMarker.writeBytes(byteArrayOf(0x47, 0x4c, 0x41, 0x46))
 
         try {
@@ -145,7 +151,11 @@ class PendingDeliveryInstrumentedTest {
             // Remove only the marker created by this test; preserve any pre-existing shared-cache artifact.
             if (!markerExistedBefore) check(externalRecoveryMarker.delete())
         }
-        if (markerExistedBefore) assertArrayEquals(checkNotNull(markerBytesBefore), externalRecoveryMarker.readBytes())
+        if (markerExistedBefore) {
+            assertTrue("pre-existing shared-cache marker remains present", Files.exists(markerPath, java.nio.file.LinkOption.NOFOLLOW_LINKS))
+            if (markerWasSymlink) assertTrue("pre-existing shared-cache symlink is not followed or replaced", Files.isSymbolicLink(markerPath))
+            markerBytesBefore?.let { assertArrayEquals(it, externalRecoveryMarker.readBytes()) }
+        }
 
         assertEquals("normal dispatch reaches the provider exactly once", 1, providerCalls)
         assertEquals("provider receives the pending message's persisted system prompt", expectedPrompt, receivedPrompt)
