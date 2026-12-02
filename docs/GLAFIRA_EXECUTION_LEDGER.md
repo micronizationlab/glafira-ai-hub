@@ -883,7 +883,7 @@ A subsequent independent review against head `edc6edf4692eda8de2e30db40c5faad24c
 
 | Work Item ID | Registered parent | Step / executable leaf | Owner | Scope | Status | Evidence / next action |
 |---|---|---|---|---|---|---|
-| GLAFIRA-S000-W06 | `1.7.2.1.1.1` | `1.7.2.1.1.1.1` | GLAFIRA | Dispatcher PR inventory reconciliation; bounded JSON transport, fail-closed comparison, pagination consistency, exact-head Actions evidence and bounded rate-limit recovery; issue #768 | IN_PROGRESS | Original argv-overflow/fail-closed work delivered in #795/#797. Current follow-up PR #869, branch `fix/dispatcher-api-rate-limit-retry-20261202`, base Main `6e0ff8a1648cd762bdc71d66f6c68cffdb7b0361`, latest head `566be8323c37d5dc3e33b2d54a9ce3a81181b7f1`; global single-flight, bounded Retry-After/reset handling, secondary-limit backoff and exact-head regression fixtures. Exact-head CI/review still pending for this latest head. |
+| GLAFIRA-S000-W06 | `1.7.2.1.1.1` | `1.7.2.1.1.1.1` | GLAFIRA | Dispatcher PR inventory reconciliation; bounded JSON transport, fail-closed comparison, pagination consistency and regression tests; issue #768 | IN_PROGRESS | Implementation and regression-hardening PR #797 on Main base `fa4dd61c766b57d750bc5f08a10355866a9330c6`; exact-head CI, complete job logs and independent review remain mandatory | |
 
 ### W06 lifecycle event — PROPOSED → READY
 
