@@ -119,6 +119,32 @@ class GlafiraFileMaintenanceTest {
         }
     }
 
+
+    @Test
+    fun chatStorageQueuePreservesSubmissionOrderAcrossScreenLifetimes() {
+        val firstStarted = CountDownLatch(1)
+        val releaseFirst = CountDownLatch(1)
+        val order = java.util.Collections.synchronizedList(mutableListOf<String>())
+
+        val oldScreenWrite = ChatStorageQueue.submit {
+            firstStarted.countDown()
+            check(releaseFirst.await(2, TimeUnit.SECONDS))
+            order += "old-screen"
+        }
+        assertTrue(firstStarted.await(2, TimeUnit.SECONDS))
+
+        // A reopened screen submits after the disposed screen's already-queued write.
+        val reopenedScreenWrite = ChatStorageQueue.submit {
+            order += "reopened-screen"
+        }
+
+        releaseFirst.countDown()
+        oldScreenWrite.get(2, TimeUnit.SECONDS)
+        reopenedScreenWrite.get(2, TimeUnit.SECONDS)
+
+        assertEquals(listOf("old-screen", "reopened-screen"), order.toList())
+    }
+
     @Test
     fun blockFailureStillReleasesMaintenanceLock() {
         val expected = IllegalStateException("test failure")
