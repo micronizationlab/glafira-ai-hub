@@ -405,7 +405,7 @@ jobs:
           cat > "$tmp/fake-bin/gh" <<'GH_UNFINISHED_PAGE'
           #!/usr/bin/env bash
           set -euo pipefail
-          printf '%s\\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"cursor-missing"},"nodes":[]}}}}'
+          printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"cursor-missing"},"nodes":[]}}}}'
           GH_UNFINISHED_PAGE
           chmod +x "$tmp/fake-bin/gh"
           if PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/unfinished-page.stdout" 2>"$tmp/unfinished-page.err"; then
@@ -488,8 +488,8 @@ jobs:
           cat > "$tmp/fake-bin/gh" <<'GH_MISSING_IDENTITY'
           #!/usr/bin/env bash
           set -euo pipefail
-          printf '%s\\n' 'graphql' >> "${CALL_LOG:?CALL_LOG must be set for malformed-response fixtures}"
-          printf '%s\\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":41,"title":"missing head identity","headRefName":"fixture-41","headRefOid":"","baseRefOid":"base-41","isDraft":false,"url":"https://example.test/41"}]}}}}'
+          printf '%s\n' 'graphql' >> "${CALL_LOG:?CALL_LOG must be set for malformed-response fixtures}"
+          printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":41,"title":"missing head identity","headRefName":"fixture-41","headRefOid":"","baseRefOid":"base-41","isDraft":false,"url":"https://example.test/41"}]}}}}'
           GH_MISSING_IDENTITY
           chmod +x "$tmp/fake-bin/gh"
           : > "$tmp/missing-identity.calls"
@@ -536,8 +536,7 @@ jobs:
           cat > "$tmp/fake-bin/gh" <<'GH_NUMERIC_CHECK_NAME'
           #!/usr/bin/env bash
           set -euo pipefail
-          printf '%s\\n' 'graphql'
-          printf '%s\\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":44,"title":"numeric check name","headRefName":"fixture-44","headRefOid":"head-44","baseRefOid":"base-44","isDraft":false,"url":"https://example.test/44","statusCheckRollup":{"contexts":{"nodes":[{"__typename":"CheckRun","name":17,"status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check"}]}}}]}}}}'
+          printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":44,"title":"numeric check name","headRefName":"fixture-44","headRefOid":"head-44","baseRefOid":"base-44","isDraft":false,"url":"https://example.test/44","statusCheckRollup":{"contexts":{"nodes":[{"__typename":"CheckRun","name":17,"status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check"}]}}}]}}}}'
           GH_NUMERIC_CHECK_NAME
           chmod +x "$tmp/fake-bin/gh"
           if PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/numeric-check-name.stdout" 2>"$tmp/numeric-check-name.err"; then
