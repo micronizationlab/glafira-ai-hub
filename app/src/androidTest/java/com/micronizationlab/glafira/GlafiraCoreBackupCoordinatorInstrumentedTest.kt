@@ -372,7 +372,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
 
     private fun hasAppOwnedRollbackArtifactsReadOnly(): Boolean {
         val journal = File(appContext.noBackupFilesDir, "glafira-restore-journal")
-        if (journal.exists()) return true
+        val journalQuarantine = File(appContext.noBackupFilesDir, ".cleanup-" + testRunId + "-journal")
+        if (journal.exists() || journalQuarantine.exists()) return true
         return appContext.cacheDir.listFiles { file ->
             file.name.startsWith("glafira-rollback-recovery-") && file.name.endsWith(".tmp")
         }.orEmpty().any { it.exists() }
@@ -520,21 +521,45 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     private fun rollbackJournalDirectoryPresent(journal: File): Boolean {
-        val path = journal.toPath()
+        val path = journal.toPath().toAbsolutePath().normalize()
         val exists = Files.exists(path, LinkOption.NOFOLLOW_LINKS)
         val absent = Files.notExists(path, LinkOption.NOFOLLOW_LINKS)
         if (!exists && !absent) throw IOException("Cannot determine whether the rollback journal directory exists.")
-        return exists
+        val currentNoBackup = context.noBackupFilesDir.toPath().toAbsolutePath().normalize()
+        val quarantine = if (path.parent == currentNoBackup) {
+            path.parent.resolve(".cleanup-" + testRunId + "-journal")
+        } else null
+        val quarantined = quarantine?.let { Files.exists(it, LinkOption.NOFOLLOW_LINKS) } ?: false
+        val quarantineAbsent = quarantine?.let { Files.notExists(it, LinkOption.NOFOLLOW_LINKS) } ?: true
+        if (quarantine != null && !quarantined && !quarantineAbsent) {
+            throw IOException("Cannot determine whether the quarantined rollback journal directory exists.")
+        }
+        if (exists && quarantined) {
+            throw IOException("Both canonical and quarantined rollback journal directories exist.")
+        }
+        return exists || quarantined
     }
 
     private fun rollbackJournalPathPresent(journal: File): Boolean {
-        val path = journal.toPath()
+        val path = journal.toPath().toAbsolutePath().normalize()
         val exists = Files.exists(path, LinkOption.NOFOLLOW_LINKS)
         val absent = Files.notExists(path, LinkOption.NOFOLLOW_LINKS)
         if (!exists && !absent) throw IOException("Cannot determine whether the rollback journal exists.")
+        val currentNoBackup = context.noBackupFilesDir.toPath().toAbsolutePath().normalize()
+        val quarantine = if (path.parent == currentNoBackup) {
+            path.parent.resolve(".cleanup-" + testRunId + "-journal")
+        } else null
+        val quarantined = quarantine?.let { Files.exists(it, LinkOption.NOFOLLOW_LINKS) } ?: false
+        val quarantineAbsent = quarantine?.let { Files.notExists(it, LinkOption.NOFOLLOW_LINKS) } ?: true
+        if (quarantine != null && !quarantined && !quarantineAbsent) {
+            throw IOException("Cannot determine whether the quarantined rollback journal exists.")
+        }
+        if (exists && quarantined) {
+            throw IOException("Both canonical and quarantined rollback journal paths exist.")
+        }
         // An existing empty journal is still mutable recovery state and must never be
         // treated as absent by a fixture guard.
-        return exists
+        return exists || quarantined
     }
 
     @Suppress("UNCHECKED_CAST")
