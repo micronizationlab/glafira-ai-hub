@@ -1059,6 +1059,15 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                     rootOwner.readText(Charsets.UTF_8) != "$runId\n$expected"
                 ) return@forEach
             }
+            val rollbackOwner = File(root, "no-backup/glafira-backup-instrumentation-owner")
+            val rollbackOwnerPresent = try {
+                Files.exists(rollbackOwner.toPath(), LinkOption.NOFOLLOW_LINKS)
+            } catch (_: SecurityException) {
+                true // Indeterminate ownership state is evidence to preserve.
+            }
+            if (rollbackOwnerPresent || !Files.notExists(rollbackOwner.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                return@forEach
+            }
             val journal = File(root, "no-backup/glafira-restore-journal")
             val journalPresent = try {
                 rollbackJournalDirectoryPresent(journal)
@@ -1107,6 +1116,15 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             if (!owner.isFile || Files.isSymbolicLink(owner.toPath()) ||
                 owner.readText(Charsets.UTF_8) != "$runId\n$alias"
             ) return@forEach
+            val rollbackOwner = File(root, "no-backup/glafira-backup-instrumentation-owner")
+            val rollbackOwnerPresent = try {
+                Files.exists(rollbackOwner.toPath(), LinkOption.NOFOLLOW_LINKS)
+            } catch (_: SecurityException) {
+                true // Indeterminate ownership state is evidence to preserve.
+            }
+            if (rollbackOwnerPresent || !Files.notExists(rollbackOwner.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                return@forEach
+            }
             val journalPresent = try {
                 rollbackJournalDirectoryPresent(File(root, "no-backup/glafira-restore-journal"))
             } catch (_: IOException) {
@@ -1709,6 +1727,33 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             source.delete()
             secondEncrypted.delete()
             thirdEncrypted.delete()
+        }
+    }
+
+    @Test
+    fun orphanCleanupPreservesRollbackOwnerProofAfterJournalRemoval() {
+        val staleRunId = UUID.randomUUID().toString()
+        val primaryAlias = "glafira_test_rollback_" + staleRunId.replace("-", "")
+        val root = File(appContext.cacheDir, "glafira-backup-test-$staleRunId").apply { check(mkdir()) }
+        val noBackup = File(root, "no-backup").apply { check(mkdir()) }
+        val rollbackOwner = File(noBackup, "glafira-backup-instrumentation-owner")
+        try {
+            writeFixtureRootOwnerMarker(staleRunId, root, primaryAlias)
+            registerFixtureKeyAlias(primaryAlias, staleRunId)
+            rollbackOwner.writeText(staleRunId, Charsets.UTF_8)
+
+            cleanupOwnedLeftoverRollbackFixture()
+
+            assertTrue("Rollback owner proof must preserve an otherwise orphaned fixture root", root.isDirectory)
+            assertTrue("Rollback owner proof must remain available for recovery", rollbackOwner.isFile)
+
+            assertTrue("Test can clear its synthetic owner proof", rollbackOwner.delete())
+            cleanupOwnedLeftoverRollbackFixture()
+            assertFalse("Fixture is reclaimable after rollback proof is absent", root.exists())
+        } finally {
+            rollbackOwner.delete()
+            fixtureKeyOwnerMarker(primaryAlias, staleRunId).delete()
+            if (root.exists()) deleteTreeWithoutFollowingLinks(root.toPath())
         }
     }
 
