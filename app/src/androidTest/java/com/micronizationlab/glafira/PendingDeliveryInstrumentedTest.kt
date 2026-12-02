@@ -137,10 +137,39 @@ class PendingDeliveryInstrumentedTest {
             }
         )
 
-        assertEquals("preflight failure must not resolve queue filesDir", 0, filesDirCalls)
+        assertEquals("connectivity preflight failure must not resolve queue filesDir", 0, filesDirCalls)
         assertEquals(0, claimCalls)
         assertEquals(0, providerCalls)
-        assertTrue("preflight failure must not create queue storage diagnostics", !File(files, "storage_diagnostics.log").exists())
+
+        val recoveryFailureContext = object : ContextWrapper(context) {
+            override fun getApplicationContext(): Context = this
+            override fun getNoBackupFilesDir(): File {
+                throw java.io.IOException("restore preflight failed")
+            }
+            override fun getFilesDir(): File {
+                filesDirCalls++
+                throw java.io.IOException("filesDir must remain unopened during restore preflight")
+            }
+        }
+        executePendingMessage(
+            context = recoveryFailureContext,
+            pending = pending,
+            prompt = "test",
+            networkCheckPassed = true,
+            claimPending = { _, _ ->
+                claimCalls++
+                null
+            },
+            providerCall = { _, _, _, _, _ ->
+                providerCalls++
+                AiProviderResult.Success("must-not-be-produced")
+            }
+        )
+
+        assertEquals("restore preflight failure must not resolve queue filesDir", 0, filesDirCalls)
+        assertEquals(0, claimCalls)
+        assertEquals(0, providerCalls)
+        assertTrue("preflight failures must not create queue storage diagnostics", !File(files, "storage_diagnostics.log").exists())
     }
 
     @Test
