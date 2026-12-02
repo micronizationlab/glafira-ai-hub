@@ -674,9 +674,12 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
      *
      * The lock is the coordination boundary for fixture writers: identity checks and
      * secure directory handles protect against accidental replacement and symlink
-     * traversal by cooperating fixture operations. They do not make a pathname-based
-     * rename/unlink sequence atomic against a process that deliberately ignores the
-     * fixture lock and mutates the same parent directory concurrently.
+     * traversal by cooperating fixture operations. Before moving entries, cleanup
+     * fsyncs an in-journal manifest of their original names and file keys; retries
+     * accept deterministic entry and directory quarantines only when those identities
+     * still match. They do not make a pathname-based rename/unlink sequence atomic
+     * against a process that deliberately ignores the fixture lock and mutates the
+     * same parent directory concurrently.
      */
     private fun deleteOwnedRollbackJournalWithoutFollowingLinks(
         journal: File,
