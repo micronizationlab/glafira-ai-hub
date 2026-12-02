@@ -1119,6 +1119,23 @@ jobs:
           long_latest="$tmp/$long_basename"
           long_result="$(FETCH_CALL_LOG="$tmp/fetch-calls.log" bash "$reconcile" "$tmp/large-prs.json" "$long_latest" "$tmp/fetch-same-prs.sh" "$comparator" "$tmp/large-prs.json")"
           [[ "$long_result" == "UNCHANGED" && -f "$long_latest" ]]
+          # A destination with a near-PATH_MAX parent is valid even though adding
+          # a staging suffix to that parent would make the staging path too long.
+          deep_dir="$tmp/deep"
+          mkdir -p "$deep_dir"
+          while (( ${#deep_dir} < 4070 )); do
+            remaining=$((4070 - ${#deep_dir} - 1))
+            component_length=$((remaining > 200 ? 200 : remaining))
+            printf -v component '%*s' "$component_length" ''
+            component="${component// /x}"
+            deep_dir="$deep_dir/$component"
+            mkdir -- "$deep_dir"
+          done
+          [[ ${#deep_dir} -eq 4070 ]]
+          deep_latest="$deep_dir/x"
+          [[ ${#deep_latest} -eq 4072 ]]
+          deep_result="$(FETCH_CALL_LOG="$tmp/fetch-calls.log" bash "$reconcile" "$tmp/large-prs.json" "$deep_latest" "$tmp/fetch-same-prs.sh" "$comparator" "$tmp/large-prs.json")"
+          [[ "$deep_result" == "UNCHANGED" && -f "$deep_latest" ]]
           if bash "$reconcile" "$tmp/large-prs.json" "$tmp/reconcile-fetch-failed.json" "$tmp/fetch-failed-prs.sh" "$comparator" "$tmp/large-prs.json" 2>"$tmp/second-fetch-error.log"; then
             echo "second PR inventory fetch failure was incorrectly accepted" >&2; exit 1
           else
