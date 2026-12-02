@@ -569,32 +569,35 @@ jobs:
                   or ((.data.repository.pullRequests.nodes | length) > 0
                     and (.data.repository.pullRequests.pageInfo.endCursor | type) == "string"
                     and .data.repository.pullRequests.pageInfo.endCursor != "")))
-              and length == 1
-              and (.[0].data.repository.pullRequests.pageInfo.hasNextPage == false)
               and (
-                [.[0].data.repository.pullRequests.nodes[].number] as $numbers
+                [.[].data.repository.pullRequests.nodes[].number] as $numbers
                 | ($numbers | length) == ($numbers | unique | length)
               )
             ' >/dev/null 2>"$diagnostic_file"
           }
-          if pages="$(gh_api_with_rate_limit_retry "$graphql_stderr" --graphql graphql -f query="$query")"; then
+          if pages="$(gh_api_with_rate_limit_retry "$graphql_stderr" --graphql graphql -f query="$query")" && [[ -n "$pages" ]]; then
             if valid_graphql_pages "$rest_validation_stderr" <<< "$pages"; then
-              if jq -s '[
-                .[].data.repository.pullRequests.nodes[] |
-                {
-                  number, title, headRefName, headRefOid, baseRefName, baseRefOid, isDraft, url,
-                  statusCheckRollup: []
-                }
-              ]' <<< "$pages" > "$projection_file" 2>"$graphql_stderr"; then
-                cat "$projection_file"
-                exit 0
-              else
-                projection_status=$?
-                projection_diagnostic="$(redact_diagnostic "$graphql_stderr" 512)"
-                [[ -n "$projection_diagnostic" ]] || projection_diagnostic="GraphQL projection diagnostic unavailable."
-                echo "UNKNOWN: GraphQL response projection failed (jq exit $projection_status); REST offset fallback is disabled. $projection_diagnostic" >&2
-                exit 1
+              if jq -s -e 'length == 1 and .[0].data.repository.pullRequests.pageInfo.hasNextPage == false' <<< "$pages" >/dev/null 2>&1; then
+                if jq -s '[
+                  .[].data.repository.pullRequests.nodes[] |
+                  {
+                    number, title, headRefName, headRefOid, baseRefName, baseRefOid, isDraft, url,
+                    statusCheckRollup: []
+                  }
+                ]' <<< "$pages" > "$projection_file" 2>"$graphql_stderr"; then
+                  cat "$projection_file"
+                  exit 0
+                else
+                  projection_status=$?
+                  projection_diagnostic="$(redact_diagnostic "$graphql_stderr" 512)"
+                  [[ -n "$projection_diagnostic" ]] || projection_diagnostic="GraphQL projection diagnostic unavailable."
+                  echo "UNKNOWN: GraphQL response projection failed (jq exit $projection_status); REST offset fallback is disabled. $projection_diagnostic" >&2
+                  exit 1
+                fi
               fi
+              # A structurally valid but unfinished GraphQL page is incomplete, not malformed.
+              # Fall back to the bounded, schema-validated REST inventory below.
+              echo "WARN: GraphQL PR inventory is incomplete; using validated REST fallback." >&2
             else
               validation_status=$?
               validation_diagnostic="$(redact_diagnostic "$rest_validation_stderr" 512)"
