@@ -575,11 +575,7 @@ jobs:
             case "$validation_status" in
               0) return 0 ;;
               1) return 1 ;; # Valid jq execution, schema predicate evaluated false.
-              *)
-                # jq parser exit codes differ by release; identify malformed input by
-                # its parser diagnostic, not by assuming one version-specific status.
-                if grep -Fq 'parse error:' "$diagnostic_file"; then return 1; fi
-                return 2 ;; # jq execution/compile/runtime failure; never hide it with REST fallback.
+              *) return 2 ;; # Parse/compile/runtime failures are UNKNOWN; never hide them with REST fallback.
             esac
           }
           if pages="$(gh_api_with_rate_limit_retry "$graphql_stderr" --graphql graphql -f query="$query")" && [[ -n "$pages" ]]; then
@@ -2143,7 +2139,7 @@ jobs:
             echo "validation diagnostic leaked a fine-grained credential" >&2; exit 1
           fi
 
-          # Invalid JSON must be classified by jq's parser diagnostic, not a version-specific exit code.
+# Invalid JSON parser failures must remain UNKNOWN; jq exit codes vary by release.
           cat > "$tmp/fake-bin/gh" <<'GH_INVALID_JSON'
           #!/usr/bin/env bash
           set -euo pipefail
@@ -2152,16 +2148,17 @@ jobs:
           GH_INVALID_JSON
           chmod +x "$tmp/fake-bin/gh"
           : > "$tmp/invalid-json.calls"
-          if CALL_LOG="$tmp/invalid-json.calls" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/invalid-json.stdout" 2>"$tmp/invalid-json.err"; then
-            echo "invalid GraphQL JSON was incorrectly accepted" >&2; exit 1
-          else
-            [[ "$?" -eq 2 ]]
-          fi
-          [[ ! -s "$tmp/invalid-json.stdout" ]]
-          [[ "$(wc -l < "$tmp/invalid-json.calls")" -eq 2 ]]
-          grep -Fxq "graphql" "$tmp/invalid-json.calls"
-          grep -Fq "malformed pages or records" "$tmp/invalid-json.err"
+           if CALL_LOG="$tmp/invalid-json.calls" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/invalid-json.stdout" 2>"$tmp/invalid-json.err"; then
+             echo "invalid GraphQL JSON was incorrectly accepted" >&2; exit 1
+           else
+             [[ "$?" -eq 1 ]]
+           fi
+           [[ ! -s "$tmp/invalid-json.stdout" ]]
+           [[ "$(wc -l < "$tmp/invalid-json.calls")" -eq 1 ]]
+           grep -Fxq "graphql" "$tmp/invalid-json.calls"
+           grep -Fq "UNKNOWN: GraphQL validator execution failed" "$tmp/invalid-json.err"
 
+           # A failed tail must not erase the original UNKNOWN state or command exit status.
           # A failed tail must not erase the original UNKNOWN state or command exit status.
           mkdir -p "$tmp/failing-head-bin"
           cat > "$tmp/failing-head-bin/head" <<'HEAD'
