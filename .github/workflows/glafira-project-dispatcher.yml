@@ -195,7 +195,7 @@ jobs:
               : > "$error_file"
               if response="$(gh api "$@" 2>"$error_file")"; then
                 if [[ "$graphql" == "true" ]] && jq -e 'any(.errors[]?; ((.message // "") | test("rate limit"; "i")) or ((.type // "") | test("RATE_LIMITED"; "i")))' <<< "$response" >/dev/null 2>&1; then
-                  printf '%s\\n' "GraphQL API rate limit exceeded" > "$error_file"
+                  printf '%s\n' "GraphQL API rate limit exceeded" > "$error_file"
                   status=1
                 else
                   printf '%s' "$response"
@@ -2220,7 +2220,7 @@ jobs:
           cat "$DISPATCHER_GRAPHQL_FIXTURE"
           GH_GRAPHQL_RATE_RETRY
           chmod +x "$tmp/inventory-retry-bin/gh" "$tmp/inventory-retry-bin/sleep"
-          DISPATCHER_INVENTORY_GRAPHQL_COUNTER="$tmp/inventory-graphql-count" DISPATCHER_INVENTORY_SLEEP_LOG="$tmp/inventory-graphql-sleeps" DISPATCHER_GRAPHQL_FIXTURE="$tmp/graphql-complete.jsonl" PATH="$tmp/inventory-retry-bin:$PATH" \\
+          DISPATCHER_INVENTORY_GRAPHQL_COUNTER="$tmp/inventory-graphql-count" DISPATCHER_INVENTORY_SLEEP_LOG="$tmp/inventory-graphql-sleeps" DISPATCHER_GRAPHQL_FIXTURE="$tmp/graphql-complete.jsonl" PATH="$tmp/inventory-retry-bin:$PATH" \
             bash "$fetch_prs" micronizationlab/glafira-ai-hub > "$tmp/inventory-graphql-retry.json"
           [[ "$(cat "$tmp/inventory-graphql-count")" -eq 2 ]]
           [[ "$(cat "$tmp/inventory-graphql-sleeps")" == "15" ]]
@@ -2246,7 +2246,7 @@ jobs:
           fi
           jq -s '.' "$DISPATCHER_REST_FIXTURE"
           GH_REST_RATE_RETRY
-          DISPATCHER_INVENTORY_REST_COUNTER="$tmp/inventory-rest-count" DISPATCHER_INVENTORY_SLEEP_LOG="$tmp/inventory-rest-sleeps" DISPATCHER_REST_FIXTURE="$tmp/rest-valid.json" PATH="$tmp/inventory-retry-bin:$PATH" \\
+          DISPATCHER_INVENTORY_REST_COUNTER="$tmp/inventory-rest-count" DISPATCHER_INVENTORY_SLEEP_LOG="$tmp/inventory-rest-sleeps" DISPATCHER_REST_FIXTURE="$tmp/rest-valid.json" PATH="$tmp/inventory-retry-bin:$PATH" \
             bash "$fetch_prs" micronizationlab/glafira-ai-hub > "$tmp/inventory-rest-retry.json" 2> "$tmp/inventory-rest-retry.err"
           [[ "$(cat "$tmp/inventory-rest-count")" -eq 2 ]]
           [[ "$(cat "$tmp/inventory-rest-sleeps")" == "15" ]]
@@ -2271,7 +2271,7 @@ jobs:
           echo "gh: API rate limit exceeded for installation (HTTP 403)" >&2
           exit 1
           GH_PERSISTENT_RATE_LIMIT
-          if DISPATCHER_INVENTORY_GRAPHQL_COUNTER="$tmp/persistent-graphql-count" DISPATCHER_INVENTORY_REST_COUNTER="$tmp/persistent-rest-count" DISPATCHER_INVENTORY_SLEEP_LOG="$tmp/persistent-inventory-sleeps" PATH="$tmp/inventory-retry-bin:$PATH" \\
+          if DISPATCHER_INVENTORY_GRAPHQL_COUNTER="$tmp/persistent-graphql-count" DISPATCHER_INVENTORY_REST_COUNTER="$tmp/persistent-rest-count" DISPATCHER_INVENTORY_SLEEP_LOG="$tmp/persistent-inventory-sleeps" PATH="$tmp/inventory-retry-bin:$PATH" \
             bash "$fetch_prs" micronizationlab/glafira-ai-hub > "$tmp/persistent-inventory.stdout" 2> "$tmp/persistent-inventory.stderr"; then
             echo "persistent installation rate limiting was incorrectly accepted" >&2; exit 1
           else
