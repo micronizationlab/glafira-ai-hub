@@ -712,6 +712,31 @@ jobs:
             echo "untrusted Markdown title was not escaped" >&2; exit 1
           fi
 
+          # A jq execution failure while probing Actions history must abort rendering,
+          # not silently replace the workflow-path index with an empty object.
+          real_jq="$(command -v jq)"
+          mkdir -p "$tmp/failing-history-jq"
+          cat > "$tmp/failing-history-jq/jq" <<'JQ_HISTORY'
+          #!/usr/bin/env bash
+          count="$(cat "$JQ_COUNT_FILE")"
+          count=$((count + 1))
+          printf '%s\n' "$count" > "$JQ_COUNT_FILE"
+          if [[ "$count" -eq 3 ]]; then
+            echo "injected workflow history jq execution failure" >&2
+            exit 42
+          fi
+          exec "$REAL_JQ" "$@"
+          JQ_HISTORY
+          chmod +x "$tmp/failing-history-jq/jq"
+          printf '0\n' > "$tmp/history-jq-count"
+          if history_probe_output="$(REAL_JQ="$real_jq" JQ_COUNT_FILE="$tmp/history-jq-count" PATH="$tmp/failing-history-jq:$PATH" bash "$renderer" "$tmp/prs.json" "$tmp/runs.json" 2>"$tmp/history-jq.err")"; then
+            echo "renderer accepted a jq failure while indexing Actions history" >&2; exit 1
+          else
+            [[ "$?" -eq 2 ]]
+          fi
+          [[ -z "$history_probe_output" ]]
+          grep -Fq "cannot validate Actions history for workflow path indexing (jq exit 42)" "$tmp/history-jq.err"
+
           mkdir -p "$tmp/fake-bin"
           # An incomplete cursor chain is rejected before a partial PR inventory is emitted.
           cat > "$tmp/fake-bin/gh" <<'GH'
@@ -1130,12 +1155,12 @@ jobs:
           JQ_RECORD
           chmod +x "$tmp/recording-jq/jq"
           : > "$tmp/stdin-guard-jq.calls"
-          if printf '%s\\n' '[]' | JQ_CALL_LOG="$tmp/stdin-guard-jq.calls" PATH="$tmp/recording-jq:$PATH" bash "$comparator" - "$tmp/large-prs.json"; then
+          if printf '%s\n' '[]' | JQ_CALL_LOG="$tmp/stdin-guard-jq.calls" PATH="$tmp/recording-jq:$PATH" bash "$comparator" - "$tmp/large-prs.json"; then
             echo "previous stdin marker passed the valid-stdin guard" >&2; exit 1
           else
             [[ "$?" -eq 2 ]]
           fi
-          if printf '%s\\n' '[]' | JQ_CALL_LOG="$tmp/stdin-guard-jq.calls" PATH="$tmp/recording-jq:$PATH" bash "$comparator" "$tmp/large-prs.json" -; then
+          if printf '%s\n' '[]' | JQ_CALL_LOG="$tmp/stdin-guard-jq.calls" PATH="$tmp/recording-jq:$PATH" bash "$comparator" "$tmp/large-prs.json" -; then
             echo "latest stdin marker passed the valid-stdin guard" >&2; exit 1
           else
             [[ "$?" -eq 2 ]]
