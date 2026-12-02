@@ -138,10 +138,11 @@ jobs:
             exit 2
           fi
           # Read the staged PR rows completely; a late read error must not look like EOF.
-          set +e
-          cat "$prs_rows_copy_file" > "$prs_rows_file"
-          pr_read_status=$?
-          set -e
+          if cat "$prs_rows_copy_file" > "$prs_rows_file"; then
+            pr_read_status=0
+          else
+            pr_read_status=$?
+          fi
           if [[ "$pr_read_status" -ne 0 ]]; then
             echo "pull request rows could not be read or formatted completely; refusing partial rendering (exit $pr_read_status)" >&2
             exit 2
