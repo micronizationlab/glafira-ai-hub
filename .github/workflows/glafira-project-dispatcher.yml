@@ -587,8 +587,8 @@ jobs:
               | if (
                   ([$previous[].number] | unique | length) != ($previous | length)
                   or ([$current[].number] | unique | length) != ($current | length)
-                  or any($previous[]; (.number | type) != "number" or .number < 1 or .number != (.number | floor) or (.headRefOid | type) != "string" or .headRefOid == "" or (.baseRefOid | type) != "string" or .baseRefOid == "")
-                  or any($current[]; (.number | type) != "number" or .number < 1 or .number != (.number | floor) or (.headRefOid | type) != "string" or .headRefOid == "" or (.baseRefOid | type) != "string" or .baseRefOid == "")
+                  or any($previous[]; (.number | type) != "number" or .number < 1 or .number != (.number | floor) or (.headRefOid | type) != "string" or .headRefOid == "" or (.baseRefOid | type) != "string" or .baseRefOid == "" or (.isDraft | type) != "boolean")
+                  or any($current[]; (.number | type) != "number" or .number < 1 or .number != (.number | floor) or (.headRefOid | type) != "string" or .headRefOid == "" or (.baseRefOid | type) != "string" or .baseRefOid == "" or (.isDraft | type) != "boolean")
                 ) then
                   error("PR inventory contains duplicate numbers or incomplete identity")
                 else
@@ -599,6 +599,7 @@ jobs:
                       $new != null
                       and $new.headRefOid == $old.headRefOid
                       and $new.baseRefOid == $old.baseRefOid
+                      and $new.isDraft == $old.isDraft
                     )
                 end
             end
@@ -628,7 +629,7 @@ jobs:
           runs_fetched_identity=""
           fetch_error="$(mktemp)"
           inventory_identity() {
-            jq -c '[.[] | {number, headRefOid, baseRefOid}] | sort_by(.number)' "$1"
+            jq -c '[.[] | {number, headRefOid, baseRefOid, isDraft}] | sort_by(.number)' "$1"
           }
           fetch_runs_for_snapshot() {
             local snapshot="$1"
@@ -1143,7 +1144,7 @@ jobs:
           GH_RETRY_AFTER
           cat > "$tmp/fake-bin/sleep" <<'SLEEP_RETRY_AFTER'
           #!/usr/bin/env bash
-          printf '%s\n' "$1" >> "$DISPATCHER_RETRY_AFTER_SLEEP_LOG"
+          printf '%s\n' "$1" >> "${DISPATCHER_RETRY_AFTER_SLEEP_LOG:-$DISPATCHER_RATE_LIMIT_SLEEP_LOG}"
           SLEEP_RETRY_AFTER
           chmod +x "$tmp/fake-bin/gh" "$tmp/fake-bin/sleep"
           DISPATCHER_RETRY_AFTER_COUNTER="$tmp/retry-after-count" DISPATCHER_RETRY_AFTER_SLEEP_LOG="$tmp/retry-after-sleeps" PATH="$tmp/fake-bin:$PATH" \
@@ -1214,6 +1215,25 @@ jobs:
           grep -Fq "API rate limit exceeded" "$tmp/persistent-rate-limit-error.log"
           [[ ! -s "$tmp/persistent-rate-limit-runs.json" ]]
           echo "dispatcher persistent Actions API rate limit remains fail-closed: PASS"
+
+          # Draft -> Ready with unchanged head/base must refresh Actions evidence.
+          jq -n '[{number:6001,title:"same ref draft",headRefName:"feature/draft-ready",headRefOid:"same-head",baseRefName:"main",baseRefOid:"same-base",isDraft:true,url:"https://example.test/6001",statusCheckRollup:[]}]' > "$tmp/draft-ready-initial.json"
+          jq '.[0].isDraft = false' "$tmp/draft-ready-initial.json" > "$tmp/draft-ready-ready.json"
+          printf '[]\n' > "$tmp/draft-ready-empty-runs.json"
+          jq -n '[{headSha:"same-head",workflowName:"GLAFIRA CI",status:"completed",conclusion:"success",createdAt:"2026-12-02T00:00:00Z",url:"https://example.test/run/draft-ready",pullRequests:[{number:6001,base:{sha:"same-base"}}]}]' > "$tmp/draft-ready-runs.json"
+          jq -c . "$tmp/draft-ready-initial.json" > "$tmp/draft-ready-sequence.jsonl"
+          jq -c . "$tmp/draft-ready-ready.json" >> "$tmp/draft-ready-sequence.jsonl"
+          jq -c . "$tmp/draft-ready-ready.json" >> "$tmp/draft-ready-sequence.jsonl"
+          printf '%s\n' "$tmp/draft-ready-empty-runs.json" "$tmp/draft-ready-runs.json" > "$tmp/draft-ready-runs-sequence.txt"
+          : > "$tmp/draft-ready-runs.calls"
+          : > "$tmp/draft-ready.events"
+          draft_ready_result="$(RUNNER_TEMP="$RUNNER_TEMP" DISPATCHER_SEQUENCE_FILE="$tmp/draft-ready-sequence.jsonl" DISPATCHER_CALLS_FILE="$tmp/draft-ready.calls" DISPATCHER_RUNS_FIXTURE_SEQUENCE="$tmp/draft-ready-runs-sequence.txt" DISPATCHER_RUNS_FIXTURE_CALLS="$tmp/draft-ready-runs.calls" DISPATCHER_EVENT_FILE="$tmp/draft-ready.events" bash "$RUNNER_TEMP/reconcile-and-report.sh" "$tmp/draft-ready-initial.json" "$tmp/draft-ready.latest.json" "$tmp/fetch-sequence.sh" "$comparator" unused "$tmp/draft-ready.summary.md" "$tmp/fetch-runs-fixture.sh" "$tmp/draft-ready-runs.json")"
+          [[ "$draft_ready_result" == "CHANGED" ]]
+          [[ "$(cat "$tmp/draft-ready.calls")" -eq 3 ]]
+          [[ "$(cat "$tmp/draft-ready-runs.calls")" -eq 2 ]]
+          jq -e 'length == 1 and .[0].headSha == "same-head" and any(.[0].pullRequests[]; .number == 6001 and .base.sha == "same-base")' "$tmp/draft-ready-runs.json" >/dev/null
+          echo "dispatcher refreshes exact Actions evidence on Draft-to-Ready with unchanged head/base: PASS"
+
           # The API's 1,000-result cap must never be mistaken for complete history.
           printf '%s\n' '[{"number":999,"headRefOid":"head-overflow","baseRefOid":"base-overflow"}]' > "$tmp/overflow-prs.json"
           cat > "$tmp/fake-bin/gh" <<'GH'
