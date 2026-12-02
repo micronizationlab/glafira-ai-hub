@@ -223,29 +223,54 @@ class GlafiraFileMaintenanceTest {
     }
 
     @Test
-    fun chatDraftSaveQueueCoalescesPendingEditsToTheLatestValue() {
+    fun chatDraftSaveQueueCoalescesOnlyAdjacentQueuedEdits() {
         val firstStarted = CountDownLatch(1)
         val releaseFirst = CountDownLatch(1)
         val latestSaved = CountDownLatch(1)
         val saved = java.util.Collections.synchronizedList(mutableListOf<String>())
         val key = "draft-coalesce-${System.nanoTime()}"
 
-        ChatDraftSaveQueue.enqueue(key) {
+        val blocker = ChatStorageQueue.submit {
             firstStarted.countDown()
             check(releaseFirst.await(2, TimeUnit.SECONDS))
-            saved += "first"
         }
         assertTrue(firstStarted.await(2, TimeUnit.SECONDS))
 
-        ChatDraftSaveQueue.enqueue(key) { saved += "intermediate" }
-        ChatDraftSaveQueue.enqueue(key) {
+        ChatStorageQueue.submitDraft(key) { saved += "intermediate" }
+        ChatStorageQueue.submitDraft(key) {
             saved += "latest"
             latestSaved.countDown()
         }
 
         releaseFirst.countDown()
+        blocker.get(2, TimeUnit.SECONDS)
         assertTrue(latestSaved.await(2, TimeUnit.SECONDS))
-        assertEquals(listOf("first", "latest"), saved.toList())
+        assertEquals(listOf("latest"), saved.toList())
+    }
+
+    @Test
+    fun chatDraftSavesDoNotCrossAnInterveningReadBarrier() {
+        val firstStarted = CountDownLatch(1)
+        val releaseFirst = CountDownLatch(1)
+        val completed = CountDownLatch(3)
+        val events = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val key = "draft-barrier-${System.nanoTime()}"
+
+        val blocker = ChatStorageQueue.submit {
+            firstStarted.countDown()
+            check(releaseFirst.await(2, TimeUnit.SECONDS))
+        }
+        assertTrue(firstStarted.await(2, TimeUnit.SECONDS))
+
+        ChatStorageQueue.submitDraft(key) { events += "before-read"; completed.countDown() }
+        val read = ChatStorageQueue.submit { events += "read"; completed.countDown() }
+        ChatStorageQueue.submitDraft(key) { events += "after-read"; completed.countDown() }
+
+        releaseFirst.countDown()
+        blocker.get(2, TimeUnit.SECONDS)
+        read.get(2, TimeUnit.SECONDS)
+        assertTrue(completed.await(2, TimeUnit.SECONDS))
+        assertEquals(listOf("before-read", "read", "after-read"), events.toList())
     }
 
     @Test
