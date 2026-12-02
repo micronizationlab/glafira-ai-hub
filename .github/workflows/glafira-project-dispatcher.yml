@@ -230,7 +230,7 @@ jobs:
             exit 2
           }
           if [[ ! "$final_rendered_bytes" =~ ^[0-9]+$ || "$final_rendered_bytes" -ne "$expected_rendered_bytes" ]]; then
-            echo "rendered PR rows were shortened before publication; refusing partial rendering" >&2
+            echo "rendered PR rows were shortened during staging; refusing partial rendering" >&2
             exit 2
           fi
           cat "$final_readback_file"
