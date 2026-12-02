@@ -363,7 +363,9 @@ jobs:
           prs_file="$2"
           tmp="$(mktemp)"
           fetch_error="$tmp.fetch-error"
-          trap 'rm -f "$tmp" "$fetch_error" "$tmp.api-request-error" "$tmp.coverage-error" "$tmp.missing-prs" "$tmp.missing-groups"' EXIT
+          retry_budget_file="$tmp.api-retry-budget"
+          printf '0' > "$retry_budget_file"
+          trap 'rm -f "$tmp" "$fetch_error" "$tmp.api-request-error" "$tmp.api-retry-budget" "$tmp.coverage-error" "$tmp.missing-prs" "$tmp.missing-groups"' EXIT
           : > "$tmp"
           project_runs() {
             jq -c '.workflow_runs[]?
@@ -429,16 +431,21 @@ jobs:
                 )
             ' >/dev/null
           }
+          # One file-backed budget is shared across every global and targeted page request.
+          retry_budget_file="$tmp.api-retry-budget"
+          printf '0' > "$retry_budget_file"
           # Installation-level API quotas are shared by concurrent GLAFIRA workflows.
-          # Retry only explicit rate-limit responses; permission/validation failures
-          # remain immediate failures. Exhaustion still fails closed as UNKNOWN.
+          # Classify from HTTP status/headers and full diagnostics; the clipped excerpt
+          # is used only for logs. Exhaustion still fails closed as UNKNOWN.
           gh_api_with_rate_limit_retry() {
             local attempt=1 max_attempts=4 delay_seconds=15 max_wait_seconds=120
-            local status=0 response diagnostic retry_after retry_after_decimal remaining reset_epoch wait_seconds now total_wait_seconds=0
+            local status=0 response diagnostic retry_after retry_after_decimal remaining remaining_decimal reset_epoch reset_decimal reset_value wait_seconds now total_wait_seconds http_status rate_limit_response
             local request_error="$tmp.api-request-error"
+            total_wait_seconds="$(cat "$retry_budget_file")"
             while (( attempt <= max_attempts )); do
               : > "$request_error"
               if response="$(gh api "$@" --include 2>"$request_error")"; then
+                http_status="$(awk 'NR == 1 { gsub(/\r/, "", $2); print $2; exit }' <<< "$response")"
                 # --include prepends HTTP headers. Strip them before strict JSON validation.
                 if [[ "$response" == HTTP/* ]]; then
                   response="$(awk 'BEGIN { body = 0 } body { print } /^\r?$/ { body = 1 }' <<< "$response")"
@@ -448,41 +455,64 @@ jobs:
               else
                 status=$?
               fi
+              http_status="$(awk 'NR == 1 { gsub(/\r/, "", $2); print $2; exit }' <<< "$response")"
+              retry_after="$(awk 'tolower($1) == "retry-after:" { gsub(/\r/, "", $2); print $2; exit }' <<< "$response")"
+              remaining="$(awk 'tolower($1) == "x-ratelimit-remaining:" { gsub(/\r/, "", $2); print $2; exit }' <<< "$response")"
+              reset_epoch="$(awk 'tolower($1) == "x-ratelimit-reset:" { gsub(/\r/, "", $2); print $2; exit }' <<< "$response")"
               diagnostic="$(head -c 1200 "$request_error" 2>/dev/null | tr '\n' ' ' || true)"
-              if [[ "$diagnostic" =~ [Rr]ate[[:space:]]limit[[:space:]]exceeded|secondary[[:space:]]rate[[:space:]]limit|HTTP[[:space:]]429 ]] &&
-                 (( attempt < max_attempts )); then
-                retry_after="$(awk 'BEGIN { IGNORECASE = 1 } tolower($1) == "retry-after:" { gsub(/\r/, "", $2); print $2; exit }' <<< "$response")"
-                remaining="$(awk 'BEGIN { IGNORECASE = 1 } tolower($1) == "x-ratelimit-remaining:" { gsub(/\r/, "", $2); print $2; exit }' <<< "$response")"
-                reset_epoch="$(awk 'BEGIN { IGNORECASE = 1 } tolower($1) == "x-ratelimit-reset:" { gsub(/\r/, "", $2); print $2; exit }' <<< "$response")"
+              rate_limit_response=false
+              if [[ "$http_status" == "429" ]]; then
+                rate_limit_response=true
+              elif grep -Eiq 'rate limit exceeded|secondary[[:space:]]rate[[:space:]]limit' "$request_error" || grep -Eiq 'rate limit exceeded|secondary[[:space:]]rate[[:space:]]limit' <<< "$response"; then
+                rate_limit_response=true
+              elif [[ "$http_status" == "403" && ( "$remaining" == "0" || -n "$retry_after" ) ]]; then
+                rate_limit_response=true
+              fi
+              if [[ "$rate_limit_response" == "true" ]] && (( attempt < max_attempts )); then
+                remaining_decimal="$(sed 's/^0*//' <<< "$remaining")"
+                [[ -n "$remaining_decimal" ]] || remaining_decimal=0
                 if [[ "$retry_after" =~ ^[0-9]+$ ]]; then
                   # Bash treats leading-zero literals as octal; normalize Retry-After
                   # before arithmetic and cap oversized values without overflowing.
                   retry_after_decimal="$(sed 's/^0*//' <<< "$retry_after")"
                   [[ -n "$retry_after_decimal" ]] || retry_after_decimal=0
-                  if (( ${#retry_after_decimal} > 3 )); then
+                  if (( \${#retry_after_decimal} > 3 )); then
                     wait_seconds=$((max_wait_seconds + 1))
                   else
                     wait_seconds=$((10#$retry_after_decimal))
                   fi
-                elif [[ "$remaining" =~ ^[0-9]+$ ]] && (( 10#$remaining > 0 )); then
+                elif [[ "$remaining_decimal" =~ ^[0-9]+$ ]] && [[ "$remaining_decimal" != "0" ]]; then
                   # Secondary abuse limits may keep primary quota remaining and omit Retry-After.
                   # Wait one minute before retrying rather than sleeping until the primary reset.
                   wait_seconds=60
-                elif [[ "$reset_epoch" =~ ^[0-9]+$ ]]; then
+                elif [[ -n "$reset_epoch" ]]; then
+                  reset_decimal="$(sed 's/^0*//' <<< "$reset_epoch")"
+                  [[ -n "$reset_decimal" ]] || reset_decimal=0
+                  if [[ ! "$reset_epoch" =~ ^[0-9]+$ ]] || (( \${#reset_decimal} > 10 )); then
+                    echo "ERROR: malformed or out-of-range X-RateLimit-Reset header; refusing a one-second retry." >&2
+                    [[ -z "$diagnostic" ]] || echo "$diagnostic" >&2
+                    return "$status"
+                  fi
                   now="$(date +%s)"
-                  wait_seconds=$((10#$reset_epoch - now + 1))
-                  (( wait_seconds < 1 )) && wait_seconds=1
+                  reset_value=$((10#$reset_decimal))
+                  if (( reset_value <= now )); then
+                    echo "ERROR: stale or out-of-range X-RateLimit-Reset header; refusing a one-second retry." >&2
+                    [[ -z "$diagnostic" ]] || echo "$diagnostic" >&2
+                    return "$status"
+                  fi
+                  wait_seconds=$((reset_value - now + 1))
                 else
                   wait_seconds="$delay_seconds"
                 fi
                 (( wait_seconds < 1 )) && wait_seconds=1
                 if (( wait_seconds > max_wait_seconds - total_wait_seconds )); then
-                  echo "GitHub Actions API rate-limit retry would exceed the cumulative ${max_wait_seconds}s retry budget after ${total_wait_seconds}s." >&2
+                  echo "GitHub Actions API rate-limit retry would exceed the cumulative \${max_wait_seconds}s retry budget after \${total_wait_seconds}s." >&2
                   [[ -z "$diagnostic" ]] || echo "$diagnostic" >&2
                   return "$status"
                 fi
                 total_wait_seconds=$((total_wait_seconds + wait_seconds))
-                echo "WARN: GitHub Actions API rate limit; retry $((attempt + 1))/$max_attempts after ${wait_seconds}s (total wait ${total_wait_seconds}s/${max_wait_seconds}s)." >&2
+                printf '%s' "$total_wait_seconds" > "$retry_budget_file"
+                echo "WARN: GitHub Actions API rate limit; retry $((attempt + 1))/$max_attempts after \${wait_seconds}s (total wait \${total_wait_seconds}s/\${max_wait_seconds}s)." >&2
                 sleep "$wait_seconds"
                 delay_seconds=$((delay_seconds * 2))
                 attempt=$((attempt + 1))
