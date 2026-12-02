@@ -671,6 +671,11 @@ fun ChatScreen(
 ) {
     val context = LocalContext.current
     val historyKey = "${project.id}_${agent.n}"
+    val draftIoDispatcher = remember { Executors.newSingleThreadExecutor().asCoroutineDispatcher() }
+    DisposableEffect(draftIoDispatcher) {
+        onDispose { draftIoDispatcher.close() }
+    }
+
     var inputText by remember(historyKey) { mutableStateOf("") }
     var draftInitialized by remember(historyKey) { mutableStateOf(false) }
     LaunchedEffect(historyKey) {
@@ -749,11 +754,6 @@ fun ChatScreen(
     var showDeleteProjectDialog by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    val draftIoDispatcher = remember { Executors.newSingleThreadExecutor().asCoroutineDispatcher() }
-    DisposableEffect(draftIoDispatcher) {
-        onDispose { draftIoDispatcher.close() }
-    }
-
     LaunchedEffect(Unit) {
         TtsHelper.init(context)
     }
