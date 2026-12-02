@@ -1549,6 +1549,118 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
+    fun cleanupQuarantinesAReplacementEntryInsteadOfDeletingIt() {
+        val directory = Files.createTempDirectory(appContext.cacheDir.toPath(), "rollback-entry-race-$testRunId")
+        val entry = directory.resolve("restore.pending")
+        val target = directory.resolve("replacement-target")
+        try {
+            Files.write(entry, "validated-original".toByteArray(Charsets.UTF_8))
+            val expectedKey = Files.readAttributes(
+                entry, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS
+            ).fileKey() ?: throw IOException("Test filesystem did not expose entry identity.")
+            Files.write(target, "replacement-target-must-survive".toByteArray(Charsets.UTF_8))
+            Files.delete(entry)
+            Files.createSymbolicLink(entry, target.fileName)
+
+            val failure = openSecureDirectory(directory).use { secure ->
+                assertThrows(IOException::class.java) {
+                    removeValidatedJournalEntry(secure, entry.fileName, expectedKey, testRunId)
+                }
+            }
+            assertTrue(failure.message.orEmpty().contains("quarantined replacement was preserved"))
+            assertEquals("replacement-target-must-survive", String(Files.readAllBytes(target), Charsets.UTF_8))
+            val quarantined = Files.newDirectoryStream(directory).use { stream ->
+                stream.toList().filter { it.fileName.toString().startsWith(".cleanup-$testRunId-") }
+            }
+            assertEquals(1, quarantined.size)
+            assertTrue(Files.isSymbolicLink(quarantined.single()))
+        } finally {
+            deleteTreeWithoutFollowingLinks(directory)
+        }
+    }
+
+    @Test
+    fun directoryFsyncDescriptorMustMatchTheOriginallyCapturedInode() {
+        val validated = Files.createTempDirectory(appContext.cacheDir.toPath(), "rollback-fsync-validated-$testRunId")
+        val replacement = Files.createTempDirectory(appContext.cacheDir.toPath(), "rollback-fsync-replacement-$testRunId")
+        val expectedKey = Files.readAttributes(
+            validated, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS
+        ).fileKey() ?: throw IOException("Test filesystem did not expose directory identity.")
+        val expectedStat = Os.lstat(validated.toString())
+        val descriptor = Os.open(
+            replacement.toString(),
+            OsConstants.O_RDONLY or OsConstants.O_DIRECTORY or OsConstants.O_NOFOLLOW,
+            0
+        )
+        try {
+            val failure = assertThrows(IOException::class.java) {
+                checkDirectoryDescriptorIdentity(
+                    validated, descriptor, expectedKey, expectedStat.st_dev, expectedStat.st_ino
+                )
+            }
+            assertTrue(failure.message.orEmpty().contains("originally validated directory inode"))
+        } finally {
+            Os.close(descriptor)
+            deleteTreeWithoutFollowingLinks(validated)
+            deleteTreeWithoutFollowingLinks(replacement)
+        }
+    }
+
+    @Test
+    fun emptyRollbackJournalIsStillExistingRecoveryState() {
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
+        assertFalse(journal.exists())
+        assertTrue(journal.mkdir())
+        try {
+            assertTrue(rollbackJournalDirectoryPresent(journal))
+            assertTrue(rollbackJournalPathPresent(journal))
+        } finally {
+            assertTrue(journal.delete())
+        }
+    }
+
+    @Test
+    fun cleanupCanRetryAfterTheJournalOwnerMarkerWasRemovedButSyncFailed() = runBlocking {
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
+        val source = File(context.cacheDir, "rollback-retry-source-$testRunId").apply { writeText("source") }
+        val encrypted = File(context.cacheDir, "rollback-retry-encrypted-$testRunId")
+        var injected = false
+        try {
+            val failure = assertThrows(IOException::class.java) {
+                runBlocking {
+                    withOwnedRollbackKey(
+                        afterRetryMarkerRemoval = {
+                            if (!injected) {
+                                injected = true
+                                throw IOException("injected final journal sync failure")
+                            }
+                        }
+                    ) {
+                        assertTrue(journal.mkdir())
+                        writeTestJournalOwnerMarker(journal, testRunId)
+                        File(journal, "restore.pending").writeText("owned-journal")
+                        rollbackCipher.encrypt(source, encrypted)
+                    }
+                }
+            }
+            assertTrue(injected)
+            assertTrue(failure.message.orEmpty().contains("injected final journal sync failure"))
+            assertTrue("Empty journal remains as the retry target", journal.isDirectory)
+            assertFalse("In-journal marker was removed before the injected sync failure", File(journal, "test-owner").exists())
+            assertFalse("Rollback key cleanup completed before marker finalization", rollbackKeyExists())
+            assertTrue("External owner record remains until directory removal is durable", rollbackOwnerMarker().isFile)
+
+            withOwnedRollbackKey { }
+
+            assertFalse("Retry removes the empty journal directory", journal.exists())
+            assertFalse("External owner proof is cleared only after durable removal", rollbackOwnerMarker().exists())
+        } finally {
+            source.delete()
+            encrypted.delete()
+        }
+    }
+
+    @Test
     fun orphanCleanupReclaimsSecondaryKeysUsingPrimaryRootOwnerRecord() {
         val staleRunId = UUID.randomUUID().toString()
         val primaryAlias = "glafira_test_rollback_" + staleRunId.replace("-", "")
