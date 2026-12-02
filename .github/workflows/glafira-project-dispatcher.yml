@@ -502,9 +502,18 @@ jobs:
               }
             }
           }'
-          graphql_stderr="$(mktemp)"
+          diagnostic_dir="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
+          graphql_stderr="$diagnostic_dir/glafira-open-prs-graphql-error.log"
+          if ! : > "$graphql_stderr"; then
+            echo "cannot open GraphQL transport diagnostic log; request was not started" >&2
+            exit 1
+          fi
           rest_stderr="$(mktemp)"
-          rest_validation_stderr="$(mktemp)"
+          rest_validation_stderr="$diagnostic_dir/glafira-open-prs-graphql-validation-error.log"
+          if ! : > "$rest_validation_stderr"; then
+            echo "cannot open GraphQL validation diagnostic log; response cannot be validated" >&2
+            exit 1
+          fi
           projection_file="$(mktemp)"
           trap 'rm -f "$graphql_stderr" "$rest_stderr" "$rest_validation_stderr" "$projection_file"' EXIT
           gh_api_with_rate_limit_retry() {
