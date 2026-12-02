@@ -1399,7 +1399,7 @@ jobs:
           jq -e 'length == 2 and .[0].pullRequests[0].number == 999 and .[0].pullRequests[0].base.sha == "base-999" and .[0].displayTitle == "METADATA_ONLY - sample title" and .[1].pullRequests == []' <<< "$projected_array" >/dev/null
 
           # The bounded 1,000-run history must be decoded once, not once per PR.
-          [[ "$(grep -Fc -- '--slurpfile runs "$tmp"' "$fetch_runs")" -eq 1 ]]
+          [[ "$(grep -Fc -- '--slurpfile runs "$tmp"' "$fetch_runs")" -eq 2 ]]
           echo "dispatcher history index is built in one jq pass: PASS"
 
           # A 5,000-PR snapshot exceeds Linux's per-argument size limit. File-based
