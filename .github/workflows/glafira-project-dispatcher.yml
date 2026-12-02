@@ -462,7 +462,7 @@ jobs:
               fi
             fi
           done
-              check_query='query($headOid: GitObjectID!, $cursor: String) { repository(owner: "micronizationlab", name: "glafira-ai-hub") { object(oid: $headOid) { ... on Commit { oid statusCheckRollup { contexts(first: 100, after: $cursor) { pageInfo { hasNextPage endCursor } nodes { __typename ... on CheckRun { id databaseId name status conclusion detailsUrl } ... on StatusContext { context state targetUrl } } } } } } } }'
+              check_query='query($headOid: GitObjectID!, $cursor: String) { repository(owner: "micronizationlab", name: "glafira-ai-hub") { object(oid: $headOid) { ... on Commit { oid statusCheckRollup { contexts(first: 100, after: $cursor) { totalCount pageInfo { hasNextPage endCursor } nodes { __typename ... on CheckRun { id databaseId name status conclusion detailsUrl } ... on StatusContext { context state targetUrl } } } } } } } }'
               normalized_prs_file="$(mktemp "$RUNNER_TEMP/glafira-normalized-prs.XXXXXX")"
               : > "$normalized_prs_file"
               processed_pr_rows=0
@@ -475,6 +475,8 @@ jobs:
                 has_next="true"
                 cursor=""
                 first_check_page="true"
+                expected_check_total=""
+                collected_check_count=0
                 seen_check_cursors_file="$(mktemp "$RUNNER_TEMP/glafira-seen-check-cursors.XXXXXX")"
                 check_page_file="$(mktemp "$RUNNER_TEMP/glafira-check-page.XXXXXX")"
                 echo '{}' > "$seen_check_cursors_file"
@@ -543,8 +545,12 @@ jobs:
                     and (.data.repository.object | has("statusCheckRollup"))
                     and (if $first_page then true else .data.repository.object.statusCheckRollup != null end)
                     and ( .data.repository.object.statusCheckRollup == null or (
-                      ( .data.repository.object.statusCheckRollup.contexts.nodes | type) == "array"
+                      ( .data.repository.object.statusCheckRollup.contexts.totalCount | type) == "number"
+                                          and ( .data.repository.object.statusCheckRollup.contexts.totalCount >= 0)
+                                          and ( .data.repository.object.statusCheckRollup.contexts.totalCount == ( .data.repository.object.statusCheckRollup.contexts.totalCount | floor))
+                                          and ( .data.repository.object.statusCheckRollup.contexts.nodes | type) == "array"
                                           and ( .data.repository.object.statusCheckRollup.contexts.nodes | length) <= 100
+                                          and ( .data.repository.object.statusCheckRollup.contexts.totalCount >= ( .data.repository.object.statusCheckRollup.contexts.nodes | length))
                                           and (if $first_page then true else ( .data.repository.object.statusCheckRollup.contexts.nodes | length) > 0 end)
                                           and all( .data.repository.object.statusCheckRollup.contexts.nodes[];
                                             type == "object"
@@ -583,6 +589,23 @@ jobs:
                     echo "UNKNOWN: nested status-check page rejected for PR #$number; jq exit $jq_status. GraphQL: $response_safe; validator: $validation_safe" >&2
                     exit 1
                   fi
+                  page_check_total="$(jq -r ' .data.repository.object.statusCheckRollup.contexts.totalCount // 0' <<< "$check_page")"
+                  page_check_count="$(jq -r '(.data.repository.object.statusCheckRollup.contexts.nodes // []) | length' <<< "$check_page")"
+                  if [[ ! "$page_check_total" =~ ^[0-9]+$ || ! "$page_check_count" =~ ^[0-9]+$ ]]; then
+                    echo "UNKNOWN: status-check totalCount or page count is invalid for PR #$number." >&2
+                    exit 1
+                  fi
+                  if [[ -z "$expected_check_total" ]]; then
+                    expected_check_total="$page_check_total"
+                  elif [[ "$page_check_total" -ne "$expected_check_total" ]]; then
+                    echo "UNKNOWN: status-check totalCount changed during pagination for PR #$number." >&2
+                    exit 1
+                  fi
+                  collected_check_count=$((collected_check_count + page_check_count))
+                  if (( collected_check_count > expected_check_total )); then
+                    echo "UNKNOWN: status-check pages exceed the reported totalCount for PR #$number." >&2
+                    exit 1
+                  fi
                   jq -c ' .data.repository.object.statusCheckRollup.contexts.nodes[]?' <<< "$check_page" >> "$contexts_file"
                   has_next="$(jq -r ' .data.repository.object.statusCheckRollup.contexts.pageInfo.hasNextPage // false' <<< "$check_page")"
                   cursor="$(jq -r ' .data.repository.object.statusCheckRollup.contexts.pageInfo.endCursor // empty' <<< "$check_page")"
@@ -594,6 +617,10 @@ jobs:
                     fi
                   fi
                 done
+                if [[ "$collected_check_count" -ne "$expected_check_total" ]]; then
+                  echo "UNKNOWN: status-check pagination ended after $collected_check_count of $expected_check_total reported contexts for PR #$number." >&2
+                  exit 1
+                fi
                 rm -f -- "$seen_check_cursors_file" "$check_page_file"
                 seen_check_cursors_file=""
                 check_page_file=""
@@ -1042,10 +1069,10 @@ jobs:
               done
               case "$requested_head" in
                 h1)
-                  printf '%s\n' '{"data":{"repository":{"object":{"oid":"h1","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"__typename":"CheckRun","id":"check-node-101","databaseId":101,"name":"Android CI","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check"}]}}}}}}'
+                  printf '%s\n' '{"data":{"repository":{"object":{"oid":"h1","statusCheckRollup":{"contexts":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"__typename":"CheckRun","id":"check-node-101","databaseId":101,"name":"Android CI","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check"}]}}}}}}'
                   ;;
                 h2)
-                  printf '%s\n' '{"data":{"repository":{"object":{"oid":"h2","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"__typename":"CheckRun","id":"check-node-202","databaseId":202,"name":"Windows CI","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/windows-check"}]}}}}}}'
+                  printf '%s\n' '{"data":{"repository":{"object":{"oid":"h2","statusCheckRollup":{"contexts":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"__typename":"CheckRun","id":"check-node-202","databaseId":202,"name":"Windows CI","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/windows-check"}]}}}}}}'
                   ;;
                 *) echo "missing or unexpected exact headOid argument: $requested_head" >&2; exit 25 ;;
               esac
@@ -1117,10 +1144,10 @@ jobs:
               [[ "$*" == *" oid "* && "$*" == *" id "* && "$*" == *"databaseId"* ]] || { echo "check fixture omitted SHA or stable check identity" >&2; exit 24; }
               [[ "$*" != *'$expectedHead'* && "$*" != *'expectedHead='* ]] || { echo "check fixture passed an unused expected-head variable" >&2; exit 24; }
               if [[ "$*" == *"cursor=checks-cursor-one"* ]]; then
-                printf '%s\n' '{"data":{"repository":{"object":{"oid":"hm","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false,"endCursor":"checks-end"},"nodes":[{"__typename":"CheckRun","id":"check-node-202","databaseId":202,"name":"Second check","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check-two"}]}}}}}}'
+                printf '%s\n' '{"data":{"repository":{"object":{"oid":"hm","statusCheckRollup":{"contexts":{"totalCount":2,"pageInfo":{"hasNextPage":false,"endCursor":"checks-end"},"nodes":[{"__typename":"CheckRun","id":"check-node-202","databaseId":202,"name":"Second check","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check-two"}]}}}}}}'
               else
                 [[ "$*" != *"cursor="* ]] || { echo "unexpected first-page cursor" >&2; exit 24; }
-                printf '%s\n' '{"data":{"repository":{"object":{"oid":"hm","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":true,"endCursor":"checks-cursor-one"},"nodes":[{"__typename":"CheckRun","id":"check-node-201","databaseId":201,"name":"First check","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check-one"}]}}}}}}'
+                printf '%s\n' '{"data":{"repository":{"object":{"oid":"hm","statusCheckRollup":{"contexts":{"totalCount":2,"pageInfo":{"hasNextPage":true,"endCursor":"checks-cursor-one"},"nodes":[{"__typename":"CheckRun","id":"check-node-201","databaseId":201,"name":"First check","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check-one"}]}}}}}}'
               fi
               exit 0
             fi
@@ -1142,7 +1169,7 @@ jobs:
           set -euo pipefail
           if [[ "$1" == "api" && "$2" == "graphql" ]]; then
             if [[ "$*" == *"object(oid:"* ]]; then
-              printf '%s\n' '{"data":{"repository":{"object":{"oid":"tuple-head","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"__typename":"StatusContext","context":"a:b","state":"SUCCESS","targetUrl":"c"},{"__typename":"StatusContext","context":"a","state":"SUCCESS","targetUrl":"b:c"}]}}}}}}'
+              printf '%s\n' '{"data":{"repository":{"object":{"oid":"tuple-head","statusCheckRollup":{"contexts":{"totalCount":2,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"__typename":"StatusContext","context":"a:b","state":"SUCCESS","targetUrl":"c"},{"__typename":"StatusContext","context":"a","state":"SUCCESS","targetUrl":"b:c"}]}}}}}}'
             else
               printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":12,"state":"OPEN","title":"tuple identities","headRefName":"tuple","headRefOid":"tuple-head","baseRefOid":"tuple-base","isDraft":false,"url":"https://example.test/12"}]}}}}'
             fi
@@ -1196,9 +1223,9 @@ jobs:
           echo request >> "$CALL_LOG"
           if [[ "$*" == *"object(oid:"* ]]; then
             if [[ "$*" == *"cursor=checks-cursor-one"* ]]; then
-              printf '%s\n' '{"data":{"repository":{"object":{"oid":"empty-check-head","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false,"endCursor":"checks-end"},"nodes":[]}}}}}}'
+              printf '%s\n' '{"data":{"repository":{"object":{"oid":"empty-check-head","statusCheckRollup":{"contexts":{"totalCount":0,"pageInfo":{"hasNextPage":false,"endCursor":"checks-end"},"nodes":[]}}}}}}'
             else
-              printf '%s\n' '{"data":{"repository":{"object":{"oid":"empty-check-head","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":true,"endCursor":"checks-cursor-one"},"nodes":[{"__typename":"CheckRun","id":"check-node-1","databaseId":1,"name":"first","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":""}]}}}}}}'
+              printf '%s\n' '{"data":{"repository":{"object":{"oid":"empty-check-head","statusCheckRollup":{"contexts":{"totalCount":2,"pageInfo":{"hasNextPage":true,"endCursor":"checks-cursor-one"},"nodes":[{"__typename":"CheckRun","id":"check-node-1","databaseId":1,"name":"first","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":""}]}}}}}}'
             fi
           else
             printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":"prs-end"},"nodes":[{"number":42,"state":"OPEN","title":"empty check continuation","headRefName":"a","headRefOid":"empty-check-head","baseRefOid":"b42","isDraft":false,"url":"https://example.test/42"}]}}}}'
@@ -1223,7 +1250,7 @@ jobs:
           if [[ "$1" == "api" && "$2" == "graphql" ]]; then
             if [[ "$*" == *"object(oid:"* ]]; then
               echo check-page >> "$CALL_LOG"
-              printf '%s\n' '{"data":{"repository":{"object":{"oid":"hx","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":true,"endCursor":"check-cursor"},"nodes":[]}}}}}}'
+              printf '%s\n' '{"data":{"repository":{"object":{"oid":"hx","statusCheckRollup":{"contexts":{"totalCount":1,"pageInfo":{"hasNextPage":true,"endCursor":"check-cursor"},"nodes":[]}}}}}}'
             else
               printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":9,"state":"OPEN","title":"truncated checks","headRefName":"x","headRefOid":"hx","baseRefOid":"bx","isDraft":false,"url":"https://example.test/9"}]}}}}'
             fi
@@ -1247,7 +1274,7 @@ jobs:
           set -euo pipefail
           if [[ "$1" == "api" && "$2" == "graphql" ]]; then
             if [[ "$*" == *"object(oid:"* ]]; then
-              jq -n '{data:{repository:{object:{oid:"over-checks",statusCheckRollup:{contexts:{pageInfo:{hasNextPage:false,endCursor:null},nodes:[range(0;101) as $i | {__typename:"CheckRun",id:("check-node-"+($i|tostring)),databaseId:($i+1),name:("check-"+($i|tostring)),status:"COMPLETED",conclusion:"SUCCESS",detailsUrl:""}]}}}}}}'
+              jq -n '{data:{repository:{object:{oid:"over-checks",statusCheckRollup:{contexts:{totalCount:101,pageInfo:{hasNextPage:false,endCursor:null},nodes:[range(0;101) as $i | {__typename:"CheckRun",id:("check-node-"+($i|tostring)),databaseId:($i+1),name:("check-"+($i|tostring)),status:"COMPLETED",conclusion:"SUCCESS",detailsUrl:""}]}}}}}}'
             else
               printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":101,"state":"OPEN","title":"oversized checks","headRefName":"checks","headRefOid":"over-checks","baseRefOid":"over-base","isDraft":false,"url":"https://example.test/101"}]}}}}'
             fi
@@ -1293,12 +1320,12 @@ jobs:
           # Exact combined budget: do not request another status-check page after the budget is exhausted.
           jq -cn '{data:{repository:{pullRequests:{pageInfo:{hasNextPage:false,endCursor:null},nodes:[{number:71,state:"OPEN",title:"check budget",headRefName:"budget",headRefOid:"check-budget-head",baseRefOid:"check-budget-base",isDraft:false,url:"https://example.test/71"}]}}}}' > "$tmp/check-budget-pr.json"
           check_budget_pr_bytes="$(wc -c < "$tmp/check-budget-pr.json" | tr -d '[:space:]')"
-          jq -cn '{data:{repository:{object:{oid:"check-budget-head",statusCheckRollup:{contexts:{pageInfo:{hasNextPage:true,endCursor:"checks-cursor-one"},nodes:[{__typename:"CheckRun",databaseId:1,name:"budget-check",status:"COMPLETED",conclusion:"SUCCESS",detailsUrl:""}]}}}}},padding:""}' > "$tmp/check-budget-empty.json"
+          jq -cn '{data:{repository:{object:{oid:"check-budget-head",statusCheckRollup:{contexts:{totalCount:2,pageInfo:{hasNextPage:true,endCursor:"checks-cursor-one"},nodes:[{__typename:"CheckRun",databaseId:1,name:"budget-check",status:"COMPLETED",conclusion:"SUCCESS",detailsUrl:""}]}}}}},padding:""}' > "$tmp/check-budget-empty.json"
           check_budget_base="$(wc -c < "$tmp/check-budget-empty.json" | tr -d '[:space:]')"
           check_budget_padding=$((1024 - check_budget_pr_bytes - check_budget_base))
           (( check_budget_padding > 0 ))
           head -c "$check_budget_padding" /dev/zero | tr '\0' x > "$tmp/check-budget-padding"
-          jq -cn --rawfile padding "$tmp/check-budget-padding" '{data:{repository:{object:{oid:"check-budget-head",statusCheckRollup:{contexts:{pageInfo:{hasNextPage:true,endCursor:"checks-cursor-one"},nodes:[{__typename:"CheckRun",databaseId:1,name:"budget-check",status:"COMPLETED",conclusion:"SUCCESS",detailsUrl:""}]}}}}},padding:$padding}' > "$tmp/check-budget-page.json"
+          jq -cn --rawfile padding "$tmp/check-budget-padding" '{data:{repository:{object:{oid:"check-budget-head",statusCheckRollup:{contexts:{totalCount:2,pageInfo:{hasNextPage:true,endCursor:"checks-cursor-one"},nodes:[{__typename:"CheckRun",databaseId:1,name:"budget-check",status:"COMPLETED",conclusion:"SUCCESS",detailsUrl:""}]}}}}},padding:$padding}' > "$tmp/check-budget-page.json"
           [[ "$(($(wc -c < "$tmp/check-budget-pr.json") + $(wc -c < "$tmp/check-budget-page.json")))" -eq 1024 ]]
           cat > "$tmp/fake-bin/gh" <<'GH_CHECK_BUDGET'
           #!/usr/bin/env bash
@@ -1350,7 +1377,7 @@ jobs:
           set -euo pipefail
           cursor="$(printf 'é%.0s' {1..3000})"
           if [[ "$*" == *"object(oid:"* ]]; then
-            printf '{"data":{"repository":{"object":{"oid":"status-cursor-head","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":true,"endCursor":"%s"},"nodes":[{"__typename":"CheckRun","id":"check-node-1","databaseId":1,"name":"check","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":""}]}}}}}}\n' "$cursor"
+            printf '{"data":{"repository":{"object":{"oid":"status-cursor-head","statusCheckRollup":{"contexts":{"totalCount":2,"pageInfo":{"hasNextPage":true,"endCursor":"%s"},"nodes":[{"__typename":"CheckRun","id":"check-node-1","databaseId":1,"name":"check","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":""}]}}}}}}\n' "$cursor"
           else
             printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":103,"state":"OPEN","title":"oversized check cursor","headRefName":"check-cursor","headRefOid":"status-cursor-head","baseRefOid":"check-base","isDraft":false,"url":"https://example.test/103"}]}}}}'
           fi
