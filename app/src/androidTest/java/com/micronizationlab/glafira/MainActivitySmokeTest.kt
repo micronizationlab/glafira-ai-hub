@@ -758,6 +758,33 @@ class MainActivitySmokeTest {
     }
 
     @Test
+    fun backupTreeSnapshotIsRetainedWhenItsTempCannotBeRemoved() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val preferences = context.getSharedPreferences(GlafiraBackupWorker.BACKUP_PREFS, Context.MODE_PRIVATE)
+        val original = preferences.getString(GlafiraBackupWorker.KEY_TREE_URI, null)
+        val snapshot = File(context.noBackupFilesDir, "android-ui-smoke-backup-tree.snapshot")
+        val temporary = File(snapshot.path + ".tmp")
+        try {
+            persistBackupTreePreferenceSnapshot(context, "content://example.test/tree/recovery")
+            check(preferences.edit().putString(GlafiraBackupWorker.KEY_TREE_URI, "must-survive").commit())
+            check(temporary.mkdir())
+            assertThrows(IOException::class.java) {
+                recoverInterruptedBackupTreePreference(context)
+            }
+            assertEquals("must-survive", preferences.getString(GlafiraBackupWorker.KEY_TREE_URI, null))
+            assertTrue("Published snapshot remains available when temp cleanup fails", snapshot.isFile)
+            assertTrue("Unsafe temp directory is not removed", temporary.isDirectory)
+        } finally {
+            if (temporary.exists()) temporary.deleteRecursively()
+            val editor = preferences.edit()
+            if (original == null) editor.remove(GlafiraBackupWorker.KEY_TREE_URI)
+            else editor.putString(GlafiraBackupWorker.KEY_TREE_URI, original)
+            check(editor.commit())
+            clearBackupTreePreferenceSnapshot(context)
+        }
+    }
+
+    @Test
     fun biometricReplayIgnoresUnusedLegacyValueWhenBothRecordsSayAbsent() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val preferences = context.getSharedPreferences("glafira_prefs", Context.MODE_PRIVATE)
@@ -785,6 +812,33 @@ class MainActivitySmokeTest {
             else editor.remove("biometric_enabled")
             check(editor.commit())
             check(legacy.edit().clear().commit())
+            clearBiometricPreferenceSnapshot(context)
+        }
+    }
+
+    @Test
+    fun biometricSnapshotIsRetainedWhenItsTempCannotBeRemoved() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val preferences = context.getSharedPreferences("glafira_prefs", Context.MODE_PRIVATE)
+        val snapshot = File(context.noBackupFilesDir, "android-ui-smoke-biometric.snapshot")
+        val temporary = File(snapshot.path + ".tmp")
+        val originalPresent = preferences.contains("biometric_enabled")
+        val originalValue = preferences.getBoolean("biometric_enabled", false)
+        try {
+            check(preferences.edit().putBoolean("biometric_enabled", true).commit())
+            check(temporary.mkdir())
+            assertThrows(IOException::class.java) {
+                recoverInterruptedBiometricPreference(context)
+            }
+            assertTrue(preferences.getBoolean("biometric_enabled", false))
+            assertTrue("Published biometric snapshot remains available", snapshot.isFile)
+            assertTrue("Unsafe temp directory is not removed", temporary.isDirectory)
+        } finally {
+            if (temporary.exists()) temporary.deleteRecursively()
+            val editor = preferences.edit()
+            if (originalPresent) editor.putBoolean("biometric_enabled", originalValue)
+            else editor.remove("biometric_enabled")
+            check(editor.commit())
             clearBiometricPreferenceSnapshot(context)
         }
     }
