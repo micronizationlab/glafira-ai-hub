@@ -55,7 +55,17 @@ jobs:
             echo "cannot allocate verified pull request rows copy" >&2
             exit 2
           }
-          trap 'rm -f -- "$prs_rows_file" "$prs_rows_copy_file"' EXIT
+          rendered_rows_file="$(mktemp "$RUNNER_TEMP/dispatcher-rendered-rows.XXXXXX")" || {
+            rm -f -- "$prs_rows_file" "$prs_rows_copy_file"
+            echo "cannot allocate rendered rows file" >&2
+            exit 2
+          }
+          processed_rows_file="$(mktemp "$RUNNER_TEMP/dispatcher-processed-rows.XXXXXX")" || {
+            rm -f -- "$prs_rows_file" "$prs_rows_copy_file" "$rendered_rows_file"
+            echo "cannot allocate processed row count file" >&2
+            exit 2
+          }
+          trap 'rm -f -- "$prs_rows_file" "$prs_rows_copy_file" "$rendered_rows_file" "$processed_rows_file"' EXIT
           if ! jq -c '.[]' <<< "$prs" > "$prs_rows_file"; then
             echo "pull request inventory iterator failed; refusing partial rendering" >&2
             exit 2
@@ -65,15 +75,12 @@ jobs:
             echo "pull request inventory staged rows could not be read completely" >&2
             exit 2
           fi
-          if ! mapfile -t prs_rows < "$prs_rows_copy_file"; then
-            echo "pull request inventory staged rows copy could not be read completely" >&2
-            exit 2
-          fi
-          if [[ "${#prs_rows[@]}" -ne "$expected_rows" ]]; then
-            echo "pull request inventory row count changed during staging; refusing partial rendering" >&2
-            exit 2
-          fi
-          for pr in "${prs_rows[@]}"; do
+          # cat is the checked reader for the actual rendering input. pipefail makes
+          # a late read error fail the whole render rather than looking like EOF.
+          if ! cat "$prs_rows_copy_file" | {
+            processed_rows=0
+          while IFS= read -r pr; do
+            processed_rows=$((processed_rows + 1))
             number="$(jq -r '.number' <<< "$pr")"
             # PR titles and branch names are contributor-controlled: strip Markdown syntax.
             title="$(jq -r '.title // "" | gsub("https?://[^ )]+"; "") | gsub("[|]"; "/") | gsub("[^[:alnum:] _.,:;!?-]"; " ")' <<< "$pr")"
@@ -104,7 +111,23 @@ jobs:
             short_sha="$(cut -c1-12 <<< "$sha")"
             echo "| [#$number]($url) $title | <code>$branch</code> | <code>$short_sha</code> | $ci | $draft |"
           done
-          rm -f "$prs_rows_file"
+            printf '%s\n' "$processed_rows" > "$processed_rows_file"
+          } > "$rendered_rows_file"; then
+            echo "pull request rows could not be read completely; refusing partial rendering" >&2
+            exit 2
+          fi
+          actual_rows="$(cat "$processed_rows_file")" || {
+            echo "processed row count could not be read" >&2
+            exit 2
+          }
+          if [[ ! "$actual_rows" =~ ^[0-9]+$ || "$actual_rows" -ne "$expected_rows" ]]; then
+            echo "pull request inventory row count changed during staging; refusing partial rendering" >&2
+            exit 2
+          fi
+          if ! cat "$rendered_rows_file"; then
+            echo "rendered PR rows could not be read completely" >&2
+            exit 2
+          fi
           SCRIPT
 
           cat > "$RUNNER_TEMP/fetch-open-prs.sh" <<'FETCH'
