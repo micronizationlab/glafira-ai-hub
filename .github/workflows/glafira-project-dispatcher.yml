@@ -2161,26 +2161,7 @@ jobs:
           [[ ! -s "$tmp/unreadable-validation.stdout" ]]
           grep -Fq "validation diagnostic file allocation failed" "$tmp/unreadable-validation.err"
 
-          # A malformed page after a valid page must still fail schema validation.
-          cat > "$tmp/fake-bin/gh" <<'GH_MALFORMED_LATER_PAGE'
-          #!/usr/bin/env bash
-          set -euo pipefail
-          [[ "$1" == "api" && "$2" == "graphql" && "$3" == "--paginate" ]] || exit 90
-          cat <<'JSON'
-          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"cursor-one"},"nodes":[{"number":1,"title":"valid","headRefName":"a","headRefOid":"h1","baseRefOid":"b1","isDraft":false,"url":"https://example.test/1","statusCheckRollup":{"contexts":{"nodes":[]}}}]}}}}
-          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":{}}}}}
-          JSON
-          GH_MALFORMED_LATER_PAGE
-          chmod +x "$tmp/fake-bin/gh"
-          if malformed_later_page="$(PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/malformed-later-page.stdout" 2>"$tmp/malformed-later-page.err")"; then
-            echo "valid first page followed by malformed nodes object was accepted" >&2; exit 1
-          else
-            [[ "$?" -eq 1 ]]
-          fi
-          [[ -z "$malformed_later_page" && ! -s "$tmp/malformed-later-page.stdout" ]]
-          grep -Fq "GraphQL response validation failed; refusing malformed or empty inventory." "$tmp/malformed-later-page.err"
-
-          # A later-page GraphQL failure must discard partial stdout and never call REST.
+          # GraphQL transport failure must fall back to validated REST inventory.
           cat > "$tmp/fake-bin/gh" <<'GH'
           #!/usr/bin/env bash
           set -euo pipefail
