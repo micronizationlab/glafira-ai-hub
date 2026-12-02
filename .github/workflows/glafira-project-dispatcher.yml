@@ -241,6 +241,12 @@ jobs:
             echo "rendered PR row byte count is invalid" >&2
             exit 2
           fi
+          if [[ -n "${GLAFIRA_RENDERED_EXPECTED_BYTES_FILE:-}" ]]; then
+            printf '%s\n' "$expected_rendered_bytes" > "$GLAFIRA_RENDERED_EXPECTED_BYTES_FILE" || {
+              echo "expected rendered PR byte count could not be published" >&2
+              exit 2
+            }
+          fi
           if cat "$rendered_rows_file" > "$rendered_readback_file"; then
             :
           else
