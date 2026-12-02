@@ -102,11 +102,11 @@ jobs:
             exit 2
           }
           trap 'rm -f -- "$prs_rows_file" "$prs_rows_copy_file" "$rendered_rows_file" "$processed_rows_file" "$rendered_bytes_file" "$rendered_readback_file"' EXIT
-          if ! jq -c '.[]' <<< "$prs" > "$prs_rows_file"; then
+          if ! jq -c '.[]' "$prs_file" > "$prs_rows_file"; then
             echo "pull request inventory iterator failed; refusing partial rendering" >&2
             exit 2
           fi
-          expected_rows="$(jq 'length' <<< "$prs")"
+          expected_rows="$(jq 'length' "$prs_file")"
           expected_pr_row_bytes="$(wc -c < "$prs_rows_file" | tr -d '[:space:]')" || {
             echo "pull request inventory source byte count could not be read" >&2
             exit 2
@@ -138,15 +138,15 @@ jobs:
           workflow_paths_file="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/glafira-workflow-paths.XXXXXX")" || { rm -f "$rows_file"; echo "cannot create workflow path index workspace" >&2; exit 2; }
           workflow_paths_error_file="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/glafira-workflow-paths-error.XXXXXX")" || { rm -f "$rows_file" "$workflow_paths_file"; echo "cannot create workflow path diagnostic workspace" >&2; exit 2; }
           trap 'rm -f "$rows_file" "$workflow_paths_file" "$workflow_paths_error_file"' EXIT
-          if ! jq -c '.[]' <<< "$prs" > "$rows_file"; then
+          if ! jq -c '.[]' "$prs_file" > "$rows_file"; then
             echo "cannot materialize validated PR rows" >&2
             exit 2
           fi
           # Build the history-wide workflow path index once per report and keep it
           # in a file so a large Actions history never becomes one jq argv argument.
-          if workflow_runs_type="$(jq -r 'type' 2>"$workflow_paths_error_file" <<< "$runs")"; then
+          if workflow_runs_type="$(jq -r 'type' "$runs_file" 2>"$workflow_paths_error_file")"; then
             if [[ "$workflow_runs_type" == "array" ]]; then
-              if ! jq -c '[.[] | select((.workflowId // "") != "" and ((.workflowPath // "") | type) == "string" and (.workflowPath // "") != "")] | map({key: (.workflowId | tostring), value: (.workflowPath | sub("@refs/.*$"; ""))}) | from_entries' <<< "$runs" > "$workflow_paths_file"; then
+              if ! jq -c '[.[] | select((.workflowId // "") != "" and ((.workflowPath // "") | type) == "string" and (.workflowPath // "") != "")] | map({key: (.workflowId | tostring), value: (.workflowPath | sub("@refs/.*$"; ""))}) | from_entries' "$runs_file" > "$workflow_paths_file"; then
                 echo "cannot build workflow path index" >&2
                 exit 2
               fi
