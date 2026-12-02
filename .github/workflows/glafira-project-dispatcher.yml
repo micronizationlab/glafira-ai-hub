@@ -3037,7 +3037,7 @@ jobs:
           else
             [[ "$?" -eq 1 ]]
           fi
-          grep -Fq "Second PR inventory fetch or exact PR/head/base comparison failed" "$tmp/report-second-failure.md"
+          grep -Fq "PR inventory fetch failed on reconciliation attempt 2" "$tmp/report-second-failure.md"
           grep -Fq "Current identity is UNKNOWN" "$tmp/report-second-failure.md"
           grep -Fq "injected second inventory failure" "$tmp/report-second-failure.err"
           if grep -Fq "| PR |" "$tmp/report-second-failure.md"; then
