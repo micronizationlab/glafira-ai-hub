@@ -57,6 +57,16 @@ private fun deliverSavedResult(context: Context, message: PendingMessage) {
 }
 
 /** Cancellation after a remote request starts is ambiguous; keep it quarantined until owner review. */
+@Deprecated("Use the claim-aware overload from a delivery attempt.")
+internal fun markPendingCancellationUncertain(store: PendingMessageStore, operationId: String) {
+    // Retained for the existing focused store-level regression test. Production delivery
+    // always supplies the claim returned by its own claimPending invocation.
+    val claimed = store.all().firstOrNull {
+        it.id == operationId && it.state == PendingDeliveryState.IN_FLIGHT
+    }
+    markPendingCancellationUncertain(store, claimed)
+}
+
 internal fun markPendingCancellationUncertain(store: PendingMessageStore, claimed: PendingMessage?) {
     // A pre-claim cancellation must never quarantine another invocation's active delivery.
     val ownedClaim = claimed ?: return
