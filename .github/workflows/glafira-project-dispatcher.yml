@@ -22,8 +22,10 @@ permissions:
   actions: read
 
 concurrency:
-  # Never let a later event replace a pending PR test or workflow-completion reconciliation.
-  group: ${{ github.event_name == 'pull_request' && format('glafira-project-dispatcher-pr-{0}', github.event.pull_request.number) || github.event_name == 'workflow_run' && format('glafira-project-dispatcher-workflow-run-{0}', github.event.workflow_run.id) || format('glafira-project-dispatcher-run-{0}', github.run_id) }}
+  # One repository-wide single-flight is safe because every run reconciles the full
+  # open-PR inventory; a newer pending trigger supersedes stale pending work, while
+  # the active run is never cancelled. This prevents installation-token API bursts.
+  group: glafira-project-dispatcher-global
   cancel-in-progress: false
 
 jobs:
