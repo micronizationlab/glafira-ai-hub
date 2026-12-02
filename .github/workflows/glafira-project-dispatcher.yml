@@ -1314,7 +1314,7 @@ printf '%s\n' "$normalized_pr" >> "$normalized_prs_file"
           jq -e 'length == 2 and .[0].baseRefOid == "b1" and .[0].statusCheckRollup[0].name == "Android CI" and .[0].statusCheckRollup[0].databaseId == 101 and .[1].number == 2 and .[1].statusCheckRollup[0].name == "Windows CI" and .[1].statusCheckRollup[0].databaseId == null' <<< "$gql_prs" >/dev/null
 
           # PR identity/render fields are validated before any nested status-check query.
-          for invalid_pr_case in fractional-number missing-title non-https-url; do
+          for invalid_pr_case in fractional-number missing-title non-https-url empty-https-authority; do
             case "$invalid_pr_case" in
               fractional-number) invalid_number='1.5'; invalid_title='invalid number'; invalid_url='https://example.test/1' ;;
               missing-title) invalid_number='1'; invalid_title=''; invalid_url='https://example.test/1' ;;
