@@ -70,6 +70,7 @@ jobs:
           runs_file="$2"
           jq_bin="$(type -P jq || true)"
           [[ -n "$jq_bin" && -x "$jq_bin" ]] || { echo "jq executable is unavailable" >&2; exit 2; }
+          trap 'status=$?; failed_command="$BASH_COMMAND"; printf "dispatcher renderer failed (exit %s): %s\\n" "$status" "$failed_command" >&2; exit "$status"' ERR
           if ! "$jq_bin" -s -e 'length == 1 and (.[0] | type == "array")' "$prs_file" >/dev/null 2>&1; then
             echo "pull request input must be a JSON array" >&2
             exit 2
