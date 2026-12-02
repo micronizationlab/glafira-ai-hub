@@ -542,6 +542,26 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         return stream as SecureDirectoryStream<Path>
     }
 
+    private fun removeValidatedJournalEntry(
+        directory: SecureDirectoryStream<Path>,
+        name: Path,
+        expectedFileKey: Any,
+        runId: String
+    ) {
+        // Atomically move the validated name to an unpredictable quarantine name.
+        // If the source was replaced between validation and move, preserve the moved
+        // inode in quarantine instead of unlinking an object that was never validated.
+        val quarantineName = name.fileSystem.getPath(".cleanup-" + runId + "-" + UUID.randomUUID())
+        directory.move(name, directory, quarantineName)
+        val moved = directory.getFileAttributeView(
+            quarantineName, BasicFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS
+        )?.readAttributes() ?: throw IOException("Quarantined rollback entry attributes are unavailable.")
+        if (!moved.isRegularFile || moved.isSymbolicLink || moved.fileKey() != expectedFileKey) {
+            throw IOException("Rollback journal entry changed after validation; quarantined replacement was preserved.")
+        }
+        directory.deleteFile(quarantineName)
+    }
+
     private fun writeTestJournalOwnerMarker(journal: File, runId: String) {
         val path = journal.toPath().toAbsolutePath().normalize()
         check(Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS) && !Files.isSymbolicLink(path)) {
@@ -575,7 +595,13 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                     markerName,
                     setOf<OpenOption>(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)
                 )
-                Channels.newOutputStream(channel).use { it.write(runId.toByteArray(Charsets.UTF_8)) }
+                val fileChannel = channel as? FileChannel
+                    ?: throw IOException("Secure owner-marker channel does not support durable file sync.")
+                fileChannel.use {
+                    val bytes = ByteBuffer.wrap(runId.toByteArray(Charsets.UTF_8))
+                    while (bytes.hasRemaining()) it.write(bytes)
+                    it.force(true)
+                }
             }
         }
         syncDirectoryWithoutFollowingLinks(journal)
