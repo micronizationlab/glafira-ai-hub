@@ -956,7 +956,7 @@ fun ChatScreen(
                             admitted
                         }
                     }
-                    Triple(
+                    Pair(
                         Triple(pending to fullPrompt, accepted to recoveryPendingAtAdmission, updatedMessages),
                         storageWarning
                     )
