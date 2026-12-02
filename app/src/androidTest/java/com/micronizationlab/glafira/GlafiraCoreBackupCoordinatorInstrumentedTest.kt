@@ -2421,7 +2421,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 "injected plaintext snapshot parent-directory fsync failure", failure.message)
             assertEquals(1, fixtureRuntimeHooks.plaintextSnapshotDirectorySyncCalls)
             assertEquals(0, fixtureRuntimeHooks.plaintextSnapshotDirectorySyncCompletedCalls)
-            assertTrue(committed.exists() && database.exists() && archive.exists())
+            assertTrue("A failed parent re-fsync must preserve the committed marker and both rollback artifacts",
+                committed.exists() && pending.exists() && database.exists() && archive.exists())
 
             isolatedCoordinator().recover(passphrase)
             assertEquals("Retry must complete one filesDir fsync", 1,
