@@ -1198,7 +1198,8 @@ jobs:
           {
             echo "## ERROR: Dispatcher reconciliation incomplete"
             echo ""
-            echo "Reason: $failure_detail"
+            echo "Reason: Second PR inventory fetch or exact PR/head/base comparison failed."
+            echo "Diagnostic: $failure_detail"
             echo ""
             echo "Current identity is UNKNOWN; this run is not a successful reconciliation."
           } >> "$summary_file"
