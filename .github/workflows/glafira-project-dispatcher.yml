@@ -120,7 +120,7 @@ jobs:
             url="$(jq -r '.url // ""' <<< "$pr")"
             checks="$(jq -c '[.statusCheckRollup[]? | select(((.name // .context // "") | contains("PR metadata edit")) | not)]' <<< "$pr")"
             if [[ "$(jq 'length' <<< "$checks")" -gt 0 ]]; then
-              ci="HEAD-ONLY / BASE NOT VERIFIED: $(jq -r 'map("<code>" + ((.name // .context // "check") | gsub("[^[:alnum:] _.,:;!?/+=-]"; " ")) + ": " + ((.status // .state // "unknown") | gsub("[^[:alnum:] _.,:;!?/-]"; " ")) + "/" + ((.conclusion // "pending") | gsub("[^[:alnum:] _.,:;!?/-]"; " ")) + "</code>") | join("<br>")' <<< "$checks")"
+              ci="HEAD-ONLY / BASE NOT VERIFIED: $(jq -r 'map("`" + ((.name // .context // "check") | gsub("[^[:alnum:] _.,:;!?/+=-]"; " ") | gsub("[|]"; "\\|")) + ": " + ((.status // .state // "unknown") | gsub("[^[:alnum:] _.,:;!?/-]"; " ")) + "/" + ((.conclusion // "pending") | gsub("[^[:alnum:] _.,:;!?/-]"; " ")) + "`") | join("<br>")' <<< "$checks")"
             elif ! jq -e 'type == "array"' >/dev/null 2>&1 <<< "$runs"; then
               ci="UNKNOWN / ACTIONS API UNAVAILABLE"
             else
@@ -291,19 +291,30 @@ jobs:
             write_error "Step summary byte counts are invalid."
             exit 1
           fi
-          if ! cat "$report_file" >> "$summary"; then
-            write_error "Complete status report could not be appended."
-            exit 1
-          fi
-          summary_bytes_after="$(wc -c < "$summary" | tr -d '[:space:]')" || {
-            write_error "Appended step summary byte count could not be read."
+          summary_candidate="$(mktemp "${summary}.XXXXXX")" || {
+            write_error "Cannot allocate an atomic step-summary replacement."
             exit 1
           }
-          if [[ ! "$summary_bytes_after" =~ ^[0-9]+$ ]] || (( summary_bytes_after - summary_bytes_before != report_bytes )); then
-            write_error "Step summary append was shortened; reconciliation remains UNKNOWN."
+          trap 'rm -f -- "$summary_candidate"' EXIT
+          if ! cat "$summary" "$report_file" > "$summary_candidate"; then
+            write_error "Complete status report could not be staged with the existing summary."
             exit 1
           fi
-          PUBLISH
+          summary_candidate_bytes="$(wc -c < "$summary_candidate" | tr -d '[:space:]')" || {
+            write_error "Staged step summary byte count could not be read."
+            exit 1
+          }
+          if [[ ! "$summary_candidate_bytes" =~ ^[0-9]+$ ]] || (( summary_candidate_bytes - summary_bytes_before != report_bytes )); then
+            write_error "Staged step summary was shortened; original summary remains intact."
+            exit 1
+          fi
+          if ! mv -f -- "$summary_candidate" "$summary"; then
+            write_error "Atomic step-summary replacement failed; original summary remains intact."
+            exit 1
+          fi
+          trap - EXIT
+          
+PUBLISH
           chmod +x "$RUNNER_TEMP/publish-dispatcher-status.sh"
 
           cat > "$RUNNER_TEMP/fetch-open-prs.sh" <<'FETCH'
@@ -545,10 +556,16 @@ jobs:
                   fi
                   total_page_bytes=$((total_page_bytes + check_page_bytes))
                   check_page="$(cat "$check_page_file")"
-                  if ! jq -s -e 'length == 1' >/dev/null 2>&1 <<< "$check_page"; then
-                    echo "UNKNOWN: status-check query returned multiple or malformed JSON envelopes for PR #$number." >&2
+                  if jq -s -e 'length == 1' >/dev/null 2>"$graphql_check_validation_error" <<< "$check_page"; then
+                    :
+                  else
+                    jq_status=$?
+                    validation_detail="$(tail -c 8192 "$graphql_check_validation_error" 2>/dev/null || true)"
+                    validation_safe="$(redact_detail "$validation_detail" 500)"
+                    echo "UNKNOWN: status-check query returned multiple or malformed JSON envelopes for PR #$number; jq exit $jq_status. ${validation_safe:-No parser diagnostic was captured.}" >&2
                     exit 1
                   fi
+fi
                   if jq -e --arg expected_head "$sha" --argjson first_page "$([[ "$check_page_is_initial" == "true" ]] && echo true || echo false)" '
                     ((.errors // []) | length) == 0
                     and .data.repository.object.oid == $expected_head
@@ -631,51 +648,41 @@ jobs:
                   echo "UNKNOWN: status-check pagination ended after $collected_check_count of $expected_check_total reported contexts for PR #$number." >&2
                   exit 1
                 fi
-                staged_check_count="$(jq -s 'length' "$contexts_file" 2>"$graphql_check_validation_error")" || {
-                  validation_detail="$(tail -c 8192 "$graphql_check_validation_error" 2>/dev/null || true)"
-                  validation_safe="$(redact_detail "$validation_detail" 500)"
-                  echo "UNKNOWN: staged status-check count could not be read for PR #$number. ${validation_safe:-No parser diagnostic was captured.}" >&2
-                  exit 1
-                }
-                if [[ ! "$staged_check_count" =~ ^[0-9]+$ || "$staged_check_count" -ne "$expected_check_total" ]]; then
-                  echo "UNKNOWN: staged status-check stream contains $staged_check_count of $expected_check_total reported contexts for PR #$number." >&2
-                  exit 1
-                fi
                 rm -f -- "$seen_check_cursors_file" "$check_page_file"
                 seen_check_cursors_file=""
                 check_page_file=""
-                if ! jq -s -e '
-                  (map(
-                    if .__typename == "CheckRun" then
-                      ["checkrun", .id]
-                    elif .__typename == "StatusContext" then
-                      ["status", .context, (.targetUrl // "")]
-                    else error("unknown check context type") end
-                  ) | length) == (map(
-                    if .__typename == "CheckRun" then
-                      ["checkrun", .id]
-                    else
-                      ["status", .context, (.targetUrl // "")]
-                    end
-                  ) | unique | length)
-                ' "$contexts_file" >/dev/null; then
-                  echo "UNKNOWN: duplicate status-check identity across pages for PR #$number." >&2
+                if normalized_pr="$(jq -c --slurpfile contexts "$contexts_file" --argjson expected "$expected_check_total" '
+                  ($contexts | length) as $count
+                  | if $count != $expected then error("staged status-check count does not match GraphQL totalCount") else . end
+                  | ($contexts | map(
+                      if .__typename == "CheckRun" then ["checkrun", .id]
+                      elif .__typename == "StatusContext" then ["status", .context, (.targetUrl // "")]
+                      else error("unknown check context type") end
+                    )) as $identities
+                  | if ($identities | unique | length) != $count then error("duplicate status-check identity across pages") else . end
+                  | . + {
+                    statusCheckRollup: [
+                      $contexts[] | {
+                        id: .id,
+                        databaseId: (.databaseId // null),
+                        name: (.name // .context // "check"),
+                        status: (.status // .state // "unknown"),
+                        conclusion: (.conclusion // null),
+                        detailsUrl: (.detailsUrl // .targetUrl // "")
+                      }
+                    ]
+                  }
+                ' <<< "$pr" 2>"$graphql_check_validation_error")"; then
+                  :
+                else
+                  jq_status=$?
+                  validation_detail="$(tail -c 8192 "$graphql_check_validation_error" 2>/dev/null || true)"
+                  validation_safe="$(redact_detail "$validation_detail" 500)"
+                  echo "UNKNOWN: staged status-check stream rejected for PR #$number; jq exit $jq_status. ${validation_safe:-No validation diagnostic was captured.}" >&2
                   exit 1
                 fi
-                normalized_pr="$(jq -c --slurpfile contexts "$contexts_file" '{
-                  number, title, headRefName, headRefOid, baseRefOid, isDraft, url,
-                  statusCheckRollup: [
-                    $contexts[] | {
-                      id: .id,
-                      databaseId: (.databaseId // null),
-                      name: (.name // .context // "check"),
-                      status: (.status // .state // "unknown"),
-                      conclusion: (.conclusion // null),
-                      detailsUrl: (.detailsUrl // .targetUrl // "")
-                    }
-                  ]
-                }' <<< "$pr")"
-                printf '%s\n' "$normalized_pr" >> "$normalized_prs_file"
+                
+printf '%s\n' "$normalized_pr" >> "$normalized_prs_file"
                 rm -f "$contexts_file"
                 contexts_file=""
               done < "$pr_rows_file"
