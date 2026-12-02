@@ -246,26 +246,7 @@ jobs:
             echo "rendered PR rows changed during readback; refusing partial rendering" >&2
             exit 2
           fi
-          cp -- "$rendered_readback_file" "$rendered_publish_file" || {
-            echo "verified PR rows could not be staged for final publication" >&2
-            exit 2
-          }
-          if cat "$rendered_publish_file" > "$final_readback_file"; then
-            :
-          else
-            render_status=$?
-            printf "pull request rows could not be read or formatted completely; refusing partial rendering (exit %s)\\n" "$render_status" >&2
-            exit "$render_status"
-          fi
-          final_rendered_bytes="$(wc -c < "$final_readback_file" | tr -d '[:space:]')" || {
-            echo "final rendered PR byte count could not be read" >&2
-            exit 2
-          }
-          if [[ ! "$final_rendered_bytes" =~ ^[0-9]+$ || "$final_rendered_bytes" -ne "$expected_rendered_bytes" ]]; then
-            echo "rendered PR rows were shortened during staging; refusing partial rendering" >&2
-            exit 2
-          fi
-          cat "$final_readback_file"
+          cat "$rendered_readback_file"
           SCRIPT
 
           cat > "$RUNNER_TEMP/publish-dispatcher-status.sh" <<'PUBLISH'
