@@ -136,6 +136,11 @@ internal object ChatDraftRevisionRegistry {
     @Synchronized
     fun forChat(historyKey: String): AtomicLong =
         revisions.getOrPut(historyKey) { AtomicLong(0L) }
+
+    @Synchronized
+    fun keepAlive(historyKey: String, revision: AtomicLong) {
+        revisions[historyKey] = revision
+    }
 }
 
 private class ChatScreenTransientState {
@@ -878,6 +883,7 @@ fun ChatScreen(
 
     var inputText by remember(historyKey) { mutableStateOf("") }
     val draftRevision = remember(historyKey) { ChatDraftRevisionRegistry.forChat(historyKey) }
+    ChatDraftRevisionRegistry.keepAlive(historyKey, draftRevision)
     val transientState = remember(historyKey) { ChatScreenTransientState() }
     LaunchedEffect(historyKey, transientState.draftLoadAttempt) {
         transientState.draftInitialized = false
