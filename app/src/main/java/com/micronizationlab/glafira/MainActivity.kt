@@ -1903,7 +1903,7 @@ fun ChatScreen(
                                             withContext(draftIoDispatcher) {
                                                 GlafiraCoreMaintenanceGate.withExecution {
                                                     GlafiraFileMaintenance.withExclusive {
-                                                        if (loadProjects(context).none { it.id == project.id }) {
+                                                        if (!isProjectActive(context, project.id)) {
                                                             throw java.io.IOException("Проект уже удалён.")
                                                         }
                                                         appendHistory(context, targetKey, listOf(sysMsg))
