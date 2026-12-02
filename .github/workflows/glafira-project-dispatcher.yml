@@ -522,8 +522,38 @@ jobs:
               )
             ' >/dev/null
           }
+          valid_graphql_incomplete_page() {
+            jq -s -e '
+              length == 1
+              and all(.[]; (.errors // [] | length) == 0
+                and (.data.repository.pullRequests | type) == "object"
+                and (.data.repository.pullRequests.nodes | type) == "array"
+                and (.data.repository.pullRequests.nodes | length) > 0
+                and (.data.repository.pullRequests.pageInfo.hasNextPage == true)
+                and (.data.repository.pullRequests.pageInfo.endCursor | type) == "string"
+                and (.data.repository.pullRequests.pageInfo.endCursor != "")
+                and all(.data.repository.pullRequests.nodes[];
+                  type == "object"
+                  and .state == "OPEN"
+                  and (.isDraft | type) == "boolean"
+                  and (.number | type) == "number" and .number > 0 and .number == (.number | floor)
+                  and (.headRefOid | type) == "string" and .headRefOid != ""
+                  and (.baseRefName | type) == "string" and .baseRefName != ""
+                  and (.baseRefOid | type) == "string" and .baseRefOid != ""
+                )
+              )
+              and (
+                [.[0].data.repository.pullRequests.nodes[].number] as $numbers
+                | ($numbers | length) == ($numbers | unique | length)
+              )
+            ' >/dev/null
+          }
           graphql_status=0
           pages="$(gh_api_with_rate_limit_retry "$graphql_stderr" --graphql graphql -f query="$query")" || graphql_status=$?
+          if [[ "$graphql_status" -eq 0 ]] && ! valid_graphql_pages <<< "$pages" && ! valid_graphql_incomplete_page <<< "$pages"; then
+            echo "GraphQL response validation failed; refusing malformed or empty inventory." >&2
+            exit 1
+          fi
           if [[ "$graphql_status" -eq 0 && -z "$pages" ]]; then
             echo "GraphQL response validation failed (jq exit 1): successful transport returned an empty response; REST fallback is disabled." >&2
             exit 1
@@ -1719,7 +1749,7 @@ jobs:
           #!/usr/bin/env bash
           set -euo pipefail
           if [[ "$1" == "api" && "$2" == "graphql" ]]; then
-            printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"cursor-missing"},"nodes":[]}}}}'
+            printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"cursor-next"},"nodes":[{"number":88,"state":"OPEN","isDraft":false,"headRefOid":"head-88","baseRefName":"main","baseRefOid":"base-88"}]}}}}'
             exit 0
           fi
           exit 2
