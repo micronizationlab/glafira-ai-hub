@@ -672,14 +672,21 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val fixtureRoot = testRoot.toPath().toAbsolutePath().normalize()
         val noBackupRoot = context.noBackupFilesDir.toPath().toAbsolutePath().normalize()
         val expectedNoBackupRoot = fixtureRoot.resolve("no-backup")
-        val expectedJournal = expectedNoBackupRoot.resolve("glafira-restore-journal")
+        val canonicalJournal = expectedNoBackupRoot.resolve("glafira-restore-journal")
+        val quarantinedJournal = expectedNoBackupRoot.resolve(".cleanup-" + runId + "-journal")
+        val canonicalJournalExists = Files.exists(canonicalJournal, LinkOption.NOFOLLOW_LINKS)
+        val quarantinedJournalExists = Files.exists(quarantinedJournal, LinkOption.NOFOLLOW_LINKS)
+        check(!(canonicalJournalExists && quarantinedJournalExists)) {
+            "Both canonical and quarantined rollback journal directories exist; preserving both for manual recovery."
+        }
+        val expectedJournal = if (canonicalJournalExists) canonicalJournal else quarantinedJournal
         val cleanupPlanName = expectedJournal.fileSystem.getPath("cleanup-plan")
         val dataRoot = appContext.dataDir.toPath().toAbsolutePath().normalize()
         val cacheRoot = appContext.cacheDir.toPath().toAbsolutePath().normalize()
         check(cacheRoot == dataRoot.resolve("cache") && fixtureRoot.parent == cacheRoot) {
             "Rollback journal escaped the expected application cache."
         }
-        check(noBackupRoot == expectedNoBackupRoot && journal.toPath().toAbsolutePath().normalize() == expectedJournal) {
+        check(noBackupRoot == expectedNoBackupRoot && journal.toPath().toAbsolutePath().normalize() == canonicalJournal) {
             "Refusing to clean a journal outside the owned fixture."
         }
         check(Files.isDirectory(dataRoot, LinkOption.NOFOLLOW_LINKS))
@@ -780,7 +787,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                             .bufferedReader(Charsets.UTF_8).use { it.readText() }
                         check(recordedOwner == runId) { "Refusing to delete a rollback journal owned by another fixture." }
 
-                        val journalName = dataRoot.fileSystem.getPath("glafira-restore-journal")
+                        val journalName = expectedJournal.fileName
                         noBackup.newDirectoryStream(journalName, LinkOption.NOFOLLOW_LINKS).use { journalDirectory ->
                             val journalKey = journalDirectory.getFileAttributeView(BasicFileAttributeView::class.java)
                                 ?.readAttributes()?.fileKey() ?: throw IOException("Opened journal identity is unavailable.")
@@ -1183,10 +1190,10 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             // before quarantine validation. This is not an atomic compare-and-unlink
             // against processes that bypass the fixture lifetime lock; see the
             // function contract above.
-            val quarantineName = journalName.fileSystem.getPath(
-                ".cleanup-" + runId + "-journal-" + UUID.randomUUID()
-            )
-            parent.move(journalName, parent, quarantineName)
+            val quarantineName = expectedNoBackupRoot.fileSystem.getPath(".cleanup-" + runId + "-journal")
+            if (journalName != quarantineName) {
+                parent.move(journalName, parent, quarantineName)
+            }
             val quarantinedAttributes = parent.getFileAttributeView(
                 quarantineName, BasicFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS
             )?.readAttributes() ?: throw IOException("Quarantined rollback directory attributes are unavailable.")
