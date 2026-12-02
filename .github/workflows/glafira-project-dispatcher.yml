@@ -863,7 +863,7 @@ jobs:
           for argument in "$@"; do
             case "$argument" in
               *dispatcher-pr-rows-copy.*)
-                /bin/cat "$argument" | /usr/bin/head -n 1
+                /usr/bin/head -n 1 "$argument"
                 exit 23
                 ;;
             esac
@@ -875,7 +875,7 @@ jobs:
             echo "renderer accepted a failed read after partial row delivery" >&2; exit 1
           fi
           [[ ! -s "$tmp/renderer-read-failure.out" ]]
-          grep -Fq "pull request rows could not be read or formatted completely" "$tmp/renderer-read-failure.err"
+          grep -Fq "pull request rows could not be read or formatted completely (exit 23)" "$tmp/renderer-read-failure.err"
           echo "renderer fails closed on a late staged-row read error: PASS"
           mkdir -p "$tmp/short-renderer-cat-bin"
           cat > "$tmp/short-renderer-cat-bin/cat" <<'CAT'
