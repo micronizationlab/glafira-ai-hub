@@ -1635,8 +1635,12 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                     if (currentAttributes?.isRegularFile == true && !currentAttributes.isSymbolicLink) {
                                         journalDirectory.deleteFile(sentinelName)
                                     }
-                                    check(!journalDirectory.iterator().hasNext()) {
-                                        "Preserving unexpected entries in the sentinel journal."
+                                    noBackupDirectory.newDirectoryStream(
+                                        journalName, LinkOption.NOFOLLOW_LINKS
+                                    ).use { remainingJournal ->
+                                        check(!remainingJournal.iterator().hasNext()) {
+                                            "Malformed-archive rejection must not leave a rollback marker or other journal entry."
+                                        }
                                     }
                                 } catch (cleanup: Throwable) {
                                     if (primaryFailure != null) primaryFailure!!.addSuppressed(cleanup) else throw cleanup
