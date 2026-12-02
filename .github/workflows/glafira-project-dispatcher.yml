@@ -697,7 +697,7 @@ jobs:
             [[ "$?" -eq 1 ]]
           fi
           [[ -z "$bad_boundary" ]]
-          grep -Fq "Open-PR inventory boundary changed during both cursor scans" "$tmp/bad-boundary.err"
+          grep -Fq "GraphQL open-PR boundary response has an invalid schema" "$tmp/bad-boundary.err"
 
           # A new PR inserted ahead of the cursor during the first scan changes the
           # stable boundary; the complete inventory must be retried and include it.
@@ -780,7 +780,7 @@ jobs:
           else
             [[ "$?" -eq 1 ]]
           fi
-          grep -Fq "boundary response is malformed" "$tmp/malformed-boundary.err"
+          grep -Fq "GraphQL open-PR boundary response has an invalid schema" "$tmp/malformed-boundary.err"
 
           # A successful two-page inventory must retain every PR and its head-Commit check rollup.
           cat > "$tmp/fake-bin/gh" <<'GH_TWO_PAGES'
@@ -862,7 +862,7 @@ jobs:
           #!/usr/bin/env bash
           set -euo pipefail
           [[ "$1" == "api" && "$2" == repos/*/actions/runs* ]] || exit 91
-          printf '%s\\n' '{"workflow_runs":[{"head_sha":"head-one","name":"CI","path":".github/workflows/android.yml@refs/heads/main","workflow_id":314,"display_title":"METADATA_ONLY - sample title","status":"completed","conclusion":"success","created_at":"2026-11-24T12:00:00Z","html_url":"https://example.test/run/one","pull_requests":[{"number":999,"base":{"sha":"base-999"}}]},{"head_sha":"head-two","name":"CI","path":".github/workflows/desktop.yml@refs/heads/main","workflow_id":315,"display_title":"ordinary title","status":"completed","conclusion":"success","created_at":"2026-11-24T12:00:00Z","html_url":"https://example.test/run/two","pull_requests":null}]}'
+          printf '%s\n' '{"workflow_runs":[{"head_sha":"head-one","name":"CI","path":".github/workflows/android.yml@refs/heads/main","workflow_id":314,"display_title":"METADATA_ONLY - sample title","status":"completed","conclusion":"success","created_at":"2026-11-24T12:00:00Z","html_url":"https://example.test/run/one","pull_requests":[{"number":999,"base":{"sha":"base-999"}}]},{"head_sha":"head-two","name":"CI","path":".github/workflows/desktop.yml@refs/heads/main","workflow_id":315,"display_title":"ordinary title","status":"completed","conclusion":"success","created_at":"2026-11-24T12:00:00Z","html_url":"https://example.test/run/two","pull_requests":null}]}'
           GH_RUNS_PROJECTION
           chmod +x "$tmp/fake-bin/gh"
           projected_array="$(GLAFIRA_GH_BIN="$tmp/fake-bin/gh" env -u 'BASH_FUNC_gh%%' PATH="$tmp/fake-bin:$PATH" bash "$fetch_runs" micronizationlab/glafira-ai-hub)"
