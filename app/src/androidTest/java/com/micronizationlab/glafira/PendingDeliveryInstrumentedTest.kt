@@ -122,19 +122,30 @@ class PendingDeliveryInstrumentedTest {
         var providerCalls = 0
         var receivedPrompt: String? = null
         var receivedHistory: List<Msg> = emptyList()
+        val appCache = ApplicationProvider.getApplicationContext<Context>().cacheDir
+        val externalRecoveryMarker = File(appCache, "glafira-rollback-recovery-leftover.tmp")
+        val markerExistedBefore = externalRecoveryMarker.exists()
+        val markerBytesBefore = if (markerExistedBefore) externalRecoveryMarker.readBytes() else null
+        if (!markerExistedBefore) externalRecoveryMarker.writeBytes(byteArrayOf(0x47, 0x4c, 0x41, 0x46))
 
-        executePendingMessage(
-            context = context,
-            pending = pending,
-            prompt = "fallback prompt must not replace persisted prompt",
-            networkCheckPassed = true,
-            providerCall = { _, _, _, history, effectivePrompt ->
-                providerCalls++
-                receivedPrompt = effectivePrompt
-                receivedHistory = history
-                AiProviderResult.Success("deterministic provider result")
-            }
-        )
+        try {
+            executePendingMessage(
+                context = context,
+                pending = pending,
+                prompt = "fallback prompt must not replace persisted prompt",
+                networkCheckPassed = true,
+                providerCall = { _, _, _, history, effectivePrompt ->
+                    providerCalls++
+                    receivedPrompt = effectivePrompt
+                    receivedHistory = history
+                    AiProviderResult.Success("deterministic provider result")
+                }
+            )
+        } finally {
+            // Remove only the marker created by this test; preserve any pre-existing shared-cache artifact.
+            if (!markerExistedBefore) check(externalRecoveryMarker.delete())
+        }
+        if (markerExistedBefore) assertArrayEquals(markerBytesBefore, externalRecoveryMarker.readBytes())
 
         assertEquals("normal dispatch reaches the provider exactly once", 1, providerCalls)
         assertEquals("provider receives the pending message's persisted system prompt", expectedPrompt, receivedPrompt)
