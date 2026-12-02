@@ -434,16 +434,26 @@ internal class FixtureSharedPreferences(
                 Files.deleteIfExists(file.toPath())
                 syncDirectoryOnDisk(parent)
             }
-        }
-        // Remove the journal only after rollback has been durably restored (or a PUBLISHED
-        // snapshot is known committed). If cleanup stops here, an unjournaled backup is
-        // safely recognized and removed on the next open without undoing the live snapshot.
-        check(Files.deleteIfExists(journal.toPath()) || !Files.exists(journal.toPath())) {
-            "Could not clear recovered fixture preferences transaction."
-        }
-        syncDirectoryOnDisk(parent)
-        if (fields[0] == "PUBLISHED" || fields[1] == "PRESENT") {
-            Files.deleteIfExists(backup.toPath())
+            // PREPARED means rollback is authoritative: remove the journal first,
+            // then reclaim its backup. A leftover backup is safely recognized on reopen.
+            check(Files.deleteIfExists(journal.toPath()) || !Files.exists(journal.toPath())) {
+                "Could not clear recovered fixture preferences transaction."
+            }
+            syncDirectoryOnDisk(parent)
+            if (fields[1] == "PRESENT") {
+                Files.deleteIfExists(backup.toPath())
+                syncDirectoryOnDisk(parent)
+            }
+        } else {
+            // PUBLISHED is committed, but retain its journal until backup deletion is
+            // complete and durable so a failed cleanup remains retryable.
+            if (fields[1] == "PRESENT") {
+                Files.deleteIfExists(backup.toPath())
+                syncDirectoryOnDisk(parent)
+            }
+            check(Files.deleteIfExists(journal.toPath()) || !Files.exists(journal.toPath())) {
+                "Could not clear recovered fixture preferences transaction."
+            }
             syncDirectoryOnDisk(parent)
         }
     }
@@ -459,6 +469,8 @@ internal class FixtureSharedPreferences(
         val backup = backupFile(parent)
         val journal = transactionFile(parent)
         var transactionPrepared = false
+        var publicationConfirmed = false
+        var previousSnapshotExists = false
         return try {
             verifyFixturePathAncestors(file.toPath())
             check(parent.isDirectory && !Files.isSymbolicLink(parent.toPath())) {
@@ -466,14 +478,14 @@ internal class FixtureSharedPreferences(
             }
             // A prior commit may have crossed its durable PUBLISHED commit point but
             // left cleanup pending. Finish that recovery before starting another write.
-            if (Files.exists(journal.toPath(), LinkOption.NOFOLLOW_LINKS)) {
-                recoverInterruptedPublication(parent)
-            }
+            // Always reconcile both journal and rollback-only leftovers before a new write.
+            recoverInterruptedPublication(parent)
             check(!Files.exists(journal.toPath(), LinkOption.NOFOLLOW_LINKS) &&
                 !Files.exists(backup.toPath(), LinkOption.NOFOLLOW_LINKS)) {
                 "An earlier fixture preferences transaction requires recovery."
             }
             val previousExists = Files.exists(file.toPath(), LinkOption.NOFOLLOW_LINKS)
+            previousSnapshotExists = previousExists
             if (previousExists) {
                 check(Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS) &&
                     !Files.isSymbolicLink(file.toPath())) {
@@ -519,6 +531,7 @@ internal class FixtureSharedPreferences(
             // A cleanup/fsync error must not report commit=false after readers can
             // already reopen the new snapshot; the next writer/reopen resumes cleanup.
             publishTransactionRecord(parent, "PUBLISHED", previousExists)
+            publicationConfirmed = true
             runCatching {
                 Files.deleteIfExists(backup.toPath())
                 Files.deleteIfExists(journal.toPath())
@@ -527,10 +540,17 @@ internal class FixtureSharedPreferences(
             true
         } catch (_: Exception) {
             if (transactionPrepared) {
-                // Recover only the transaction created by this write. A failure while
-                // finishing an earlier PUBLISHED transaction must never rewrite that
-                // acknowledged commit as PREPARED or roll it back.
-                runCatching { recoverInterruptedPublication(parent) }
+                if (publicationConfirmed) {
+                    // A failure after the durable commit point may only resume PUBLISHED cleanup.
+                    runCatching { recoverInterruptedPublication(parent) }
+                } else {
+                    // PUBLISHED rename/sync did not complete: restore PREPARED before
+                    // recovery so the prior snapshot is restored before commit() returns false.
+                    runCatching {
+                        publishTransactionRecord(parent, "PREPARED", previousSnapshotExists)
+                        recoverInterruptedPublication(parent)
+                    }
+                }
             } else if (!Files.exists(journal.toPath(), LinkOption.NOFOLLOW_LINKS)) {
                 runCatching { Files.deleteIfExists(backup.toPath()) }
             }
