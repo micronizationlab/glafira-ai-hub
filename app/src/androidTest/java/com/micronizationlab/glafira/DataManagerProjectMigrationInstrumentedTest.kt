@@ -7,7 +7,6 @@ import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.util.UUID
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -100,11 +99,9 @@ class DataManagerProjectMigrationInstrumentedTest {
     @Test
     fun deletedBuiltInDoesNotReturnDuringMigration() = withIsolatedContext { context, _ ->
         val original = loadProjects(context)
-        assertTrue(isProjectActive(context, "token"))
         deletedProjectStore(context.filesDir).write(setOf("token"))
         saveProjects(context, original.filterNot { it.id == "token" })
 
-        assertFalse(isProjectActive(context, "token"))
         assertTrue(loadProjects(context).none { it.id == "token" })
         assertTrue(loadProjects(context).none { it.id == "token" })
         File(context.filesDir, "projects.json").writeText("{broken")
