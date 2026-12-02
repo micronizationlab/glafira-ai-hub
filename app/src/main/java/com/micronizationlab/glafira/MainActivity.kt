@@ -1141,12 +1141,14 @@ fun ChatScreen(
         // Local owner commands must remain available even while backup recovery blocks dispatch.
         if (agent.n == "ГЛАФИРА" && isGitHubConnectCommand(text)) {
             val requestedDraftRevision = draftRevision.get()
+            val requestedHistoryKey = historyKey
             if (inputText == text && draftRevision.get() == requestedDraftRevision) inputText = ""
             // Open Settings immediately; the durable clear is independent of this chat's
             // composition scope, so leaving the chat cannot cancel the shortcut.
             onOpenSettings()
             try {
                 ChatStorageQueue.submit {
+                    ChatDraftRevisionRegistry.forChat(requestedHistoryKey)
                     try {
                         if (draftRevision.get() == requestedDraftRevision &&
                             loadDraft(context, project.id, agent.n) == text &&
@@ -1262,6 +1264,10 @@ fun ChatScreen(
                             }
                         }
                     }
+                    if (accepted) {
+                        // Dispatch is process-scoped, so navigation cannot cancel a durably admitted message.
+                        PendingDeliveryRuntime.dispatch(context, pending, fullPrompt)
+                    }
                     Pair(
                         Triple(
                             pending to fullPrompt,
@@ -1305,7 +1311,6 @@ fun ChatScreen(
                     if (clearCurrentDraft && inputText == text && draftRevision.get() == requestedDraftRevision) inputText = ""
                 }
                 SoundHelper.playSent()
-                PendingDeliveryRuntime.dispatch(context, pending, fullPrompt)
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
