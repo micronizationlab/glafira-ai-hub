@@ -63,18 +63,27 @@ class GlafiraFileMaintenanceTest {
     }
 
     @Test
-    fun draftWriteRejectsDeletedProject() {
-        val activeProjects = listOf(Project("active", "Активный"))
-        val failure = runCatching {
-            requireActiveDraftProject("deleted", activeProjects)
-        }.exceptionOrNull()
+    fun saveDraftRejectsPersistedDeletionMarkerBeforePreferenceWrite() {
+        val directory = java.nio.file.Files.createTempDirectory("glafira-draft-tombstone").toFile()
+        try {
+            val deletedIds = deletedProjectStore(directory).apply { write(setOf("deleted")) }.read { emptySet() }
+            var preferenceWriteAttempted = false
+            val failure = runCatching {
+                persistDraftIfProjectActive("deleted", deletedIds) { preferenceWriteAttempted = true }
+            }.exceptionOrNull()
 
-        assertTrue("A deleted project must not accept a queued draft write", failure is IOException)
+            assertTrue("A deleted project must reject the production draft persistence guard", failure is IOException)
+            assertFalse("Preferences must not be written for a deleted project", preferenceWriteAttempted)
+        } finally {
+            directory.deleteRecursively()
+        }
     }
 
     @Test
-    fun draftWriteAcceptsAnActiveProject() {
-        requireActiveDraftProject("active", listOf(Project("active", "Активный")))
+    fun saveDraftPersistsForAnActiveProject() {
+        var preferenceWriteAttempted = false
+        persistDraftIfProjectActive("active", emptySet()) { preferenceWriteAttempted = true }
+        assertTrue("An active project must reach the persistence operation", preferenceWriteAttempted)
     }
 
     @Test
@@ -185,27 +194,27 @@ class GlafiraFileMaintenanceTest {
 
 
     @Test
-    fun chatStorageQueuePreservesSubmissionOrderAcrossScreenLifetimes() {
+    fun chatStorageQueuePreservesSubmissionOrderAcrossSuspendedScreenOperations() = runBlocking {
         val firstStarted = CountDownLatch(1)
         val secondStarted = CountDownLatch(1)
-        val releaseFirst = CountDownLatch(1)
+        val releaseFirst = CompletableDeferred<Unit>()
         val order = java.util.Collections.synchronizedList(mutableListOf<String>())
 
         val oldScreenWrite = ChatStorageQueue.submit {
             firstStarted.countDown()
-            check(releaseFirst.await(2, TimeUnit.SECONDS))
+            releaseFirst.await()
             order += "old-screen"
         }
         assertTrue(firstStarted.await(2, TimeUnit.SECONDS))
 
-        // A reopened screen submits after the disposed screen's already-queued write.
+        // A reopened screen submits after the disposed screen's suspended write.
         val reopenedScreenWrite = ChatStorageQueue.submit {
             secondStarted.countDown()
             order += "reopened-screen"
         }
 
-        assertFalse("second task must not enter while the first task is blocked", secondStarted.await(100, TimeUnit.MILLISECONDS))
-        releaseFirst.countDown()
+        assertFalse("second task must not enter while the first task is suspended", secondStarted.await(100, TimeUnit.MILLISECONDS))
+        releaseFirst.complete(Unit)
         oldScreenWrite.get(2, TimeUnit.SECONDS)
         reopenedScreenWrite.get(2, TimeUnit.SECONDS)
         assertTrue(secondStarted.await(2, TimeUnit.SECONDS))
@@ -252,10 +261,18 @@ class GlafiraFileMaintenanceTest {
         }
         assertTrue(started.await(2, TimeUnit.SECONDS))
 
-        val waiter = async(kotlinx.coroutines.Dispatchers.IO) { awaitChatStorage(future) }
-        yield()
+        val waiterBlocked = CountDownLatch(1)
+        val observed = object : java.util.concurrent.Future<Boolean> by future {
+            override fun get(): Boolean {
+                waiterBlocked.countDown()
+                return future.get()
+            }
+        }
+        val waiter = async(kotlinx.coroutines.Dispatchers.IO) { awaitChatStorage(observed) }
+        assertTrue("waiter must enter Future.get before cancellation", waiterBlocked.await(2, TimeUnit.SECONDS))
         waiter.cancel()
         runCatching { waiter.await() }
+        assertFalse("cancelling the waiter must not cancel the queued operation", future.isCancelled)
 
         release.countDown()
         assertTrue("queued storage action must continue after its screen waiter is cancelled", completed.await(2, TimeUnit.SECONDS))
