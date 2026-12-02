@@ -624,7 +624,9 @@ jobs:
             {"number":566,"title":"metadata rollup falls back","headRefName":"feature/metadata-rollup","headRefOid":"sha-meta-rollup","baseRefOid":"base-meta-rollup","isDraft":false,"url":"https://example.test/pr/566","statusCheckRollup":[{"name":"PR metadata edit — formatter not run","status":"COMPLETED","conclusion":"SKIPPED","detailsUrl":"https://example.test/metadata"}]},
             {"number":567,"title":"workflow path resolves mixed IDs","headRefName":"feature/workflow-path","headRefOid":"sha-path","baseRefOid":"base-path","isDraft":false,"url":"https://example.test/pr/567","statusCheckRollup":[]},
             {"number":568,"title":"same display name, distinct workflow identities","headRefName":"feature/distinct-workflows","headRefOid":"sha-distinct","baseRefOid":"base-distinct","isDraft":false,"url":"https://example.test/pr/568","statusCheckRollup":[]},
-            {"number":569,"title":"same path, missing workflow IDs","headRefName":"feature/no-workflow-id","headRefOid":"sha-no-id","baseRefOid":"base-no-id","isDraft":false,"url":"https://example.test/pr/569","statusCheckRollup":[]}
+            {"number":569,"title":"same path, missing workflow IDs","headRefName":"feature/no-workflow-id","headRefOid":"sha-no-id","baseRefOid":"base-no-id","isDraft":false,"url":"https://example.test/pr/569","statusCheckRollup":[]},
+            {"number":570,"title":"same path, mixed workflow IDs","headRefName":"feature/mixed-workflow-id","headRefOid":"sha-mixed-id","baseRefOid":"base-mixed-id","isDraft":false,"url":"https://example.test/pr/570","statusCheckRollup":[]},
+            {"number":571,"title":"workflow filenames contain at-signs","headRefName":"feature/workflow-at-sign","headRefOid":"sha-at-sign","baseRefOid":"base-at-sign","isDraft":false,"url":"https://example.test/pr/571","statusCheckRollup":[]}
           ]
           JSON
           cat > "$tmp/runs.json" <<'JSON'
@@ -651,6 +653,10 @@ jobs:
             {"headSha":"sha-distinct","workflowName":"Shared CI","workflowPath":".github/workflows/beta.yml@refs/heads/main","workflowId":82,"status":"completed","conclusion":"failure","createdAt":"2026-11-24T12:15:00Z","url":"https://example.test/run/beta","pullRequests":[{"number":568,"base":{"sha":"base-distinct"}}]},
             {"headSha":"sha-no-id","workflowName":"Renamed Workflow","workflowPath":".github/workflows/shared.yml@refs/heads/main","status":"completed","conclusion":"success","createdAt":"2026-11-24T12:16:00Z","url":"https://example.test/run/no-id-old","pullRequests":[{"number":569,"base":{"sha":"base-no-id"}}]},
             {"headSha":"sha-no-id","workflowName":"New Display Name","workflowPath":".github/workflows/shared.yml@refs/pull/569/merge","status":"completed","conclusion":"failure","createdAt":"2026-11-24T12:17:00Z","url":"https://example.test/run/no-id-new","pullRequests":[{"number":569,"base":{"sha":"base-no-id"}}]},
+            {"headSha":"sha-mixed-id","workflowName":"Shared Workflow","workflowPath":".github/workflows/mixed.yml@refs/heads/main","status":"completed","conclusion":"success","createdAt":"2026-11-24T12:18:00Z","url":"https://example.test/run/mixed-old","pullRequests":[{"number":570,"base":{"sha":"base-mixed-id"}}]},
+            {"headSha":"sha-mixed-id","workflowName":"Shared Workflow","workflowPath":".github/workflows/mixed.yml@refs/pull/570/merge","workflowId":91,"status":"completed","conclusion":"failure","createdAt":"2026-11-24T12:19:00Z","url":"https://example.test/run/mixed-new","pullRequests":[{"number":570,"base":{"sha":"base-mixed-id"}}]},
+            {"headSha":"sha-at-sign","workflowName":"Shared CI","workflowPath":".github/workflows/check@linux.yml@refs/heads/main","workflowId":92,"status":"completed","conclusion":"success","createdAt":"2026-11-24T12:20:00Z","url":"https://example.test/run/check-linux","pullRequests":[{"number":571,"base":{"sha":"base-at-sign"}}]},
+            {"headSha":"sha-at-sign","workflowName":"Shared CI","workflowPath":".github/workflows/check@windows.yml@refs/heads/main","workflowId":93,"status":"completed","conclusion":"failure","createdAt":"2026-11-24T12:21:00Z","url":"https://example.test/run/check-windows","pullRequests":[{"number":571,"base":{"sha":"base-at-sign"}}]},
             {"headSha":"sha-unassociated","workflowName":"No PR association","status":"completed","conclusion":"success","createdAt":"2026-11-24T12:12:00Z","url":"https://example.test/run/no-pr","pullRequests":[]}
           ]
           JSON
@@ -689,6 +695,16 @@ jobs:
           if grep -Fq 'run/no-id-old' <<< "$row569"; then
             echo "older same-path workflow run was not grouped by path when workflow IDs were absent" >&2; exit 1
           fi
+          row570="$(grep -F '| [#570]' <<< "$output")"
+          [[ "$(grep -oF 'Shared Workflow:' <<< "$row570" | wc -l | tr -d ' ')" -eq 1 ]]
+          grep -Fq 'run/mixed-new' <<< "$row570"
+          if grep -Fq 'run/mixed-old' <<< "$row570"; then
+            echo "mixed-ID duplicate workflow path was rendered twice" >&2; exit 1
+          fi
+          row571="$(grep -F '| [#571]' <<< "$output")"
+          [[ "$(grep -oF 'Shared CI:' <<< "$row571" | wc -l | tr -d ' ')" -eq 2 ]]
+          grep -Fq 'run/check-linux' <<< "$row571"
+          grep -Fq 'run/check-windows' <<< "$row571"
           if grep -q 'evil.test' <<< "$output"; then
             echo "untrusted PR title URL was not escaped" >&2; exit 1
           fi
