@@ -45,9 +45,60 @@ internal fun deletedProjectStore(directory: File) = DurableJsonFile(
     encode = { ids: Set<String> -> JSONArray(ids.sorted()).toString() }
 )
 
+/**
+ * Process-local project-ID index. Catalog writes and normal reads publish the active IDs;
+ * file metadata invalidates the cache after an external restore or direct catalog replacement.
+ */
+private object ProjectIdIndex {
+    private val monitor = Any()
+    private var directoryPath: String? = null
+    private var activeIds: Set<String> = emptySet()
+    private var projectsModified = Long.MIN_VALUE
+    private var projectsLength = Long.MIN_VALUE
+    private var deletedModified = Long.MIN_VALUE
+    private var deletedLength = Long.MIN_VALUE
+    private var initialized = false
+
+    fun publish(directory: File, projects: List<Project>) = synchronized(monitor) {
+        val projectsFile = File(directory, "projects.json")
+        val deletedFile = File(directory, "deleted_projects.json")
+        directoryPath = directory.absolutePath
+        activeIds = projects.mapTo(linkedSetOf()) { it.id }
+        projectsModified = projectsFile.lastModified()
+        projectsLength = projectsFile.length()
+        deletedModified = deletedFile.lastModified()
+        deletedLength = deletedFile.length()
+        initialized = true
+    }
+
+    fun contains(context: Context, projectId: String): Boolean {
+        val directory = context.filesDir
+        val projectsFile = File(directory, "projects.json")
+        val deletedFile = File(directory, "deleted_projects.json")
+        val cached = synchronized(monitor) {
+            if (initialized &&
+                directoryPath == directory.absolutePath &&
+                projectsModified == projectsFile.lastModified() &&
+                projectsLength == projectsFile.length() &&
+                deletedModified == deletedFile.lastModified() &&
+                deletedLength == deletedFile.length()
+            ) activeIds else null
+        }
+        if (cached != null) return projectId in cached
+
+        // Cold start or a restored/replaced catalog: rebuild once through the canonical
+        // repair path, which republishes the index while holding the maintenance lease.
+        val loaded = loadProjects(context)
+        return loaded.any { it.id == projectId }
+    }
+}
+
 /** Blocking storage API. Android callers must execute it on a worker dispatcher. */
-fun saveProjects(context: Context, projects: List<Project>) =
-    projectStore(context.filesDir).write(projects.ifEmpty { defaultProjects() })
+fun saveProjects(context: Context, projects: List<Project>) = GlafiraFileMaintenance.withExclusive {
+    val saved = projects.ifEmpty { defaultProjects() }
+    projectStore(context.filesDir).write(saved)
+    ProjectIdIndex.publish(context.filesDir, saved)
+}
 
 /**
  * Blocking storage API: reads and may repair the project store under the maintenance gate.
@@ -71,7 +122,7 @@ fun loadProjects(context: Context): List<Project> = GlafiraFileMaintenance.withE
     }
     val projects = normalizedStored.filterNot { it.id in deleted }.ifEmpty { fallback }
     val missing = builtInProjects.filter { candidate -> candidate.id !in deleted && projects.none { it.id == candidate.id } }
-    if (normalizedStored != stored || missing.isNotEmpty() || projects != normalizedStored || !File(context.filesDir, "projects.json").exists()) {
+    val finalProjects = if (normalizedStored != stored || missing.isNotEmpty() || projects != normalizedStored || !File(context.filesDir, "projects.json").exists()) {
         store.update({ fallback }) { current ->
             val repaired = current.map { project ->
                 val canonical = builtInProjects.firstOrNull { it.id == project.id }
@@ -84,11 +135,22 @@ fun loadProjects(context: Context): List<Project> = GlafiraFileMaintenance.withE
             kept + missing.filter { candidate -> kept.none { it.id == candidate.id } }
         }
     } else projects
+    ProjectIdIndex.publish(context.filesDir, finalProjects)
+    finalProjects
 }
 
 /** Blocking storage API. Android callers must execute it on a worker dispatcher. */
 fun updateProjects(context: Context, transform: (List<Project>) -> List<Project>): List<Project> =
-    projectStore(context.filesDir).update(::defaultProjects) { transform(it).ifEmpty { defaultProjects() } }
+    GlafiraFileMaintenance.withExclusive {
+        val updated = projectStore(context.filesDir).update(::defaultProjects) {
+            transform(it).ifEmpty { defaultProjects() }
+        }
+        ProjectIdIndex.publish(context.filesDir, updated)
+        updated
+    }
+
+internal fun isProjectActive(context: Context, projectId: String): Boolean =
+    ProjectIdIndex.contains(context, projectId)
 
 
 internal data class ProjectCatalogSelection(val selected: Project, val projects: List<Project>)
