@@ -108,7 +108,17 @@ jobs:
             echo "cannot allocate verified rendered rows file" >&2
             exit 2
           }
-          trap 'rm -f -- "$prs_rows_file" "$prs_rows_copy_file" "$rendered_rows_file" "$rendered_readback_file"' EXIT
+          rendered_publish_file="$(mktemp "$RUNNER_TEMP/dispatcher-rendered-publish.XXXXXX")" || {
+            rm -f -- "$prs_rows_file" "$prs_rows_copy_file" "$rendered_rows_file" "$rendered_readback_file"
+            echo "cannot allocate final rendered publication file" >&2
+            exit 2
+          }
+          final_readback_file="$(mktemp "$RUNNER_TEMP/dispatcher-final-readback.XXXXXX")" || {
+            rm -f -- "$prs_rows_file" "$prs_rows_copy_file" "$rendered_rows_file" "$rendered_readback_file" "$rendered_publish_file"
+            echo "cannot allocate final rendered readback file" >&2
+            exit 2
+          }
+          trap 'rm -f -- "$prs_rows_file" "$prs_rows_copy_file" "$rendered_rows_file" "$rendered_readback_file" "$rendered_publish_file" "$final_readback_file"' EXIT
           if ! jq -c '.[]' "$prs_file" > "$prs_rows_file"; then
             echo "pull request inventory rows could not be materialized" >&2
             exit 2
