@@ -24,6 +24,13 @@ internal fun persistDraftIfProjectActive(
     persist()
 }
 
+/** A stale screen must not reload a draft after the project deletion tombstone commits. */
+internal fun readDraftIfProjectActive(
+    projectId: String,
+    deletedProjectIds: Set<String>,
+    read: () -> String
+): String = if (projectId in deletedProjectIds) "" else read()
+
 /** Blocking storage API. Android callers must execute it on a worker dispatcher. */
 fun saveDraft(context: Context, projectId: String, agentName: String, text: String) = GlafiraFileMaintenance.withExclusive {
     // Project deletion writes this tombstone under the same maintenance lock. Checking
@@ -40,10 +47,13 @@ fun saveDraft(context: Context, projectId: String, agentName: String, text: Stri
 
 /** Blocking storage API. Android callers must execute it on a worker dispatcher. */
 fun loadDraft(context: Context, projectId: String, agentName: String): String = GlafiraFileMaintenance.withExclusive {
-    val prefs = context.getSharedPreferences("glafira_prefs", Context.MODE_PRIVATE)
-    val key = draftKey(projectId, agentName)
-    if (prefs.contains(key)) prefs.getString(key, "") ?: ""
-    else prefs.getString("draft_${projectId}_$agentName", "") ?: ""
+    val deletedProjectIds = deletedProjectStore(context.filesDir).read { emptySet() }
+    readDraftIfProjectActive(projectId, deletedProjectIds) {
+        val prefs = context.getSharedPreferences("glafira_prefs", Context.MODE_PRIVATE)
+        val key = draftKey(projectId, agentName)
+        if (prefs.contains(key)) prefs.getString(key, "") ?: ""
+        else prefs.getString("draft_${projectId}_$agentName", "") ?: ""
+    }
 }
 
 fun clearDraft(context: Context, projectId: String, agentName: String) {
