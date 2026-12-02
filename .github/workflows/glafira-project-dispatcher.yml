@@ -1226,7 +1226,7 @@ jobs:
           GH_RESET
           cat > "$tmp/fake-bin/sleep" <<'SLEEP_RESET'
           #!/usr/bin/env bash
-          printf '%s\\n' "$1" >> "$DISPATCHER_RESET_SLEEP_LOG"
+          printf '%s\n' "$1" >> "$DISPATCHER_RESET_SLEEP_LOG"
           SLEEP_RESET
           chmod +x "$tmp/fake-bin/date" "$tmp/fake-bin/gh" "$tmp/fake-bin/sleep"
           DISPATCHER_RESET_COUNTER="$tmp/reset-count" DISPATCHER_RESET_SLEEP_LOG="$tmp/reset-sleeps" PATH="$tmp/fake-bin:$PATH" \
