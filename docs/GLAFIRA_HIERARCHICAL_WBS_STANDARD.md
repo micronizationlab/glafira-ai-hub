@@ -401,3 +401,14 @@ A false-green check is never re-labelled PASS. A one-time exception may be used 
 - **Post-W08 merge rule:** W08 PR #801 and lifecycle reconciliation PR #863 are merged. This W09 branch is rebuilt on the resulting exact Main `2f217db134a6fa953389674277b6f8689fda43ad`; verify the diff contains only W09 registration files and rerun exact-head checks after this owner-override update.
 - **Merge reconciliation rule:** after this reservation PR merges, before any subsequent reservation is accepted, reconcile the merged PR against the ledger. If W09 is still READY, append the exact merge SHA and READY → RESERVED event, and update only the W09 status cell in `docs/GLAFIRA_EXECUTION_LEDGER.md` plus the matching W09 status/lifecycle projection in this §16 section in the same reconciliation commit; hold all further registrations until this reconciliation is complete.
 - **Lifecycle at registration:** on 2026-11-30 W09 entered READY under the explicit owner priority override. This is the registration-time transition, not an immutable current-status claim; current status is determined by the W09 Status cell in `docs/GLAFIRA_EXECUTION_LEDGER.md` and subsequent append-only lifecycle events. The exact reservation-PR merge SHA will record READY → RESERVED in a separate append-only event. The future design file remains blocked until a separate exact post-merge Main/path pin is recorded.
+
+
+## 15. Backup/Android shared file-maintenance WBS registration — W14
+
+- `1.2.2` — Shared local file-maintenance and storage concurrency.
+- `1.2.2.1` — Maintenance gate and lock semantics.
+- `1.2.2.1.1` — Bounded file-maintenance lock.
+- `1.2.2.1.1.1` — Fair lock implementation and caller migration.
+- `1.2.2.1.1.1.1` — Implement bounded reentrant file-maintenance lock and nonblocking UI storage operations; Work Item `GLAFIRA-S000-W14`; registered parent `1.2.2.1.1.1`; issue #775.
+
+This is an owner-requested cross-workstream task with no single legacy Program 150 step. Its exclusive production/test paths, exact-base reservation, numbered implementation, lock-order invariant and acceptance criteria are recorded in the canonical Execution Ledger under the W14 reservation entry. Reservation state is READY while the documentation-only PR is unmerged; implementation is not authorized until the reservation is merged to protected Main and the post-merge ownership scan is recorded. The prior closed unmerged reservation drafts #778/#800 (and historical #799) are retained as history and do not authorize source edits.
