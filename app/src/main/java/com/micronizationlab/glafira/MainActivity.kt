@@ -868,7 +868,6 @@ fun ChatScreen(
     var isSearching by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var showTransferDialog by remember { mutableStateOf(false) }
-    var transientState.transferInProgress by remember { mutableStateOf(false) }
     var showPinnedPanel by remember { mutableStateOf(false) }
     var messageActionIndex by remember { mutableStateOf<Int?>(null) }
     var showClearConfirm by remember { mutableStateOf(false) }
