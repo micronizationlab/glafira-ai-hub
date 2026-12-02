@@ -405,19 +405,31 @@ jobs:
           fetch_script="$3"
           comparator="$4"
           repo="$5"
+          working_directory="$PWD"
           [[ "$comparator" != "-" && "$comparator" != -* && -f "$comparator" && -r "$comparator" ]] &&
             bash -n -- "$comparator" || { echo "UNKNOWN: comparator is missing, unreadable or invalid." >&2; exit 1; }
           [[ "$fetch_script" != "-" && "$fetch_script" != -* && -f "$fetch_script" && -r "$fetch_script" ]] ||
             { echo "UNKNOWN: PR inventory fetch script is missing or unreadable." >&2; exit 1; }
           [[ "$latest_file" != "-" && -n "$latest_file" ]] ||
             { echo "UNKNOWN: second PR snapshot destination must be a file path." >&2; exit 1; }
+          [[ "$previous_file" = /* ]] || previous_file="$working_directory/$previous_file"
+          [[ "$fetch_script" = /* ]] || fetch_script="$working_directory/$fetch_script"
+          [[ "$comparator" = /* ]] || comparator="$working_directory/$comparator"
           latest_dir_with_sentinel="$(dirname -- "$latest_file"; printf '.')"
-          latest_dir="${latest_dir_with_sentinel%$'\x0a'.}"
+          latest_dir="${latest_dir_with_sentinel%$'\\x0a'.}"
+          latest_file_name="${latest_file##*/}"
+          [[ -n "$latest_file_name" && "$latest_file_name" != "." && "$latest_file_name" != ".." ]] ||
+            { echo "UNKNOWN: second PR snapshot destination must name a file." >&2; exit 1; }
+          [[ "$latest_dir" = /* ]] || latest_dir="$working_directory/$latest_dir"
           [[ -d "$latest_dir" && ! -L "$latest_dir" ]] ||
             { echo "UNKNOWN: second PR snapshot parent is not a safe directory." >&2; exit 1; }
-          [[ ! -e "$latest_file" && ! -L "$latest_file" ]] ||
+          [[ ! -e "$latest_dir/$latest_file_name" && ! -L "$latest_dir/$latest_file_name" ]] ||
             { echo "UNKNOWN: cannot create second PR snapshot '$latest_file'; destination already exists or is not a regular new path." >&2; exit 1; }
-          latest_tmp="$(mktemp -- "$latest_dir/.glafira-pr-snapshot.XXXXXX")" ||
+          # Work from the destination directory so the staging pathname is short
+          # even when the valid destination's parent is near PATH_MAX.
+          cd -- "$latest_dir" ||
+            { echo "UNKNOWN: cannot enter second PR snapshot parent directory." >&2; exit 1; }
+          latest_tmp="$(mktemp -- ".glafira-pr-snapshot.XXXXXX")" ||
             { echo "UNKNOWN: cannot allocate second PR snapshot staging file." >&2; exit 1; }
           trap 'rm -f -- "$latest_tmp"' EXIT
           if ! bash "$fetch_script" "$repo" > "$latest_tmp"; then
@@ -426,12 +438,12 @@ jobs:
           fi
           [[ -f "$latest_tmp" && ! -L "$latest_tmp" ]] ||
             { echo "UNKNOWN: second PR snapshot staging output is not a regular file." >&2; exit 1; }
-          mv -nT -- "$latest_tmp" "$latest_file" ||
+          mv -nT -- "$latest_tmp" "$latest_file_name" ||
             { echo "UNKNOWN: could not atomically publish the second PR snapshot." >&2; exit 1; }
-          [[ ! -e "$latest_tmp" && -f "$latest_file" && ! -L "$latest_file" ]] ||
+          [[ ! -e "$latest_tmp" && -f "$latest_file_name" && ! -L "$latest_file_name" ]] ||
             { echo "UNKNOWN: second PR snapshot destination changed during publication." >&2; exit 1; }
           set +e
-          bash "$comparator" "$previous_file" "$latest_file"
+          bash "$comparator" "$previous_file" "$latest_file_name"
           comparison_status=$?
           set -e
           case "$comparison_status" in
