@@ -504,7 +504,8 @@ jobs:
           }'
           graphql_stderr="$(mktemp)"
           rest_stderr="$(mktemp)"
-          trap 'rm -f "$graphql_stderr" "$rest_stderr"' EXIT
+          rest_validation_stderr="$(mktemp)"
+          trap 'rm -f "$graphql_stderr" "$rest_stderr" "$rest_validation_stderr"' EXIT
           gh_api_with_rate_limit_retry() {
             local error_file="$1"
             shift
@@ -620,7 +621,9 @@ jobs:
                 | ($numbers | length) == ($numbers | unique | length)
               )
             )
-          ' >/dev/null <<< "$rest_pages" || {
+          ' >/dev/null 2>"$rest_validation_stderr" <<< "$rest_pages" || {
+            validation_diagnostic="$(redact_diagnostic "$rest_validation_stderr" 512)"
+            [[ -n "$validation_diagnostic" ]] || validation_diagnostic="REST validation diagnostic unavailable."
             shape="$(jq -c 'if type == "array" then {root:"array",length:length,firstType:(.[0] | type),firstLength:(if (.[0] | type) == "array" then (.[0] | length) else null end)} else {root:(type)} end' <<< "$rest_pages" 2>/dev/null || printf 'unparseable')"
             bad_records="$(jq -c '
               def valid_record:
@@ -650,7 +653,7 @@ jobs:
                   baseShaType: (if type != "object" then type elif (.base | type) == "object" then (.base.sha | type) else (.base | type) end)
                 }] | .[:5]
             ' <<< "$rest_pages" 2>/dev/null || printf 'unavailable')"
-            echo "ERROR: REST open-PR inventory contains malformed pages or records (shape: $shape; bad records: $bad_records)." >&2
+            echo "ERROR: REST open-PR inventory contains malformed pages or records (shape: $shape; bad records: $bad_records; validation: $validation_diagnostic)." >&2
             exit 2
           }
           jq '
