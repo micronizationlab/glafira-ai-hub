@@ -456,7 +456,8 @@ jobs:
           cat > "$tmp/failing-projection-jq/jq" <<'JQ'
           #!/usr/bin/env bash
           if [[ "$*" == *'contexts.nodes[]?'* ]]; then
-            printf '%s\\n' 'synthetic projection failure github_pat_0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-0123456789' >&2
+            printf '%s' '[{"partial":true}]'
+            printf '%s\n' 'synthetic projection failure github_pat_0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-0123456789' >&2
             exit 42
           fi
           exec /usr/bin/jq "$@"
