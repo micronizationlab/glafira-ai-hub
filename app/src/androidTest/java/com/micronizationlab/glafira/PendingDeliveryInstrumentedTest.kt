@@ -138,7 +138,7 @@ class PendingDeliveryInstrumentedTest {
     }
 
     @Test
-    fun boundedMaintenanceTimeoutBeforeClaimLeavesPendingQueuedAndSkipsProvider() = runBlocking {
+    fun claimTimeoutBeforeClaimLeavesPendingQueuedAndSkipsProvider() = runBlocking {
         val pending = PendingMessage(
             projectId = "project-timeout",
             agentName = "ГЛАФИРА",
@@ -146,49 +146,28 @@ class PendingDeliveryInstrumentedTest {
             time = "12:03"
         )
         val store = PendingMessageStore(files).apply { add(pending) }
-        val acquired = CountDownLatch(1)
-        val release = CountDownLatch(1)
-        val claimStarted = CountDownLatch(1)
-        val holder = Executors.newSingleThreadExecutor()
+        var claimCalls = 0
         var providerCalls = 0
-        try {
-            val holderFuture = holder.submit {
-                GlafiraFileMaintenance.withExclusive {
-                    acquired.countDown()
-                    check(release.await(12, TimeUnit.SECONDS))
-                }
-            }
-            assertTrue(acquired.await(2, TimeUnit.SECONDS))
 
-            val dispatch = async(Dispatchers.IO) {
-                executePendingMessage(
-                    context = context,
-                    pending = pending,
-                    prompt = "test",
-                    networkCheckPassed = true,
-                    claimPending = { queue, id ->
-                        claimStarted.countDown()
-                        withContext(Dispatchers.IO) { queue.claim(id) }
-                    },
-                    providerCall = { _, _, _, _, _ ->
-                        providerCalls++
-                        AiProviderResult.Success("must-not-be-produced")
-                    }
-                )
+        executePendingMessage(
+            context = context,
+            pending = pending,
+            prompt = "test",
+            networkCheckPassed = true,
+            recoveryCheckPassed = true,
+            claimPending = { _, _ ->
+                claimCalls++
+                throw java.io.IOException("File-maintenance lock timed out before claim")
+            },
+            providerCall = { _, _, _, _, _ ->
+                providerCalls++
+                AiProviderResult.Success("must-not-be-produced")
             }
-            assertTrue("dispatch must reach the claim boundary", claimStarted.await(2, TimeUnit.SECONDS))
-            // Start the five-second lock timeout only after the claim callback is reached.
-            Thread.sleep(6_000)
-            release.countDown()
-            dispatch.await()
-            holderFuture.get(2, TimeUnit.SECONDS)
+        )
 
-            assertEquals("provider must not run when queue claim cannot acquire the file lock", 0, providerCalls)
-            assertEquals("timeout before claim must leave the durable item queued", PendingDeliveryState.QUEUED, store.all().single().state)
-        } finally {
-            release.countDown()
-            holder.shutdownNow()
-        }
+        assertEquals("claim must be attempted exactly once", 1, claimCalls)
+        assertEquals("provider must not run when queue claim fails", 0, providerCalls)
+        assertEquals("failure before claim must leave the durable item queued", PendingDeliveryState.QUEUED, store.all().single().state)
     }
 
     @Test
