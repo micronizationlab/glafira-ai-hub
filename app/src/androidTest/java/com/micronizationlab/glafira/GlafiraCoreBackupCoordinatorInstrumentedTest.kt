@@ -148,6 +148,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             fixtureRuntimeHooks.pauseContexts.clear()
             fixtureRuntimeHooks.pauseCount = 0
             fixtureRuntimeHooks.failPauseForRestoreCount = 0
+            fixtureRuntimeHooks.seedUnexpectedSnapshotSiblingAtParentSyncFailure = false
             fixtureRuntimeHooks.failPlaintextSnapshotDirectorySyncOnce = false
             fixtureRuntimeHooks.beforeRollbackJournalReservation = null
             val aliasSuffix = testRunId.replace("-", "")
