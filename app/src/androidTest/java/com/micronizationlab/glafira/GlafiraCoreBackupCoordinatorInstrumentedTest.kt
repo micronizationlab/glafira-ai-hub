@@ -552,7 +552,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         name: Path,
         expectedFileKey: Any,
         runId: String,
-        expectedContents: String? = null
+        expectedContents: String? = null,
+        afterQuarantineMove: () -> Unit = {}
     ) {
         check(fixtureLifetimeFileLock?.isValid == true) {
             "Rollback journal entry removal requires the cross-process fixture lifetime lock."
@@ -571,6 +572,10 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 throw IOException("Rollback cleanup quarantine already exists; refusing ambiguous retry state.")
             } catch (_: NoSuchFileException) {
                 directory.move(name, directory, quarantineName)
+                // Persist the quarantine directory entry before unlinking it. If the
+                // process stops after this point, the next cleanup can discover and
+                // validate the deterministic quarantine name.
+                afterQuarantineMove()
             }
         }
         val moved = directory.getFileAttributeView(
@@ -832,7 +837,17 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                     val expectedContent = if (originalNameForQuarantine(name.toString()) == "test-owner") runId else null
                                     removeValidatedJournalEntry(
                                         journalDirectory, name, expectedEntryKey, runId, expectedContent
-                                    )
+                                    ) {
+                                        checkDirectoryDescriptorIdentity(
+                                            expectedJournal, journalDirectoryFd, expectedJournalKey,
+                                            expectedJournalStat.st_dev, expectedJournalStat.st_ino
+                                        )
+                                        Os.fsync(journalDirectoryFd)
+                                        checkDirectoryDescriptorIdentity(
+                                            expectedJournal, journalDirectoryFd, expectedJournalKey,
+                                            expectedJournalStat.st_dev, expectedJournalStat.st_ino
+                                        )
+                                    }
                                 }
                             }
                             beforeJournalPathValidation()
