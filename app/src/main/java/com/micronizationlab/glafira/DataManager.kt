@@ -45,9 +45,14 @@ internal fun deletedProjectStore(directory: File) = DurableJsonFile(
     encode = { ids: Set<String> -> JSONArray(ids.sorted()).toString() }
 )
 
+/** Blocking storage API. Android callers must execute it on a worker dispatcher. */
 fun saveProjects(context: Context, projects: List<Project>) =
     projectStore(context.filesDir).write(projects.ifEmpty { defaultProjects() })
 
+/**
+ * Blocking storage API: reads and may repair the project store under the maintenance gate.
+ * Android callers must execute it on a worker dispatcher, never during composition or a UI callback.
+ */
 fun loadProjects(context: Context): List<Project> = GlafiraFileMaintenance.withExclusive {
     val store = projectStore(context.filesDir)
     val deleted = deletedProjectStore(context.filesDir).read { emptySet() }
@@ -81,6 +86,7 @@ fun loadProjects(context: Context): List<Project> = GlafiraFileMaintenance.withE
     } else projects
 }
 
+/** Blocking storage API. Android callers must execute it on a worker dispatcher. */
 fun updateProjects(context: Context, transform: (List<Project>) -> List<Project>): List<Project> =
     projectStore(context.filesDir).update(::defaultProjects) { transform(it).ifEmpty { defaultProjects() } }
 
@@ -90,6 +96,7 @@ fun updateProjects(context: Context, transform: (List<Project>) -> List<Project>
  * Returning the existing stable-ID workspace prevents a user-created duplicate of
  * built-in projects such as "Личное" and "ВодородАктив".
  */
+/** Blocking storage API. Android callers must execute it on a worker dispatcher. */
 fun createOrSelectProject(context: Context, name: String): Project {
     val normalizedName = name.trim()
     require(normalizedName.isNotBlank()) { "Укажите название проекта." }
