@@ -1280,7 +1280,11 @@ jobs:
           echo "gh: API rate limit exceeded for installation (HTTP 403)" >&2
           exit 1
           GH_RATE_LIMIT_ALWAYS
-          chmod +x "$tmp/fake-bin/gh"
+          cat > "$tmp/fake-bin/sleep" <<'SLEEP_RATE_LIMIT_ALWAYS'
+          #!/usr/bin/env bash
+          printf '%s\n' "$1" >> "$DISPATCHER_RATE_LIMIT_SLEEP_LOG"
+          SLEEP_RATE_LIMIT_ALWAYS
+          chmod +x "$tmp/fake-bin/gh" "$tmp/fake-bin/sleep"
           if DISPATCHER_RATE_LIMIT_COUNTER="$tmp/persistent-rate-limit-count" DISPATCHER_RATE_LIMIT_SLEEP_LOG="$tmp/persistent-rate-limit-sleeps" PATH="$tmp/fake-bin:$PATH" \
             bash "$fetch_runs" micronizationlab/glafira-ai-hub "$tmp/rate-limit-prs.json" > "$tmp/persistent-rate-limit-runs.json" 2> "$tmp/persistent-rate-limit-error.log"; then
             echo "persistent Actions API rate limit was incorrectly accepted" >&2; exit 1
