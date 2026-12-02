@@ -28,9 +28,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 fun saveApiKey(context: Context, key: String): Boolean =
     EncryptedApiKeyStore.save(context, "gigachat_api_key", key)
@@ -41,7 +39,6 @@ fun loadApiKey(context: Context): String =
 @Composable
 fun SettingsScreen(onBack: () -> Unit, currentProject: Project? = null) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val peerConsultationKey = currentProject?.id?.let { "peer_consultation_enabled_$it" } ?: "peer_consultation_enabled"
     val peerProvidersKey = currentProject?.id?.let { "peer_consultation_providers_$it" } ?: "peer_consultation_providers"
     // Keep decrypted provider secrets out of Compose state; blank input means keep existing.
@@ -64,7 +61,6 @@ fun SettingsScreen(onBack: () -> Unit, currentProject: Project? = null) {
     var workingExpanded by remember { mutableStateOf(true) }
     var pendingExpanded by remember { mutableStateOf(true) }
     var showDeleteProjectConfirm by remember { mutableStateOf(false) }
-    var deleteHistoryBusy by remember { mutableStateOf(false) }
     var exportResult by remember { mutableStateOf<String?>(null) }
     var biometricEnabled by remember { mutableStateOf(isBiometricEnabled(context)) }
     var showPasswordVault by remember { mutableStateOf(false) }
@@ -672,30 +668,17 @@ fun SettingsScreen(onBack: () -> Unit, currentProject: Project? = null) {
 
     if (showDeleteProjectConfirm && currentProject != null) {
         AlertDialog(
-            onDismissRequest = { if (!deleteHistoryBusy) showDeleteProjectConfirm = false },
+            onDismissRequest = { showDeleteProjectConfirm = false },
             title = { Text("Удалить историю проекта?", color = Color(0xFF202020)) },
             text = { Text("Все чаты и закрепления проекта «${currentProject.name}» будут удалены безвозвратно. Сам проект останется.", color = Tx, fontSize = 12.sp) },
             confirmButton = {
-                TextButton(enabled = !deleteHistoryBusy, onClick = {
-                    val projectId = currentProject.id
-                    deleteHistoryBusy = true
-                    scope.launch {
-                        try {
-                            val deleted = withContext(Dispatchers.IO) {
-                                deleteProjectHistory(context, projectId)
-                            }
-                            showDeleteProjectConfirm = false
-                            ToastHelper.short(context, "Удалено элементов истории: $deleted")
-                        } catch (error: Exception) {
-                            ToastHelper.short(context, error.message ?: "Не удалось удалить историю проекта.")
-                        } finally {
-                            deleteHistoryBusy = false
-                        }
-                    }
-                }) { Text(if (deleteHistoryBusy) "УДАЛЕНИЕ..." else "УДАЛИТЬ", color = Red) }
+                TextButton(onClick = {
+                    deleteProjectHistory(context, currentProject.id)
+                    showDeleteProjectConfirm = false
+                }) { Text("УДАЛИТЬ", color = Red) }
             },
             dismissButton = {
-                TextButton(enabled = !deleteHistoryBusy, onClick = { showDeleteProjectConfirm = false }) { Text("ОТМЕНА", color = Tx) }
+                TextButton(onClick = { showDeleteProjectConfirm = false }) { Text("ОТМЕНА", color = Tx) }
             }
         )
     }
