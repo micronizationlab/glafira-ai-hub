@@ -115,7 +115,7 @@ Every contributor and AI helper, including Berestovkon, must follow [PR Size and
 - Never push directly to main, merge your own PR, bypass protection or report skipped/cancelled checks as passed.
 - If the task exceeds the limit, stop and submit a short split plan before coding.
 
-These limits apply to every assistant/helper without exception based on contributor identity. The policy document is normative; if this handoff conflicts with it, the stricter rule applies.
+These limits apply to every assistant/helper without exception based on contributor identity. The policy document is normative; if this handoff conflicts with it, the policy controls, including any specific written owner-authorized exception recorded under Section 9 for its named PR and existing scope.
 
 ## 7. How to collaborate safely
 
