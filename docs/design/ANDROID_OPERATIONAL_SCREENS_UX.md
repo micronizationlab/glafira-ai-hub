@@ -76,7 +76,16 @@ Copy history operates only on the selected project's chats/pins, never the globa
 
 Keep Password Vault under Account & Security with its lock/availability state and existing authentication/recovery requirements. Keep Backup & Recovery reachable from Settings; project export and backup are separate operations. GitHub integration shows account/scopes only when confirmed, explains app identity and requested access, separates GitHub credentials from AI keys, and provides disconnect/revoke when supported.
 
-## 6. Responsive, accessibility and handoff
+## 6. Visual system — ICQ 2003 with restrained macOS gloss
+
+- Use the shared semantic palette and component roles in `docs/design/DESIGN_TOKENS.md`; Android Compose must consume the matching `GlafiraDesignTokens` implementation rather than introducing one-off colors.
+- Preserve the recognizable ICQ-era chat character: compact message rhythm, clear sender identity, friendly green accents and the five-petal green GLAFIRA flower as the brand mark. Use the approved vector asset when available; do not substitute a flower emoji or invent a different mark.
+- Add restrained Apple/macOS-style polish only at component level: one soft surface gradient, a thin top-edge highlight, one subtle border and one elevation layer. The shared `Gloss` primitives define the light/dark endpoints; do not add full-screen glass, blur, stacked shadows or animated reflections.
+- Keep task/approval screens calmer than the chat surface. High-attention approval details use clear hierarchy and visible scope/hash/expiry, not decorative gloss that competes with the decision.
+- Light and dark themes preserve the same semantic roles and status meanings. Green is not a universal success indicator: use the documented neutral/warning/danger/information colors with text and icons, and never rely on color alone.
+- The visual layer must not alter security semantics, project scoping, consent, provider health or destructive-action confirmation.
+
+## 7. Responsive, accessibility and handoff
 
 - 360–599dp: one column; 600–839dp: one column + optional rail; 840dp+: section list/detail pane.
 - Forms scroll with IME; focused field and submit/cancel remain visible. Long dialogs become full-height/sheets. Long Russian labels wrap.
