@@ -1087,6 +1087,31 @@ printf '%s\n' "$normalized_pr" >> "$normalized_prs_file"
           ! grep -Fq "# GLAFIRA Project Dispatcher" "$tmp/publisher-shortened.md"
           echo "production publisher rejects shortened Markdown readback before publishing table: PASS"
 
+          # A shortened final summary staging write must leave the existing summary
+          # intact; only the diagnostic may be appended after the staged write fails.
+          atomic_summary="$tmp/publisher-atomic.md"
+          printf '%s\n' 'preexisting summary marker' > "$atomic_summary"
+          mkdir -p "$tmp/short-summary-cat-bin"
+          cat > "$tmp/short-summary-cat-bin/cat" <<'CAT'
+          #!/usr/bin/env bash
+          case "${1:-}" in
+            *publisher-atomic.md)
+              printf '%s\n' 'short candidate'
+              exit 0
+              ;;
+          esac
+          exec /bin/cat "$@"
+          CAT
+          chmod +x "$tmp/short-summary-cat-bin/cat"
+          if PATH="$tmp/short-summary-cat-bin:$PATH" bash "$RUNNER_TEMP/publish-dispatcher-status.sh" "$renderer" "$tmp/prs.json" "$tmp/runs.json" "$atomic_summary"; then
+            echo "production publisher accepted a shortened final summary staging write" >&2; exit 1
+          fi
+          grep -Fq 'preexisting summary marker' "$atomic_summary"
+          grep -Fq 'Staged step summary was shortened' "$atomic_summary"
+          ! grep -Fq '| PR |' "$atomic_summary"
+          ! grep -Fq '# GLAFIRA Project Dispatcher' "$atomic_summary"
+          echo "production publisher preserves the existing summary when final staging is shortened: PASS"
+
           mkdir -p "$tmp/fake-bin"
           # PR pagination and status-check pagination use independent GraphQL connections.
           cat > "$tmp/fake-bin/gh" <<'GH'
