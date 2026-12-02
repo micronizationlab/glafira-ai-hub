@@ -767,13 +767,19 @@ fun ChatScreen(
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
+    fun showStorageErrorOnMain(message: String) {
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            ToastHelper.short(context, message)
+        }
+    }
+
     fun enqueueDraftSave(value: String) {
         try {
             draftIoDispatcher.executor.execute {
                 try {
                     saveDraft(context, project.id, agent.n, value)
                 } catch (error: Exception) {
-                    ToastHelper.short(context, error.message ?: "Не удалось сохранить черновик.")
+                    showStorageErrorOnMain(error.message ?: "Не удалось сохранить черновик.")
                 }
             }
         } catch (error: Exception) {
@@ -808,7 +814,7 @@ fun ChatScreen(
                 try {
                     savePinned(context, historyKey, updated)
                 } catch (error: Exception) {
-                    ToastHelper.short(context, error.message ?: "Не удалось сохранить закрепления.")
+                    showStorageErrorOnMain(error.message ?: "Не удалось сохранить закрепления.")
                 }
             }
         } catch (error: Exception) {
@@ -909,14 +915,14 @@ fun ChatScreen(
             scope.launch {
                 try {
                     withContext(draftIoDispatcher) { clearDraft(context, project.id, agent.n) }
-                    if (inputText == text) inputText = ""
-                    onOpenSettings()
-                    ToastHelper.short(context, "Открыл настройки подключения GitHub.")
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
                     ToastHelper.short(context, error.message ?: "Не удалось очистить черновик.")
                 }
+                if (inputText == text) inputText = ""
+                onOpenSettings()
+                ToastHelper.short(context, "Открыл настройки подключения GitHub.")
             }
             return
         }
@@ -984,7 +990,9 @@ fun ChatScreen(
                                 } catch (error: Exception) {
                                     storageWarning = "Запрос сохранён в очереди, но историю чата не удалось обновить."
                                 }
-                                if (clearCurrentDraft) {
+                                if (clearCurrentDraft &&
+                                    loadDraft(context, requestedProjectId, requestedAgentName) == text
+                                ) {
                                     try {
                                         clearDraft(context, requestedProjectId, requestedAgentName)
                                     } catch (error: Exception) {
