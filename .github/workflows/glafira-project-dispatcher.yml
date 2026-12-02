@@ -1357,12 +1357,12 @@ jobs:
           # Exact combined budget: do not request another status-check page after the budget is exhausted.
           jq -cn '{data:{repository:{pullRequests:{pageInfo:{hasNextPage:false,endCursor:null},nodes:[{number:71,state:"OPEN",title:"check budget",headRefName:"budget",headRefOid:"check-budget-head",baseRefOid:"check-budget-base",isDraft:false,url:"https://example.test/71"}]}}}}' > "$tmp/check-budget-pr.json"
           check_budget_pr_bytes="$(wc -c < "$tmp/check-budget-pr.json" | tr -d '[:space:]')"
-          jq -cn '{data:{repository:{object:{oid:"check-budget-head",statusCheckRollup:{contexts:{totalCount:2,pageInfo:{hasNextPage:true,endCursor:"checks-cursor-one"},nodes:[{__typename:"CheckRun",databaseId:1,name:"budget-check",status:"COMPLETED",conclusion:"SUCCESS",detailsUrl:""}]}}}}},padding:""}' > "$tmp/check-budget-empty.json"
+          jq -cn '{data:{repository:{object:{oid:"check-budget-head",statusCheckRollup:{contexts:{totalCount:2,pageInfo:{hasNextPage:true,endCursor:"checks-cursor-one"},nodes:[{__typename:"CheckRun",id:\"check-budget-id\",databaseId:1,name:"budget-check",status:"COMPLETED",conclusion:"SUCCESS",detailsUrl:""}]}}}}},padding:""}' > "$tmp/check-budget-empty.json"
           check_budget_base="$(wc -c < "$tmp/check-budget-empty.json" | tr -d '[:space:]')"
           check_budget_padding=$((1024 - check_budget_pr_bytes - check_budget_base))
           (( check_budget_padding > 0 ))
           head -c "$check_budget_padding" /dev/zero | tr '\0' x > "$tmp/check-budget-padding"
-          jq -cn --rawfile padding "$tmp/check-budget-padding" '{data:{repository:{object:{oid:"check-budget-head",statusCheckRollup:{contexts:{totalCount:2,pageInfo:{hasNextPage:true,endCursor:"checks-cursor-one"},nodes:[{__typename:"CheckRun",databaseId:1,name:"budget-check",status:"COMPLETED",conclusion:"SUCCESS",detailsUrl:""}]}}}}},padding:$padding}' > "$tmp/check-budget-page.json"
+          jq -cn --rawfile padding "$tmp/check-budget-padding" '{data:{repository:{object:{oid:"check-budget-head",statusCheckRollup:{contexts:{totalCount:2,pageInfo:{hasNextPage:true,endCursor:"checks-cursor-one"},nodes:[{__typename:"CheckRun",id:\"check-budget-id\",databaseId:1,name:"budget-check",status:"COMPLETED",conclusion:"SUCCESS",detailsUrl:""}]}}}}},padding:$padding}' > "$tmp/check-budget-page.json"
           [[ "$(($(wc -c < "$tmp/check-budget-pr.json") + $(wc -c < "$tmp/check-budget-page.json")))" -eq 1024 ]]
           cat > "$tmp/fake-bin/gh" <<'GH_CHECK_BUDGET'
           #!/usr/bin/env bash
