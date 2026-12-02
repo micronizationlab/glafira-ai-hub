@@ -43,7 +43,7 @@ jobs:
               elif ((.workflowId // "") | tostring) != "" then "id:" + ((.workflowId) | tostring)
               else "name:" + (.workflowName // .name // "unknown") end;
           def dispatcher_run_is_eligible($run):
-            (((($run.workflowPath // "") | tostring | split("@") | .[0] // "" | safe_gsub("^\\s+|\\s+$"; "")) // "") as $path
+            (((($run.workflowPath // "") | tostring | split("@") | .[0] // "" | safe_gsub("^[[:space:]]+|[[:space:]]+$"; "")) // "") as $path
              | ($run.workflowName // $run.name // "") as $name
              | ($path != ".github/workflows/glafira-project-dispatcher.yml"
                 and ($path != "" or $name != "GLAFIRA Project Dispatcher")
@@ -104,7 +104,7 @@ jobs:
               | safe_gsub("[^[:alnum:] _,:;!?/-]"; " ");
             def safe_gsub($pattern; $replacement): try gsub($pattern; $replacement) catch "";
           def workflow_key:
-              ((.workflowPath // "") | tostring | split("@") | .[0] // "" | safe_gsub("^\\s+|\\s+$"; "")) as $path
+              ((.workflowPath // "") | tostring | split("@") | .[0] // "" | safe_gsub("^[[:space:]]+|[[:space:]]+$"; "")) as $path
               | if $path != "" then "path:" + $path
                 elif ((.workflowId // "") | tostring) != "" then "id:" + ((.workflowId) | tostring)
                 else "name:" + (.workflowName // .name // "unknown") end;
@@ -448,7 +448,7 @@ jobs:
               | flatten
               | map(select(type == "object"));
             def eligible($run):
-              (($run.workflowPath // "") | tostring | split("@") | .[0] // "" | safe_gsub("^\s+|\s+$"; "")) as $path
+              (($run.workflowPath // "") | tostring | split("@") | .[0] // "" | safe_gsub("^[[:space:]]+|[[:space:]]+$"; "")) as $path
               | ($run.workflowName // $run.name // "") as $name
               | $path != ".github/workflows/glafira-project-dispatcher.yml"
                 and ($path != "" or $name != "GLAFIRA Project Dispatcher")
