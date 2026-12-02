@@ -150,28 +150,25 @@ class PendingDeliveryInstrumentedTest {
     @Test
     fun absentJournalAllowsNormalDispatchToReachClaimBoundary() = runBlocking {
         val expectedPrompt = "persisted system prompt, distinct from fallback"
+        val expectedProvider = ProviderId.values().first { it != ProviderId.GIGACHAT }
         val pending = PendingMessage(
             projectId = "project-two",
             agentName = "ГЛАФИРА",
             text = "Обычная доставка",
             time = "12:01",
+            providerId = expectedProvider.name,
             systemPrompt = expectedPrompt
         )
         val store = PendingMessageStore(files).apply { add(pending) }
         var providerCalls = 0
         var receivedPrompt: String? = null
+        var receivedProvider: ProviderId? = null
+        var receivedClaim: PendingMessage? = null
         var receivedHistory: List<Msg> = emptyList()
-        val appCache = ApplicationProvider.getApplicationContext<Context>().cacheDir
-        val externalRecoveryMarker = File(appCache, "glafira-rollback-recovery-leftover.tmp")
-        val markerPath = externalRecoveryMarker.toPath()
-        val markerExistedBefore = Files.exists(markerPath, java.nio.file.LinkOption.NOFOLLOW_LINKS)
-        val markerWasSymlink = Files.isSymbolicLink(markerPath)
-        val markerBytesBefore = if (Files.isRegularFile(markerPath, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
-            externalRecoveryMarker.readBytes()
-        } else {
-            null
-        }
-        if (!markerExistedBefore) externalRecoveryMarker.writeBytes(byteArrayOf(0x47, 0x4c, 0x41, 0x46))
+        // The marker is private to this test fixture; no shared application cache path is touched.
+        val externalRecoveryMarker = File(cache, "glafira-rollback-recovery-leftover.tmp")
+        check(externalRecoveryMarker.createNewFile())
+        externalRecoveryMarker.writeBytes(byteArrayOf(0x47, 0x4c, 0x41, 0x46))
 
         try {
             executePendingMessage(
@@ -179,26 +176,31 @@ class PendingDeliveryInstrumentedTest {
                 pending = pending,
                 prompt = "fallback prompt must not replace persisted prompt",
                 networkCheckPassed = true,
-                providerCall = { _, _, _, history, effectivePrompt ->
+                providerCall = { _, claimed, provider, history, effectivePrompt ->
                     providerCalls++
+                    receivedClaim = claimed
+                    receivedProvider = provider
                     receivedPrompt = effectivePrompt
                     receivedHistory = history
                     AiProviderResult.Success("deterministic provider result")
                 }
             )
         } finally {
-            // Remove only the marker created by this test; preserve any pre-existing shared-cache artifact.
-            if (!markerExistedBefore) check(externalRecoveryMarker.delete())
-        }
-        if (markerExistedBefore) {
-            assertTrue("pre-existing shared-cache marker remains present", Files.exists(markerPath, java.nio.file.LinkOption.NOFOLLOW_LINKS))
-            if (markerWasSymlink) assertTrue("pre-existing shared-cache symlink is not followed or replaced", Files.isSymbolicLink(markerPath))
-            markerBytesBefore?.let { assertArrayEquals(it, externalRecoveryMarker.readBytes()) }
+            check(externalRecoveryMarker.delete())
         }
 
         assertEquals("normal dispatch reaches the provider exactly once", 1, providerCalls)
+        assertEquals("provider receives the non-fallback queued provider", expectedProvider, receivedProvider)
         assertEquals("provider receives the pending message's persisted system prompt", expectedPrompt, receivedPrompt)
-        assertTrue("provider receives the non-empty history including the pending user message", receivedHistory.any { it.text == pending.text })
+        val claim = checkNotNull(receivedClaim)
+        assertEquals(pending.id, claim.id)
+        assertEquals("provider receives the durable in-flight claim", PendingDeliveryState.IN_FLIGHT, claim.state)
+        assertEquals("claim attempt is persisted before provider invocation", 1, claim.attempts)
+        assertTrue("claim is bound to a non-empty session", claim.session.isNotBlank())
+        assertTrue(
+            "provider receives a user row with the pending operation ID",
+            receivedHistory.any { it.isUser && it.operationId == pending.id && it.text == pending.text }
+        )
         val completed = store.all().single()
         assertEquals(PendingDeliveryState.COMPLETED, completed.state)
         assertEquals("deterministic provider result", completed.result)
