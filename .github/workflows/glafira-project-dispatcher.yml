@@ -1129,11 +1129,11 @@ jobs:
           [[ ! -f "$DISPATCHER_COVERAGE_COUNTER" ]] || count="$(cat "$DISPATCHER_COVERAGE_COUNTER")"
           count=$((count + 1))
           printf '%s' "$count" > "$DISPATCHER_COVERAGE_COUNTER"
-          if [[ "$2" == *"page=1"* ]]; then
+          if [[ "$2" == *"page=1&"* ]]; then
             jq -cn '[range(0;100) as $n | {head_sha:(if $n == 0 then "coverage-head" else ("unrelated-" + ($n|tostring)) end),name:"CI",path:".github/workflows/ci.yml",workflow_id:19,display_title:"coverage fixture",status:"completed",conclusion:"success",created_at:"2026-12-02T00:00:00Z",html_url:"https://example.test/run/coverage",pull_requests:(if $n == 0 then [{number:7000,base:{sha:"coverage-base"}}] else [] end)}]' | jq -c '{total_count:101,workflow_runs:.}'
             exit 0
           fi
-          if [[ "$2" == *"page=2"* ]]; then
+          if [[ "$2" == *"page=2&"* ]]; then
             printf '%s\n' '{"total_count":101,"workflow_runs":[{"head_sha":"coverage-head","name":"Security Scan","path":".github/workflows/security-scan.yml","workflow_id":20,"display_title":"security coverage fixture","status":"completed","conclusion":"failure","created_at":"2026-12-02T00:01:00Z","html_url":"https://example.test/run/security-failure","pull_requests":[{"number":7000,"base":{"sha":"coverage-base"}}]}]}'
             exit 0
           fi
