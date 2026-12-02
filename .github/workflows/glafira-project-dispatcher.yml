@@ -110,8 +110,18 @@ jobs:
               echo "UNKNOWN: cannot open GraphQL validation diagnostic log; response cannot be validated." >&2
               exit 1
             fi
-            if jq -s -e 'length > 0 and all(.[]; (.data.repository.pullRequests.nodes | type) == "array")' \
-              >/dev/null 2>&"$graphql_validation_fd" <<< "$pages"; then
+            if jq -s -e '
+              length > 0
+              and all(.[]; 
+                (.data.repository.pullRequests.nodes | type) == "array"
+                and all(.data.repository.pullRequests.nodes[];
+                  type == "object"
+                  and (.number | type) == "number"
+                  and .number > 0
+                  and .number == floor
+                )
+              )
+            ' >/dev/null 2>&"$graphql_validation_fd" <<< "$pages"; then
               exec {graphql_validation_fd}>&-
               jq -s '[
                 .[].data.repository.pullRequests.nodes[] |
@@ -407,6 +417,7 @@ jobs:
             [[ "$?" -eq 1 ]]
           fi
           grep -Fq "cannot open GraphQL transport diagnostic log; request was not started" "$tmp/unreadable-transport.err"
+          [[ ! -s "$tmp/unreadable-transport.stdout" ]]
           if grep -Fq "cursor-based open-PR inventory unavailable" "$tmp/unreadable-transport.err"; then
             echo "transport log-open failure was misreported as a gh request failure" >&2; exit 1
           fi
@@ -424,9 +435,29 @@ jobs:
             [[ "$?" -eq 1 ]]
           fi
           grep -Fq "cannot open GraphQL validation diagnostic log; response cannot be validated" "$tmp/unreadable-validation.err"
+          [[ ! -s "$tmp/unreadable-validation.stdout" ]]
           if grep -Fq "GraphQL response validation failed" "$tmp/unreadable-validation.err"; then
             echo "validation log-open failure was misreported as a jq validation failure" >&2; exit 1
           fi
+
+          # A malformed page after a valid page must still fail schema validation.
+          cat > "$tmp/fake-bin/gh" <<'GH_MALFORMED_LATER_PAGE'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          [[ "$1" == "api" && "$2" == "graphql" && "$3" == "--paginate" ]] || exit 90
+          cat <<'JSON'
+          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"cursor-one"},"nodes":[{"number":1,"title":"valid","headRefName":"a","headRefOid":"h1","baseRefOid":"b1","isDraft":false,"url":"https://example.test/1","statusCheckRollup":{"contexts":{"nodes":[]}}}]}}}}
+          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":{}}}}}
+          JSON
+          GH_MALFORMED_LATER_PAGE
+          chmod +x "$tmp/fake-bin/gh"
+          if malformed_later_page="$(PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/malformed-later-page.stdout" 2>"$tmp/malformed-later-page.err")"; then
+            echo "valid first page followed by malformed nodes object was accepted" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          [[ -z "$malformed_later_page" && ! -s "$tmp/malformed-later-page.stdout" ]]
+          grep -Fq "GraphQL response validation failed (jq exit 1)" "$tmp/malformed-later-page.err"
 
           # A later-page GraphQL failure must discard partial stdout and never call REST.
           cat > "$tmp/fake-bin/gh" <<'GH'
