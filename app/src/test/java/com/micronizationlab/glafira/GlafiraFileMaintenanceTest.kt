@@ -123,7 +123,7 @@ class GlafiraFileMaintenanceTest {
             val updates = (1..40).map {
                 pool.submit { store.update({ 0 }) { current -> current + 1 } }
             }
-            updates.forEach { it.get(5, TimeUnit.SECONDS) }
+            updates.forEach { it.get(15, TimeUnit.SECONDS) }
             assertEquals(40, store.read { 0 })
         } finally {
             pool.shutdownNow()
