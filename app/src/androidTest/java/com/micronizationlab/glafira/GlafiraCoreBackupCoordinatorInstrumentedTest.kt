@@ -892,8 +892,13 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                     cleanupPlanRecords[originalName] = keyText
                                 }
                                 val planContents = buildString {
-                                    append("GLAFIRA-ROLLBACK-CLEANUP-PLAN-V1\n")
+                                    val directoryKeyText = journalKey.toString()
+                                    check(directoryKeyText.isNotBlank() &&
+                                        directoryKeyText.none { it == '\n' || it == '\r' || it == '\t' }
+                                    ) { "Rollback journal directory identity cannot be serialized safely." }
+                                    append("GLAFIRA-ROLLBACK-CLEANUP-PLAN-V2\n")
                                     append(runId).append('\n')
+                                    append("directory\t").append(directoryKeyText).append('\n')
                                     for ((name, key) in cleanupPlanRecords) {
                                         append(name).append('\t').append(key).append('\n')
                                     }
@@ -929,11 +934,12 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                 val planContents = Channels.newInputStream(planChannel)
                                     .bufferedReader(Charsets.UTF_8).use { it.readText() }
                                 val planLines = planContents.lineSequence().toList()
-                                check(planLines.size >= 2 &&
-                                    planLines[0] == "GLAFIRA-ROLLBACK-CLEANUP-PLAN-V1" &&
-                                    planLines[1] == runId
-                                ) { "Rollback cleanup manifest is malformed or belongs to another fixture." }
-                                for (line in planLines.drop(2)) {
+                                check(planLines.size >= 3 &&
+                                    planLines[0] == "GLAFIRA-ROLLBACK-CLEANUP-PLAN-V2" &&
+                                    planLines[1] == runId &&
+                                    planLines[2] == "directory\t" + journalKey.toString()
+                                ) { "Rollback cleanup manifest is malformed, belongs to another fixture, or names a different journal directory." }
+                                for (line in planLines.drop(3)) {
                                     val separator = line.indexOf('\t')
                                     check(separator > 0 && line.indexOf('\t', separator + 1) < 0) {
                                         "Rollback cleanup manifest contains a malformed identity record."
