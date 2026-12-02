@@ -883,7 +883,7 @@ A subsequent independent review against head `edc6edf4692eda8de2e30db40c5faad24c
 
 | Work Item ID | Registered parent | Step / executable leaf | Owner | Scope | Status | Evidence / next action |
 |---|---|---|---|---|---|---|
-| GLAFIRA-S000-W06 | `1.7.2.1.1.1` | `1.7.2.1.1.1.1` | GLAFIRA | Dispatcher PR inventory reconciliation; bounded JSON transport, fail-closed comparison, pagination consistency and regression tests; issue #768 | IN_PROGRESS | Implementation and regression-hardening PR #797 on Main base `fa4dd61c766b57d750bc5f08a10355866a9330c6`; exact-head CI, complete job logs and independent review remain mandatory |
+| GLAFIRA-S000-W06 | `1.7.2.1.1.1` | `1.7.2.1.1.1.1` | GLAFIRA | Dispatcher PR inventory reconciliation; bounded JSON transport, fail-closed comparison, pagination consistency, exact-head Actions evidence and bounded rate-limit recovery; issue #768 | IN_PROGRESS | Original argv-overflow/fail-closed work delivered in #795/#797. Current follow-up PR #869, branch `fix/dispatcher-api-rate-limit-retry-20261202`, base Main `6e0ff8a1648cd762bdc71d66f6c68cffdb7b0361`, latest head `566be8323c37d5dc3e33b2d54a9ce3a81181b7f1`; global single-flight, bounded Retry-After/reset handling, secondary-limit backoff and exact-head regression fixtures. Exact-head CI/review still pending for this latest head. |
 
 ### W06 lifecycle event — PROPOSED → READY
 
@@ -1117,3 +1117,5 @@ W08 is separately reserved: PR #801 merged at `995c143c252fc93454c45c646af18a065
 | Sequence | Unique event ID | Transition | Timestamp | Actor | Reason / evidence |
 |---|---|---|---|---|---|
 | 0005 | `WBS-2026-12-02-GLAFIRA-S000-W06-IN_REVIEW-IN_PROGRESS-005` | IN_REVIEW → IN_PROGRESS | 2026-12-02T02:27:27.363Z | GLAFIRA | Follow-up correction after Dispatcher run `46794247748` failed closed during Actions history fetch with GitHub installation API HTTP 403 rate limit (report artifact confirms identity UNKNOWN). Add bounded exponential retry only for explicit rate-limit responses; persistent exhaustion remains UNKNOWN/non-green. Regression harness covers transient recovery with exact PR/head/base retention and persistent rate-limit failure without partial evidence. Branch `fix/dispatcher-api-rate-limit-retry-20261202` starts from Main `6e0ff8a1648cd762bdc71d66f6c68cffdb7b0361`. |
+| 0006 | `WBS-2026-12-02-GLAFIRA-S000-W06-IN_PROGRESS-IN_REVIEW-006` | IN_PROGRESS → IN_REVIEW | 2026-12-02T03:42:56Z | `micronizationlab` | PR #869 marked Ready for review; GitHub issue event #37912452640; exact head at transition `32860373f972f7bb1a55acfe5022ff78f43b8e61`. |
+| 0007 | `WBS-2026-12-02-GLAFIRA-S000-W06-IN_REVIEW-IN_PROGRESS-007` | IN_REVIEW → IN_PROGRESS | 2026-12-02T04:03:29Z | `GLAFIRA` | Review correction after secondary rate-limit finding: distinguish secondary abuse limits with positive `X-RateLimit-Remaining` from primary quota exhaustion; add a bounded 60-second retry and fixture. Evidence commit `566be8323c37d5dc3e33b2d54a9ce3a81181b7f1`. |
