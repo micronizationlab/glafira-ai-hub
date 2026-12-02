@@ -530,7 +530,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         if (!exists && !absent) throw IOException("Cannot determine whether the rollback journal exists.")
         // An existing empty journal is still mutable recovery state and must never be
         // treated as absent by a fixture guard.
-        return true
+        return exists
     }
 
     @Suppress("UNCHECKED_CAST")
@@ -1661,7 +1661,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
-    fun orphanCleanupReclaimsSecondaryKeysUsingPrimaryRootOwnerRecord() {
+    fun orphanCleanupPreservesRootWhileSecondaryKeysSurvive() {
         val staleRunId = UUID.randomUUID().toString()
         val primaryAlias = "glafira_test_rollback_" + staleRunId.replace("-", "")
         val secondAlias = primaryAlias + "_second"
