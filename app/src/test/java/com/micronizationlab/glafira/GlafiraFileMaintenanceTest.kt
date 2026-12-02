@@ -274,6 +274,33 @@ class GlafiraFileMaintenanceTest {
     }
 
     @Test
+    fun cancellingQueuedHistorySnapshotRemovesItBeforeChatClear() {
+        val blockerStarted = CountDownLatch(1)
+        val releaseBlocker = CountDownLatch(1)
+        val staleReadEntered = CountDownLatch(1)
+        val clearEntered = CountDownLatch(1)
+
+        val blocker = ChatStorageQueue.submit {
+            blockerStarted.countDown()
+            check(releaseBlocker.await(2, TimeUnit.SECONDS))
+        }
+        assertTrue(blockerStarted.await(2, TimeUnit.SECONDS))
+
+        val staleRead = ChatStorageQueue.submitRead {
+            staleReadEntered.countDown()
+            "obsolete snapshot"
+        }
+        val clear = ChatStorageQueue.submit { clearEntered.countDown() }
+        assertTrue("queued snapshot should be cancellable", staleRead.cancel(false))
+
+        releaseBlocker.countDown()
+        blocker.get(2, TimeUnit.SECONDS)
+        clear.get(2, TimeUnit.SECONDS)
+        assertTrue("chat clear must run after the blocker", clearEntered.await(2, TimeUnit.SECONDS))
+        assertFalse("cancelled obsolete snapshot must be removed from the queue", staleReadEntered.await(100, TimeUnit.MILLISECONDS))
+    }
+
+    @Test
     fun cancellingChatStorageWaiterDoesNotCancelQueuedOperation() = runBlocking {
         val started = CountDownLatch(1)
         val release = CountDownLatch(1)
