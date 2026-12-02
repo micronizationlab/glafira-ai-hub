@@ -490,7 +490,11 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val pathKey = Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS).fileKey()
             ?: throw IOException("Directory identity is unavailable while validating its fsync descriptor.")
         if (pathKey != expectedKey) throw IOException("Directory path identity changed while validating its fsync descriptor.")
+        val pathStat = Os.lstat(path.toString())
         val descriptorStat = Os.fstat(descriptor)
+        if (pathStat.st_dev != descriptorStat.st_dev || pathStat.st_ino != descriptorStat.st_ino) {
+            throw IOException("Directory path and fsync descriptor refer to different device/inode identities.")
+        }
         if (descriptorStat.st_dev != expectedDevice || descriptorStat.st_ino != expectedInode) {
             throw IOException("Fsync descriptor does not refer to the originally validated directory inode.")
         }
