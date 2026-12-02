@@ -574,8 +574,8 @@ jobs:
             ' >/dev/null 2>"$diagnostic_file" || validation_status=$?
             case "$validation_status" in
               0) return 0 ;;
-              1) return 1 ;; # Valid jq execution, schema predicate evaluated false.
-              *) return 2 ;; # jq itself failed; never hide execution errors with REST fallback.
+              1|4) return 1 ;; # False schema predicate or malformed JSON input; allow validated REST fallback.
+              *) return 2 ;; # jq execution/compile/runtime failure; never hide it with REST fallback.
             esac
           }
           if pages="$(gh_api_with_rate_limit_retry "$graphql_stderr" --graphql graphql -f query="$query")" && [[ -n "$pages" ]]; then
