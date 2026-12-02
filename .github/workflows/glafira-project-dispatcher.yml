@@ -1503,7 +1503,7 @@ jobs:
           printf '%s\n' "$tmp/draft-ready-empty-runs.json" "$tmp/draft-ready-runs.json" > "$tmp/draft-ready-runs-sequence.txt"
           : > "$tmp/draft-ready-runs.calls"
           : > "$tmp/draft-ready.events"
-          draft_ready_result="$(RUNNER_TEMP="$RUNNER_TEMP" DISPATCHER_SEQUENCE_FILE="$tmp/draft-ready-sequence.jsonl" DISPATCHER_CALLS_FILE="$tmp/draft-ready.calls" DISPATCHER_RUNS_FIXTURE_SEQUENCE="$tmp/draft-ready-runs-sequence.txt" DISPATCHER_RUNS_FIXTURE_CALLS="$tmp/draft-ready-runs.calls" DISPATCHER_EVENT_FILE="$tmp/draft-ready.events" bash "$RUNNER_TEMP/reconcile-and-report.sh" "$tmp/draft-ready-initial.json" "$tmp/draft-ready.latest.json" "$tmp/fetch-sequence.sh" "$comparator" unused "$tmp/draft-ready.summary.md" "$tmp/fetch-runs-fixture.sh" "$tmp/draft-ready-runs.json")"
+          draft_ready_result="$(RUNNER_TEMP="$RUNNER_TEMP" DISPATCHER_SEQUENCE_FILE="$tmp/draft-ready-sequence.jsonl" DISPATCHER_CALLS_FILE="$tmp/draft-ready.calls" DISPATCHER_RUNS_FIXTURE="$tmp/draft-ready-runs.json" DISPATCHER_RUNS_FIXTURE_SEQUENCE="$tmp/draft-ready-runs-sequence.txt" DISPATCHER_RUNS_FIXTURE_CALLS="$tmp/draft-ready-runs.calls" DISPATCHER_EVENT_FILE="$tmp/draft-ready.events" bash "$RUNNER_TEMP/reconcile-and-report.sh" "$tmp/draft-ready-initial.json" "$tmp/draft-ready.latest.json" "$tmp/fetch-sequence.sh" "$comparator" unused "$tmp/draft-ready.summary.md" "$tmp/fetch-runs-fixture.sh" "$tmp/draft-ready-runs.json")"
           [[ "$draft_ready_result" == "CHANGED" ]]
           [[ "$(cat "$tmp/draft-ready.calls")" -eq 3 ]]
           [[ "$(cat "$tmp/draft-ready-runs.calls")" -eq 2 ]]
