@@ -1140,7 +1140,7 @@ jobs:
             if ! bash "$fetch_script" "$repo" > "$latest_file" 2>"$fetch_error"; then
               diagnostic="$(head -c 700 "$fetch_error" 2>/dev/null | tr '\n' ' ' || true)"
               [[ -n "$diagnostic" ]] || diagnostic="PR inventory diagnostic unavailable."
-              echo "UNKNOWN: PR inventory fetch failed on reconciliation attempt $attempt: $diagnostic" >&2
+              echo "UNKNOWN: second PR inventory fetch failed on reconciliation attempt $attempt: $diagnostic" >&2
               exit 1
             fi
             set +e
