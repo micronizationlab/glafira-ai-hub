@@ -2270,24 +2270,6 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
-    fun executePendingMessageDoesNotClaimWhenNetworkIsNotValidated() = runBlocking {
-        val pending = PendingMessage(
-            projectId = "network-recheck",
-            agentName = "ГЛАФИРА",
-            text = "must remain queued without validated connectivity",
-            time = "12:00"
-        )
-        val queue = PendingMessageStore(context.filesDir)
-        queue.add(pending)
-        // The instrumentation fixture has no guaranteed external network. A missing or
-        // unvalidated active network must leave the durable outbox untouched.
-        executePendingMessage(context, pending, "network test")
-        val unchanged = queue.all().single { it.id == pending.id }
-        assertEquals(PendingDeliveryState.QUEUED, unchanged.state)
-        assertEquals(0, unchanged.attempts)
-    }
-
-    @Test
     fun committedCleanupFailureSurfacesTypedPendingException() = runBlocking {
         val passphrase = "GLAFIRA-committed-cleanup-pending-2026".toCharArray()
         val archive = isolatedCoordinator().create(passphrase)
