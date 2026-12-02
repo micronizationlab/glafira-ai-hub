@@ -988,7 +988,7 @@ jobs:
             [[ "$5" == *"headRef { target"* && "$5" == *"... on Commit"* ]] || exit 90
             cat <<'JSON'
           {"data":{"repository":{"pullRequests":{"totalCount":2,"pageInfo":{"hasNextPage":true,"endCursor":"page-two"},"nodes":[{"number":1,"title":"first","headRefName":"a","headRefOid":"head-a","baseRefOid":"base-a","isDraft":false,"url":"https://example.test/1","headRef":{"target":{"oid":"head-a","statusCheckRollup":{"contexts":{"nodes":[{"__typename":"CheckRun","name":"Android CI","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/android"}]}}}}}]}}}}
-          {"data":{"repository":{"pullRequests":{"totalCount":2,"pageInfo":{"hasNextPage":false,"endCursor":"cursor-terminal"},"nodes":[{"number":2,"title":"second","headRefName":"b","headRefOid":"head-b","baseRefOid":"base-b","isDraft":true,"url":"https://example.test/2","headRef":{"target":{"oid":"head-b","statusCheckRollup":{"contexts":{"nodes":[{"__typename":"CheckRun","name":"Windows CI","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/windows"}]}}}}}]}}}}
+          {"data":{"repository":{"pullRequests":{"totalCount":2,"pageInfo":{"hasNextPage":false,"endCursor":"cursor-terminal"},"nodes":[{"number":2,"title":"second","headRefName":"b","headRefOid":"head-b","baseRefOid":"base-b","isDraft":true,"url":"https://example.test/2","headRef":{"target":null}}]}}}}
           JSON
             exit 0
           elif [[ "$1" == "api" && "$2" == "graphql" && "$3" == "-f" ]]; then
@@ -1003,7 +1003,7 @@ jobs:
             and .[0].number == 1 and .[0].baseRefOid == "base-a"
             and .[0].statusCheckRollup[0].name == "Android CI"
             and .[1].number == 2 and .[1].baseRefOid == "base-b"
-            and .[1].statusCheckRollup[0].name == "Windows CI"' <<< "$two_page_prs" >/dev/null
+            and (.[1].statusCheckRollup | length) == 0' <<< "$two_page_prs" >/dev/null
 
           # A later-page GraphQL failure must discard partial stdout and never call REST.
           cat > "$tmp/fake-bin/gh" <<'GH'
