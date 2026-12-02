@@ -51,7 +51,20 @@ object GlafiraCoreMaintenanceGate {
         }
     }
 
-    suspend fun <T> withExclusive(block: suspend () -> T): T = maintenanceLock.withLock {
+    suspend fun <T> withExclusive(block: suspend () -> T): T =
+        withExclusiveLease(advanceEpoch = true, block = block)
+
+    /**
+     * Exclusive maintenance lease for read-only guards. It still excludes active work and
+     * prevents new execution leases, but does not invalidate an executor's recovery epoch.
+     */
+    suspend fun <T> withExclusiveReadOnly(block: suspend () -> T): T =
+        withExclusiveLease(advanceEpoch = false, block = block)
+
+    private suspend fun <T> withExclusiveLease(
+        advanceEpoch: Boolean,
+        block: suspend () -> T
+    ): T = maintenanceLock.withLock {
         var markedPending = false
         var acquired = false
         try {
@@ -81,7 +94,7 @@ object GlafiraCoreMaintenanceGate {
                     stateLock.withLock {
                         if (acquired) maintenanceActive = false
                         maintenancePending = false
-                        maintenanceEpoch += 1L
+                        if (advanceEpoch) maintenanceEpoch += 1L
                         signalStateChangeLocked()
                     }
                 }
