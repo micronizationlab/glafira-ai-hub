@@ -149,9 +149,12 @@ internal suspend fun <T> awaitChatStorage(future: Future<T>): T = try {
     throw error.cause ?: error
 }
 
-/** Strongly held per-chat edit generations stay shared across screens and queued work. */
+/**
+ * Per-chat edit generations stay shared while a screen or queued operation retains its key.
+ * Weak keys let entries for deleted/abandoned chats be reclaimed after their last user exits.
+ */
 internal object ChatDraftRevisionRegistry {
-    private val revisions = HashMap<String, AtomicLong>()
+    private val revisions = WeakHashMap<String, AtomicLong>()
 
     @Synchronized
     fun forChat(historyKey: String): AtomicLong =
