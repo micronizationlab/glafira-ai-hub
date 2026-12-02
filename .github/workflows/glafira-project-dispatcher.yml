@@ -1117,6 +1117,10 @@ jobs:
             echo "UNKNOWN: previous PR inventory snapshot is missing or unreadable: $previous_file" >&2
             exit 1
           fi
+          if [[ -d "$latest_file" || -L "$latest_file" ]]; then
+            echo "UNKNOWN: cannot create second PR snapshot: destination must be a regular file path." >&2
+            exit 1
+          fi
           # Preserve the caller's initial snapshot; only the private working copy
           # advances between attempts, so UNKNOWN never mutates the original input.
           cp "$previous_file" "$comparison_file"
