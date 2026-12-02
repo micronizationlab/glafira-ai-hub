@@ -111,6 +111,27 @@ class GlafiraFileMaintenanceTest {
     }
 
     @Test
+    fun durableJsonFileSerializesConcurrentUpdatesThroughMaintenanceGate() {
+        val directory = java.nio.file.Files.createTempDirectory("glafira-durable-update").toFile()
+        val store = DurableJsonFile(
+            java.io.File(directory, "counter.json"),
+            decode = { it.toInt() },
+            encode = { value: Int -> value.toString() }
+        )
+        val pool = Executors.newFixedThreadPool(4)
+        try {
+            val updates = (1..40).map {
+                pool.submit { store.update({ 0 }) { current -> current + 1 } }
+            }
+            updates.forEach { it.get(5, TimeUnit.SECONDS) }
+            assertEquals(40, store.read { 0 })
+        } finally {
+            pool.shutdownNow()
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun contendedLockTimesOutWithinBoundAndDoesNotEnterProtectedBlock() {
         val pool = Executors.newSingleThreadExecutor()
         val acquired = CountDownLatch(1)
