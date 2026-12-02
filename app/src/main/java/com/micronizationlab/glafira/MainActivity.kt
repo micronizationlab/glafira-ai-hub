@@ -51,6 +51,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.asCoroutineDispatcher
 import java.util.concurrent.Executors
 import java.text.SimpleDateFormat
@@ -71,6 +73,13 @@ internal object ChatStorageQueue {
 
     fun <T> submit(block: suspend () -> T): java.util.concurrent.Future<T> =
         executor.submit<T> { kotlinx.coroutines.runBlocking { block() } }
+}
+
+/** Serializes project catalog mutations, reads, and their UI publication. */
+internal object ProjectCatalogMutationGate {
+    private val mutex = Mutex()
+
+    suspend fun <T> withExclusive(block: suspend () -> T): T = mutex.withLock { block() }
 }
 
 private class ChatScreenTransientState {
@@ -173,16 +182,13 @@ private fun WorkspaceApp() {
     var projectCatalogRevision by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
 
-    suspend fun loadProjectCatalog() {
+    suspend fun loadProjectCatalog() = ProjectCatalogMutationGate.withExclusive {
         projectLoadError = null
-        val observedRevision = projectCatalogRevision
         val loaded = withContext(Dispatchers.IO) { loadProjects(context) }
         if (loaded.isEmpty()) throw java.io.IOException("Каталог проектов пуст.")
-        if (observedRevision == projectCatalogRevision) {
-            projects = loaded
-            currentProject = loaded.firstOrNull { it.id == currentProject.id } ?: loaded.first()
-            projectsLoaded = true
-        }
+        projects = loaded
+        currentProject = loaded.firstOrNull { it.id == currentProject.id } ?: loaded.first()
+        projectsLoaded = true
     }
 
     LaunchedEffect(context) {
@@ -294,12 +300,13 @@ private fun WorkspaceApp() {
                     showSettings = false
                     scope.launch {
                         try {
-                            val observedRevision = projectCatalogRevision
-                            val loaded = withContext(Dispatchers.IO) { loadProjects(context) }
-                            if (loaded.isNotEmpty() && observedRevision == projectCatalogRevision) {
-                                projects = loaded
-                                currentProject = loaded.firstOrNull { it.id == currentProject.id } ?: loaded.first()
-                                statusRefresh++
+                            ProjectCatalogMutationGate.withExclusive {
+                                val loaded = withContext(Dispatchers.IO) { loadProjects(context) }
+                                if (loaded.isNotEmpty()) {
+                                    projects = loaded
+                                    currentProject = loaded.firstOrNull { it.id == currentProject.id } ?: loaded.first()
+                                    statusRefresh++
+                                }
                             }
                         } catch (cancelled: kotlinx.coroutines.CancellationException) {
                             throw cancelled
@@ -320,13 +327,13 @@ private fun WorkspaceApp() {
                 onProjectPickerOpen = { onReady ->
                     scope.launch {
                         try {
-                            val observedRevision = projectCatalogRevision
-                            val loaded = withContext(Dispatchers.IO) { loadProjects(context) }
-                            if (loaded.isEmpty()) throw java.io.IOException("Каталог проектов пуст.")
-                            if (observedRevision != projectCatalogRevision) return@launch
-                            projects = loaded
-                            currentProject = loaded.firstOrNull { it.id == currentProject.id } ?: loaded.first()
-                            onReady()
+                            ProjectCatalogMutationGate.withExclusive {
+                                val loaded = withContext(Dispatchers.IO) { loadProjects(context) }
+                                if (loaded.isEmpty()) throw java.io.IOException("Каталог проектов пуст.")
+                                projects = loaded
+                                currentProject = loaded.firstOrNull { it.id == currentProject.id } ?: loaded.first()
+                                onReady()
+                            }
                         } catch (cancelled: kotlinx.coroutines.CancellationException) {
                             throw cancelled
                         } catch (error: Exception) {
@@ -335,16 +342,16 @@ private fun WorkspaceApp() {
                     }
                 },
                 onProjectAdd = { name ->
-                    projectCatalogRevision++
-                    val mutationRevision = projectCatalogRevision
                     scope.launch {
                         try {
-                            val (selectedProject, loaded) = withContext(Dispatchers.IO) {
-                                createOrSelectProject(context, name) to loadProjects(context)
+                            ProjectCatalogMutationGate.withExclusive {
+                                val (selectedProject, loaded) = withContext(Dispatchers.IO) {
+                                    createOrSelectProject(context, name) to loadProjects(context)
+                                }
+                                projectCatalogRevision++
+                                projects = loaded
+                                currentProject = selectedProject
                             }
-                            if (mutationRevision != projectCatalogRevision) return@launch
-                            projects = loaded
-                            currentProject = selectedProject
                         } catch (cancelled: kotlinx.coroutines.CancellationException) {
                             throw cancelled
                         } catch (error: Exception) {
@@ -353,15 +360,15 @@ private fun WorkspaceApp() {
                     }
                 },
                 onProjectDelete = { project ->
-                    projectCatalogRevision++
-                    val mutationRevision = projectCatalogRevision
                     scope.launch {
                         try {
-                            val updated = withContext(Dispatchers.IO) { deleteProject(context, project) }
-                            if (mutationRevision != projectCatalogRevision) return@launch
-                            projects = updated
-                            if (currentProject.id == project.id) {
-                                currentProject = projects.firstOrNull() ?: defaultProjects().first()
+                            ProjectCatalogMutationGate.withExclusive {
+                                val updated = withContext(Dispatchers.IO) { deleteProject(context, project) }
+                                projectCatalogRevision++
+                                projects = updated
+                                if (currentProject.id == project.id) {
+                                    currentProject = projects.firstOrNull() ?: defaultProjects().first()
+                                }
                             }
                         } catch (cancelled: kotlinx.coroutines.CancellationException) {
                             throw cancelled
@@ -381,16 +388,16 @@ private fun WorkspaceApp() {
                 projects = projects,
                 onProjectSelect = { currentProject = it },
                 onProjectAdd = { name ->
-                    projectCatalogRevision++
-                    val mutationRevision = projectCatalogRevision
                     scope.launch {
                         try {
-                            val (selected, loaded) = withContext(Dispatchers.IO) {
-                                createOrSelectProject(context, name) to loadProjects(context)
+                            ProjectCatalogMutationGate.withExclusive {
+                                val (selected, loaded) = withContext(Dispatchers.IO) {
+                                    createOrSelectProject(context, name) to loadProjects(context)
+                                }
+                                projectCatalogRevision++
+                                projects = loaded
+                                currentProject = selected
                             }
-                            if (mutationRevision != projectCatalogRevision) return@launch
-                            projects = loaded
-                            currentProject = selected
                         } catch (cancelled: kotlinx.coroutines.CancellationException) {
                             throw cancelled
                         } catch (error: Exception) {
@@ -399,15 +406,15 @@ private fun WorkspaceApp() {
                     }
                 },
                 onProjectDelete = { project ->
-                    projectCatalogRevision++
-                    val mutationRevision = projectCatalogRevision
                     scope.launch {
                         try {
-                            val updated = withContext(Dispatchers.IO) { deleteProject(context, project) }
-                            if (mutationRevision != projectCatalogRevision) return@launch
-                            projects = updated
-                            if (currentProject.id == project.id) {
-                                currentProject = projects.firstOrNull() ?: defaultProjects().first()
+                            ProjectCatalogMutationGate.withExclusive {
+                                val updated = withContext(Dispatchers.IO) { deleteProject(context, project) }
+                                projectCatalogRevision++
+                                projects = updated
+                                if (currentProject.id == project.id) {
+                                    currentProject = projects.firstOrNull() ?: defaultProjects().first()
+                                }
                             }
                         } catch (cancelled: kotlinx.coroutines.CancellationException) {
                             throw cancelled
