@@ -229,6 +229,8 @@ private fun WorkspaceApp() {
                             projects = loaded
                             currentProject = loaded.firstOrNull { it.id == currentProject.id } ?: loaded.first()
                             statusRefresh++
+                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                            throw cancelled
                         } catch (error: Exception) {
                             ToastHelper.short(context, error.message ?: "Не удалось обновить проекты.")
                         }
@@ -246,7 +248,9 @@ private fun WorkspaceApp() {
                 onProjectPickerOpen = {
                     scope.launch {
                         try { projects = withContext(Dispatchers.IO) { loadProjects(context) } }
-                        catch (error: Exception) { ToastHelper.short(context, error.message ?: "Не удалось загрузить проекты.") }
+                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                            throw cancelled
+                        } catch (error: Exception) {undefined
                     }
                 },
                 onProjectAdd = { name ->
@@ -257,7 +261,8 @@ private fun WorkspaceApp() {
                             }
                             projects = loaded
                             currentProject = selectedProject
-                        } catch (error: Exception) {
+                        catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                        catch (error: Exception) {
                             ToastHelper.short(context, error.message ?: "Не удалось создать проект.")
                         }
                     }
@@ -269,6 +274,10 @@ private fun WorkspaceApp() {
                             if (currentProject.id == project.id) {
                                 currentProject = projects.firstOrNull() ?: defaultProjects().first()
                             }
+                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                            throw cancelled
+                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                            throw cancelled
                         } catch (error: Exception) {
                             ToastHelper.short(context, error.message ?: "Не удалось удалить проект.")
                         }
@@ -292,6 +301,8 @@ private fun WorkspaceApp() {
                             }
                             projects = loaded
                             currentProject = selected
+                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                            throw cancelled
                         } catch (error: Exception) {
                             ToastHelper.short(context, error.message ?: "Не удалось создать проект.")
                         }
@@ -765,6 +776,26 @@ fun ChatScreen(
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
+    fun updatePendingQueue(action: () -> Unit, onSuccess: () -> Unit = {}) {
+        scope.launch {
+            try {
+                val refreshed = withContext(draftIoDispatcher) {
+                    action()
+                    loadPendingQueue(context).filter {
+                        it.projectId == project.id && it.agentName == agent.n &&
+                            it.state != PendingDeliveryState.COMPLETED && it.state != PendingDeliveryState.CANCELLED
+                    }
+                }
+                pendingMessages = refreshed
+                onSuccess()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                ToastHelper.short(context, error.message ?: "Не удалось обновить очередь запросов.")
+            }
+        }
+    }
+
     fun persistPinned(updated: Set<Int>) {
         pinned = updated
         scope.launch {
@@ -1000,8 +1031,10 @@ fun ChatScreen(
             title = { Text("Повторить запрос?") },
             text = { Text("Предыдущий запрос мог уже выполниться у провайдера. Повтор создаст новый вызов и может повторно израсходовать квоту.") },
             confirmButton = { TextButton(onClick = {
-                PendingMessageStore(context.filesDir).retry(pending.id)
-                retryConfirmation = null
+                updatePendingQueue(
+                    action = { PendingMessageStore(context.filesDir).retry(pending.id) },
+                    onSuccess = { retryConfirmation = null }
+                )
             }) { Text("Повторить") } },
             dismissButton = { TextButton(onClick = { retryConfirmation = null }) { Text("Назад") } }
         )
@@ -1190,7 +1223,9 @@ fun ChatScreen(
                                 TextButton(onClick = { retryConfirmation = pending }) { Text("Повторить…") }
                             }
                             if (pending.state != PendingDeliveryState.IN_FLIGHT && pending.state != PendingDeliveryState.RESULT_READY) {
-                                TextButton(onClick = { PendingMessageStore(context.filesDir).cancel(pending.id) }) { Text("Отменить") }
+                                TextButton(onClick = {
+                                    updatePendingQueue(action = { PendingMessageStore(context.filesDir).cancel(pending.id) })
+                                }) { Text("Отменить") }
                             }
                         }
                     }
