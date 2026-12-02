@@ -1077,6 +1077,11 @@ jobs:
           changed_result="$(FETCH_CALL_LOG="$tmp/fetch-calls.log" bash "$reconcile" "$tmp/large-prs.json" "$tmp/reconcile-changed.json" "$tmp/fetch-same-prs.sh" "$comparator" "$tmp/large-prs-head-delta.json")"
           [[ "$changed_result" == "CHANGED" ]]
           [[ "$(wc -l < "$tmp/fetch-calls.log")" -eq 2 ]]
+          # A valid near-limit destination basename must not be extended for staging.
+          long_basename="$(printf 'x%.0s' {1..245}).json"
+          long_latest="$tmp/$long_basename"
+          long_result="$(FETCH_CALL_LOG="$tmp/fetch-calls.log" bash "$reconcile" "$tmp/large-prs.json" "$long_latest" "$tmp/fetch-same-prs.sh" "$comparator" "$tmp/large-prs.json")"
+          [[ "$long_result" == "UNCHANGED" && -f "$long_latest" ]]
           if bash "$reconcile" "$tmp/large-prs.json" "$tmp/reconcile-fetch-failed.json" "$tmp/fetch-failed-prs.sh" "$comparator" "$tmp/large-prs.json" 2>"$tmp/second-fetch-error.log"; then
             echo "second PR inventory fetch failure was incorrectly accepted" >&2; exit 1
           else
