@@ -646,6 +646,174 @@ class MainActivitySmokeTest {
     }
 
     @Test
+    fun interruptedBackupTreeSnapshotIsRecoveredBeforeNextSmokeRun() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val preferences = context.getSharedPreferences(
+            GlafiraBackupWorker.BACKUP_PREFS,
+            Context.MODE_PRIVATE
+        )
+        val original = preferences.getString(GlafiraBackupWorker.KEY_TREE_URI, null)
+        val snapshot = File(context.noBackupFilesDir, "android-ui-smoke-backup-tree.snapshot")
+        val expected = "content://example.test/tree/original"
+        try {
+            persistBackupTreePreferenceSnapshot(context, expected)
+            assertTrue(snapshot.isFile)
+            assertTrue(preferences.edit()
+                .putString(GlafiraBackupWorker.KEY_TREE_URI, "content://example.test/tree/interrupted")
+                .commit())
+
+            recoverUiSmokeTestPreferences(context, recoverBiometric = {})
+
+            assertEquals(expected, preferences.getString(GlafiraBackupWorker.KEY_TREE_URI, null))
+            assertFalse("Default backup recovery must consume the pending snapshot", snapshot.exists())
+        } finally {
+            val editor = preferences.edit()
+            if (original == null) editor.remove(GlafiraBackupWorker.KEY_TREE_URI)
+            else editor.putString(GlafiraBackupWorker.KEY_TREE_URI, original)
+            check(editor.commit())
+            clearBackupTreePreferenceSnapshot(context)
+        }
+    }
+
+    @Test
+    fun absentBackupTreeSnapshotRestoresAbsenceRatherThanEmptyString() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val preferences = context.getSharedPreferences(
+            GlafiraBackupWorker.BACKUP_PREFS,
+            Context.MODE_PRIVATE
+        )
+        val original = preferences.getString(GlafiraBackupWorker.KEY_TREE_URI, null)
+        val snapshot = File(context.noBackupFilesDir, "android-ui-smoke-backup-tree.snapshot")
+        try {
+            persistBackupTreePreferenceSnapshot(context, null)
+            assertTrue(preferences.edit()
+                .putString(GlafiraBackupWorker.KEY_TREE_URI, "content://example.test/tree/stale")
+                .commit())
+
+            recoverInterruptedBackupTreePreference(context)
+
+            assertFalse("A null capture represents an absent preference key", preferences.contains(GlafiraBackupWorker.KEY_TREE_URI))
+            assertFalse(snapshot.exists())
+        } finally {
+            val editor = preferences.edit()
+            if (original == null) editor.remove(GlafiraBackupWorker.KEY_TREE_URI)
+            else editor.putString(GlafiraBackupWorker.KEY_TREE_URI, original)
+            check(editor.commit())
+            clearBackupTreePreferenceSnapshot(context)
+        }
+    }
+
+    @Test
+    fun oversizedBackupTreeSnapshotIsRejectedWithoutChangingPreferenceOrDeletingEvidence() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val preferences = context.getSharedPreferences(
+            GlafiraBackupWorker.BACKUP_PREFS,
+            Context.MODE_PRIVATE
+        )
+        val original = preferences.getString(GlafiraBackupWorker.KEY_TREE_URI, null)
+        val snapshot = File(context.noBackupFilesDir, "android-ui-smoke-backup-tree.snapshot")
+        try {
+            check(preferences.edit().putString(GlafiraBackupWorker.KEY_TREE_URI, "must-survive").commit())
+            snapshot.writeBytes(ByteArray(16 * 1024 + 1) { 'x'.code.toByte() })
+            assertThrows(IOException::class.java) {
+                recoverInterruptedBackupTreePreference(context)
+            }
+            assertEquals("must-survive", preferences.getString(GlafiraBackupWorker.KEY_TREE_URI, null))
+            assertTrue("Oversized recovery evidence must be retained for inspection", snapshot.isFile)
+        } finally {
+            val editor = preferences.edit()
+            if (original == null) editor.remove(GlafiraBackupWorker.KEY_TREE_URI)
+            else editor.putString(GlafiraBackupWorker.KEY_TREE_URI, original)
+            check(editor.commit())
+            clearBackupTreePreferenceSnapshot(context)
+        }
+    }
+
+    @Test
+    fun malformedUtf8BackupTreeSnapshotIsRejectedBeforePreferenceCommit() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val preferences = context.getSharedPreferences(
+            GlafiraBackupWorker.BACKUP_PREFS,
+            Context.MODE_PRIVATE
+        )
+        val original = preferences.getString(GlafiraBackupWorker.KEY_TREE_URI, null)
+        val snapshot = File(context.noBackupFilesDir, "android-ui-smoke-backup-tree.snapshot")
+        try {
+            check(preferences.edit().putString(GlafiraBackupWorker.KEY_TREE_URI, "must-survive").commit())
+            val malformed = byteArrayOf(0xC3.toByte(), 0x28)
+            val encoded = android.util.Base64.encodeToString(malformed, android.util.Base64.NO_WRAP)
+            snapshot.writeText("present:$encoded", Charsets.UTF_8)
+            assertThrows(IOException::class.java) {
+                recoverInterruptedBackupTreePreference(context)
+            }
+            assertEquals("must-survive", preferences.getString(GlafiraBackupWorker.KEY_TREE_URI, null))
+            assertTrue("Malformed recovery evidence must remain available", snapshot.isFile)
+        } finally {
+            val editor = preferences.edit()
+            if (original == null) editor.remove(GlafiraBackupWorker.KEY_TREE_URI)
+            else editor.putString(GlafiraBackupWorker.KEY_TREE_URI, original)
+            check(editor.commit())
+            clearBackupTreePreferenceSnapshot(context)
+        }
+    }
+
+    @Test
+    fun biometricReplayIgnoresUnusedLegacyValueWhenBothRecordsSayAbsent() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val preferences = context.getSharedPreferences("glafira_prefs", Context.MODE_PRIVATE)
+        val legacy = context.getSharedPreferences("glafira_ui_smoke_recovery", Context.MODE_PRIVATE)
+        val snapshot = File(context.noBackupFilesDir, "android-ui-smoke-biometric.snapshot")
+        val originalPresent = preferences.contains("biometric_enabled")
+        val originalValue = preferences.getBoolean("biometric_enabled", false)
+        try {
+            check(preferences.edit().remove("biometric_enabled").commit())
+            snapshot.writeText("absent", Charsets.UTF_8)
+            check(legacy.edit()
+                .putBoolean("pending", true)
+                .putBoolean("original_biometric_present", false)
+                .putBoolean("original_biometric", true)
+                .commit())
+
+            recoverInterruptedBiometricPreference(context)
+
+            assertFalse("An absent snapshot must remove the biometric key", preferences.contains("biometric_enabled"))
+            assertFalse("Legacy recovery is retired only after replay", legacy.getBoolean("pending", false))
+            assertFalse("Successful replay retires the file snapshot", snapshot.exists())
+        } finally {
+            val editor = preferences.edit()
+            if (originalPresent) editor.putBoolean("biometric_enabled", originalValue)
+            else editor.remove("biometric_enabled")
+            check(editor.commit())
+            check(legacy.edit().clear().commit())
+            clearBiometricPreferenceSnapshot(context)
+        }
+    }
+
+    @Test
+    fun oversizedBiometricSnapshotIsRejectedWithoutChangingPreferenceOrDeletingEvidence() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val preferences = context.getSharedPreferences("glafira_prefs", Context.MODE_PRIVATE)
+        val snapshot = File(context.noBackupFilesDir, "android-ui-smoke-biometric.snapshot")
+        val originalPresent = preferences.contains("biometric_enabled")
+        val originalValue = preferences.getBoolean("biometric_enabled", false)
+        try {
+            check(preferences.edit().putBoolean("biometric_enabled", true).commit())
+            snapshot.writeBytes(ByteArray(129) { 'x'.code.toByte() })
+            assertThrows(IOException::class.java) {
+                recoverInterruptedBiometricPreference(context)
+            }
+            assertTrue(preferences.getBoolean("biometric_enabled", false))
+            assertTrue("Oversized biometric evidence must remain available", snapshot.isFile)
+        } finally {
+            val editor = preferences.edit()
+            if (originalPresent) editor.putBoolean("biometric_enabled", originalValue)
+            else editor.remove("biometric_enabled")
+            check(editor.commit())
+            clearBiometricPreferenceSnapshot(context)
+        }
+    }
+
+    @Test
     fun validEmptyRestoreTempRegistryAllowsLaunchGuardAndRemainsUnchanged() {
         val target = InstrumentationRegistry.getInstrumentation().targetContext
         withIsolatedSmokeContext(target) { isolated ->
