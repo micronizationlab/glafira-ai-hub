@@ -41,6 +41,7 @@ fun loadApiKey(context: Context): String =
 @Composable
 fun SettingsScreen(onBack: () -> Unit, currentProject: Project? = null) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val peerConsultationKey = currentProject?.id?.let { "peer_consultation_enabled_$it" } ?: "peer_consultation_enabled"
     val peerProvidersKey = currentProject?.id?.let { "peer_consultation_providers_$it" } ?: "peer_consultation_providers"
     // Keep decrypted provider secrets out of Compose state; blank input means keep existing.
