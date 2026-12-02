@@ -698,6 +698,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             runCatching { Os.close(noBackupDirectoryFd) }
             throw error
         }
+        var recordedOwner: String? = null
         try {
         beforeFixtureHandleValidation()
         // Validate ownership relative to the pinned no-backup directory below. A
@@ -741,7 +742,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                         val ownerChannel = noBackup.newByteChannel(
                             ownerName, setOf<OpenOption>(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
                         )
-                        val recordedOwner = Channels.newInputStream(ownerChannel)
+                        recordedOwner = Channels.newInputStream(ownerChannel)
                             .bufferedReader(Charsets.UTF_8).use { it.readText() }
                         check(recordedOwner == runId) { "Refusing to delete a rollback journal owned by another fixture." }
 
