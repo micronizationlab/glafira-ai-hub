@@ -462,7 +462,9 @@ jobs:
           graphql_stderr="$(mktemp)"
           rest_stderr="$(mktemp)"
           validation_stderr="$(mktemp)"
-          trap 'rm -f "$graphql_stderr" "$rest_stderr" "$validation_stderr"' EXIT
+          projection_stdout="$(mktemp)"
+          projection_stderr="$(mktemp)"
+          trap 'rm -f "$graphql_stderr" "$rest_stderr" "$validation_stderr" "$projection_stdout" "$projection_stderr"' EXIT
           gh_api_with_rate_limit_retry() {
             local error_file="$1"
             shift
@@ -565,13 +567,21 @@ jobs:
             exit 1
           fi
           if [[ "$graphql_status" -eq 0 ]] && valid_graphql_pages <<< "$pages"; then
+            projection_status=0
             jq -s '[
               .[].data.repository.pullRequests.nodes[] |
               {
                 number, title, headRefName, headRefOid, baseRefName, baseRefOid, isDraft, url,
                 statusCheckRollup: []
               }
-            ]' <<< "$pages"
+            ]' <<< "$pages" > "$projection_stdout" 2> "$projection_stderr" || projection_status=$?
+            if [[ "$projection_status" -ne 0 ]]; then
+              projection_diagnostic="$(redact_diagnostic "$projection_stderr" 512)"
+              echo "GraphQL response projection failed (jq exit $projection_status)." >&2
+              echo "UNKNOWN: GraphQL response projection failed (jq exit $projection_status); REST offset fallback is disabled. ${projection_diagnostic:-projection diagnostic unavailable}" >&2
+              exit 1
+            fi
+            cat "$projection_stdout"
             exit 0
           fi
           # Fail closed on malformed REST pages; never turn bad records into an empty report.
