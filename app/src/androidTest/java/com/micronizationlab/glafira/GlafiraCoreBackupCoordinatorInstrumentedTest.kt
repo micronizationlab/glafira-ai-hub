@@ -388,24 +388,40 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         }
     }
 
-    private fun writeRollbackOwnerMarker(runId: String, beforePublish: () -> Unit = {}) {
+    private fun writeRollbackOwnerMarker(runId: String, beforePublish: (File) -> Unit = {}) {
         val marker = rollbackOwnerMarker()
         val parent = checkNotNull(marker.parentFile)
-        // createNewFile is exclusive; from this point the fixture owns this marker.
-        check(marker.createNewFile()) { "A previous test-owned rollback operation must be recovered first." }
+        check(Files.notExists(marker.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+            "A previous test-owned rollback operation must be recovered first."
+        }
+        val temporary = File(parent, ".${marker.name}.$runId.${UUID.randomUUID()}.tmp")
+        check(temporary.createNewFile()) { "Could not exclusively create temporary rollback owner marker." }
+        var published = false
         try {
-            beforePublish()
-            FileOutputStream(marker, false).use { output ->
+            FileOutputStream(temporary, false).use { output ->
                 output.write(runId.toByteArray(Charsets.UTF_8))
                 output.fd.sync()
             }
+            // Fault injection runs only after the complete temporary record is synced.
+            beforePublish(temporary)
+            // createLink is an atomic no-replace publication on the same filesystem.
+            Files.createLink(marker.toPath(), temporary.toPath())
+            published = true
+            check(temporary.delete()) { "Could not remove temporary rollback owner marker." }
             syncMarkerDirectory(parent)
         } catch (error: Throwable) {
             try {
-                check(!marker.exists() || marker.delete()) { "Could not remove failed owner marker." }
-                syncMarkerDirectory(parent)
+                if (temporary.exists()) {
+                    check(temporary.delete()) { "Could not remove failed temporary owner marker." }
+                    syncMarkerDirectory(parent)
+                }
             } catch (cleanup: Throwable) {
                 error.addSuppressed(cleanup)
+            }
+            // A published marker is complete and remains authoritative if its directory
+            // fsync fails; never remove it after the no-replace link has succeeded.
+            if (!published && marker.exists()) {
+                // A competing marker belongs to its creator and is deliberately preserved.
             }
             throw error
         }
@@ -435,15 +451,34 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
 
     private fun writeFixtureRootOwnerMarker(runId: String, root: File, alias: String) {
         val marker = fixtureRootOwnerMarker(root)
-        check(marker.createNewFile()) { "Fixture root ownership marker already exists." }
+        check(Files.notExists(marker.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+            "Fixture root ownership marker already exists."
+        }
+        val temporary = File(root, ".fixture.owner.$runId.${UUID.randomUUID()}.tmp")
+        check(temporary.createNewFile()) { "Could not exclusively create temporary fixture owner marker." }
+        var published = false
         try {
-            FileOutputStream(marker, false).use { output ->
+            FileOutputStream(temporary, false).use { output ->
                 output.write("$runId\n$alias".toByteArray(Charsets.UTF_8))
                 output.fd.sync()
             }
+            Files.createLink(marker.toPath(), temporary.toPath())
+            published = true
+            check(temporary.delete()) { "Could not remove temporary fixture owner marker." }
             syncMarkerDirectory(root)
         } catch (error: Throwable) {
-            if (marker.exists()) marker.delete()
+            if (temporary.exists()) {
+                try {
+                    check(temporary.delete()) { "Could not remove failed temporary fixture owner marker." }
+                    syncMarkerDirectory(root)
+                } catch (cleanup: Throwable) {
+                    error.addSuppressed(cleanup)
+                }
+            }
+            // Do not remove a complete owner marker after publication if directory fsync fails.
+            if (!published && marker.exists()) {
+                // A competing marker belongs to its creator and is deliberately preserved.
+            }
             throw error
         }
     }
@@ -506,7 +541,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 it.write(alias.toByteArray(Charsets.UTF_8))
                 it.fd.sync()
             }
-            check(temporary.renameTo(marker)) { "Could not atomically publish fixture key ownership." }
+            Files.createLink(marker.toPath(), temporary.toPath())
+            check(temporary.delete()) { "Could not remove temporary fixture key ownership marker." }
             // If this fsync fails, retain the complete published marker: the alias is unique
             // to this run and a later setup can safely reclaim it, even after process death.
             syncMarkerDirectory(checkNotNull(marker.parentFile))
@@ -516,8 +552,12 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         }
     }
 
-    private fun clearFixtureKeyAliasOwner(alias: String, runId: String) {
-        val marker = fixtureKeyOwnerMarker(alias, runId)
+    private fun clearFixtureKeyAliasOwner(
+        alias: String,
+        runId: String,
+        markerLookup: (String, String) -> File = ::fixtureKeyOwnerMarker
+    ) {
+        val marker = markerLookup(alias, runId)
         if (marker.exists()) {
             check(marker.readText(Charsets.UTF_8) == alias) {
                 "Refusing to clear a fixture-key owner marker for another alias."
