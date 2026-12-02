@@ -68,7 +68,7 @@ fun AiProviderResult.userText(): String = when (this) {
  */
 internal fun classifyProviderRefusal(providerId: ProviderId, text: String): AiProviderResult {
     val normalized = text.trimStart()
-    val refusal = Regex("(?is)^(?:(?:i(?:'m| am) sorry[,! ]*)?i (?:cannot|can't|am unable to|won't) (?:help(?!\\s+but\\b)|assist|comply|provide|generate|create|fulfill|answer|complete)\\b|(?:извините[,! ]*)?(?:я не могу|не могу) (?:помочь|содействовать|выполнить|предоставить|создать|сгенерировать|ответить|обработать)\\b)")
+    val refusal = Regex("(?is)^(?:(?:(?:i(?:'m| am) sorry(?:[,! ]+but)?[,! ]*)?i (?:cannot|can't|can’t|am unable to|won't|won’t)|i(?:'m|’m) unable to) (?:help(?!\\s+but\\b)|assist|comply|provide|generate|create|fulfill|answer|complete)\\b|(?:к сожалению[,! ]*)?(?:извините[,! ]*)?(?:я не могу|не могу) (?:помочь|содействовать|выполнить|предоставить|создать|сгенерировать|ответить|обработать)\\b)")
     if (!refusal.containsMatchIn(normalized)) return AiProviderResult.Success(text)
     val sentenceEnd = Regex("[.!?\\n]").find(normalized)?.range?.first
     val reason = normalized.substring(0, sentenceEnd ?: normalized.length)
