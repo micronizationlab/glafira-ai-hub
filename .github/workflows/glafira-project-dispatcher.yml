@@ -1106,6 +1106,11 @@ jobs:
           fi
           comparison_file="$(mktemp)"
           trap 'rm -f "$comparison_file" "$fetch_error"' EXIT
+          # A bare dash is Bash's stdin marker, never a snapshot filename.
+          if [[ "$previous_file" == "-" ]]; then
+            echo "UNKNOWN: previous PR snapshot must be a file path, not stdin." >&2
+            exit 1
+          fi
           # Diagnose the caller's snapshot before copying it into private working state.
           if [[ ! -f "$previous_file" || ! -r "$previous_file" ]]; then
             echo "UNKNOWN: previous PR inventory snapshot is missing or unreadable: $previous_file" >&2
