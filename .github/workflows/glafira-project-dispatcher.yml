@@ -1844,7 +1844,7 @@ jobs:
           fi
           [[ ! -s "$tmp/missing-identity.stdout" ]]
           [[ "$(cat "$tmp/missing-identity.calls")" == "graphql" ]]
-          grep -Fq "GraphQL response validation failed (jq exit 1)" "$tmp/missing-identity.err"
+          grep -Fq "GraphQL response validation failed; refusing malformed or empty inventory." "$tmp/missing-identity.err"
 
           # A positive fractional number must fail the integer predicate independently
           # of the positivity predicate.
@@ -1863,7 +1863,7 @@ jobs:
           fi
           [[ ! -s "$tmp/fractional-row.stdout" ]]
           [[ "$(cat "$tmp/fractional-row.calls")" == "graphql" ]]
-          grep -Fq "GraphQL response validation failed (jq exit 1)" "$tmp/fractional-row.err"
+          grep -Fq "GraphQL response validation failed; refusing malformed or empty inventory." "$tmp/fractional-row.err"
 
           # Null check-context collections normalize to empty arrays; malformed non-null
           # collections still fail the schema validator.
@@ -1907,7 +1907,7 @@ jobs:
           fi
           [[ ! -s "$tmp/invalid-rollup.stdout" ]]
           [[ "$(cat "$tmp/invalid-rollup.calls")" == "graphql" ]]
-          grep -Fq "GraphQL response validation failed (jq exit 1)" "$tmp/invalid-rollup.err"
+          grep -Fq "GraphQL response validation failed; refusing malformed or empty inventory." "$tmp/invalid-rollup.err"
 
           # Validation stderr must redact fine-grained credentials, not only projection
           # and transport diagnostics.
@@ -2114,7 +2114,7 @@ jobs:
             [[ "$?" -eq 1 ]]
           fi
           [[ -z "$malformed_later_page" && ! -s "$tmp/malformed-later-page.stdout" ]]
-          grep -Fq "GraphQL response validation failed (jq exit 1)" "$tmp/malformed-later-page.err"
+          grep -Fq "GraphQL response validation failed; refusing malformed or empty inventory." "$tmp/malformed-later-page.err"
 
           # A later-page GraphQL failure must discard partial stdout and never call REST.
           cat > "$tmp/fake-bin/gh" <<'GH'
