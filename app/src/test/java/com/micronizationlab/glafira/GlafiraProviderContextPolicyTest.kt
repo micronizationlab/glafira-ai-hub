@@ -86,4 +86,40 @@ class GlafiraProviderContextPolicyTest {
             GlafiraProviderContextPolicy.assemble("../escape", ProviderId.OPENAI, emptyList(), grant(), now)
         }.exceptionOrNull()?.message)
     }
+
+    @Test
+    fun deniedContextMetadataNeverContainsItemContentAndCannotBeMutated() {
+        val restricted = item.copy(
+            referenceId = "restricted-canary-ref",
+            classification = GlafiraProviderDataClassification.RESTRICTED,
+            content = "restricted-content-canary"
+        )
+        val otherProject = item.copy(
+            referenceId = "other-project-ref",
+            projectId = "project-b",
+            content = "cross-project-content-canary"
+        )
+        val result = GlafiraProviderContextPolicy.assemble(
+            "project-a", ProviderId.OPENAI, listOf(restricted, otherProject), grant(), now
+        )
+        assertTrue(result.allowedItems.isEmpty())
+        assertEquals(
+            listOf("restricted-canary-ref", "other-project-ref"),
+            result.deniedItems.map { it.first }
+        )
+        assertEquals(
+            listOf(
+                GlafiraProviderContextDenial.RESTRICTED_NEVER_SHARED,
+                GlafiraProviderContextDenial.PROJECT_MISMATCH
+            ),
+            result.deniedItems.map { it.second }
+        )
+        assertFalse(result.deniedItems.toString().contains("restricted-content-canary"))
+        assertFalse(result.deniedItems.toString().contains("cross-project-content-canary"))
+        val mutation = runCatching {
+            (result.deniedItems as MutableList<Pair<String, GlafiraProviderContextDenial>>).clear()
+        }.exceptionOrNull()
+        assertTrue(mutation is UnsupportedOperationException)
+    }
+
 }
