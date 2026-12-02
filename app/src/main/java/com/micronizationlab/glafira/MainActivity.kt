@@ -149,15 +149,19 @@ private fun WorkspaceApp() {
     var currentProject by remember { mutableStateOf(defaultProjects().first()) }
     var projectsLoaded by remember { mutableStateOf(false) }
     var projectLoadError by remember { mutableStateOf<String?>(null) }
+    var projectCatalogRevision by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
 
     suspend fun loadProjectCatalog() {
         projectLoadError = null
+        val observedRevision = projectCatalogRevision
         val loaded = withContext(Dispatchers.IO) { loadProjects(context) }
         if (loaded.isEmpty()) throw java.io.IOException("Каталог проектов пуст.")
-        projects = loaded
-        currentProject = loaded.firstOrNull { it.id == currentProject.id } ?: loaded.first()
-        projectsLoaded = true
+        if (observedRevision == projectCatalogRevision) {
+            projects = loaded
+            currentProject = loaded.firstOrNull { it.id == currentProject.id } ?: loaded.first()
+            projectsLoaded = true
+        }
     }
 
     LaunchedEffect(context) {
@@ -269,10 +273,13 @@ private fun WorkspaceApp() {
                     showSettings = false
                     scope.launch {
                         try {
+                            val observedRevision = projectCatalogRevision
                             val loaded = withContext(Dispatchers.IO) { loadProjects(context) }
-                            projects = loaded
-                            currentProject = loaded.firstOrNull { it.id == currentProject.id } ?: loaded.first()
-                            statusRefresh++
+                            if (loaded.isNotEmpty() && observedRevision == projectCatalogRevision) {
+                                projects = loaded
+                                currentProject = loaded.firstOrNull { it.id == currentProject.id } ?: loaded.first()
+                                statusRefresh++
+                            }
                         } catch (cancelled: kotlinx.coroutines.CancellationException) {
                             throw cancelled
                         } catch (error: Exception) {
@@ -289,13 +296,16 @@ private fun WorkspaceApp() {
                 currentProject = currentProject,
                 refreshKey = statusRefresh,
                 onProjectSelect = { currentProject = it },
-                onProjectPickerOpen = {
+                onProjectPickerOpen = { onReady ->
                     scope.launch {
                         try {
+                            val observedRevision = projectCatalogRevision
                             val loaded = withContext(Dispatchers.IO) { loadProjects(context) }
                             if (loaded.isEmpty()) throw java.io.IOException("Каталог проектов пуст.")
+                            if (observedRevision != projectCatalogRevision) return@launch
                             projects = loaded
                             currentProject = loaded.firstOrNull { it.id == currentProject.id } ?: loaded.first()
+                            onReady()
                         } catch (cancelled: kotlinx.coroutines.CancellationException) {
                             throw cancelled
                         } catch (error: Exception) {
@@ -304,30 +314,36 @@ private fun WorkspaceApp() {
                     }
                 },
                 onProjectAdd = { name ->
+                    projectCatalogRevision++
                     scope.launch {
                         try {
                             val (selectedProject, loaded) = withContext(Dispatchers.IO) {
                                 createOrSelectProject(context, name) to loadProjects(context)
                             }
+                            projectCatalogRevision++
                             projects = loaded
                             currentProject = selectedProject
                         } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                            throw cancelled
-                        } catch (error: Exception) {
+                            projectCatalogRevision++
                             ToastHelper.short(context, error.message ?: "Не удалось создать проект.")
                         }
                     }
                 },
                 onProjectDelete = { project ->
+                    projectCatalogRevision++
                     scope.launch {
                         try {
-                            projects = withContext(Dispatchers.IO) { deleteProject(context, project) }
+                            val updated = withContext(Dispatchers.IO) { deleteProject(context, project) }
+                            projectCatalogRevision++
+                            projects = updated
                             if (currentProject.id == project.id) {
                                 currentProject = projects.firstOrNull() ?: defaultProjects().first()
                             }
                         } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                            projectCatalogRevision++
                             throw cancelled
                         } catch (error: Exception) {
+                            projectCatalogRevision++
                             ToastHelper.short(context, error.message ?: "Не удалось удалить проект.")
                         }
                     }
@@ -448,7 +464,7 @@ fun ContactList(
     currentProject: Project,
     refreshKey: Int,
     onProjectSelect: (Project) -> Unit,
-    onProjectPickerOpen: () -> Unit,
+    onProjectPickerOpen: (onReady: () -> Unit) -> Unit,
     onProjectAdd: (String) -> Unit,
     onProjectDelete: (Project) -> Unit,
     onAgentClick: (A) -> Unit,
@@ -460,7 +476,7 @@ fun ContactList(
     var showAddDialog by remember { mutableStateOf(false) }
     var showProjectMenu by remember { mutableStateOf(false) }
     var newProjectName by remember { mutableStateOf("") }
-    var showDeleteConfirm by remember { mutableStateOf(false) }
+    var projectToDelete by remember { mutableStateOf<Project?>(null) }
     var notConfiguredAgent by remember { mutableStateOf<A?>(null) }
     var iaExpanded by remember { mutableStateOf(true) }
     var aiExpanded by remember { mutableStateOf(true) }
@@ -541,15 +557,13 @@ fun ContactList(
                 Row(
                     modifier = Modifier
                         .clickable {
-                            onProjectPickerOpen()
-                            showProjectMenu = true
+                            onProjectPickerOpen { showProjectMenu = true }
                         }
                         .clearAndSetSemantics {
                             contentDescription = "Выбрать проект: ${currentProject.name}"
                             role = Role.Button
                             onClick(label = "Выбрать проект") {
-                                onProjectPickerOpen()
-                                showProjectMenu = true
+                                onProjectPickerOpen { showProjectMenu = true }
                                 true
                             }
                         },
@@ -568,7 +582,7 @@ fun ContactList(
                             )
                             if (projects.size > 1) {
                                 Text("✕", color = Red, modifier = Modifier.clickable {
-                                    if (proj.id == currentProject.id) showDeleteConfirm = true
+                                    projectToDelete = proj
                                 }.padding(8.dp))
                             }
                         }
@@ -617,18 +631,22 @@ fun ContactList(
             }
         }
 
-        if (showDeleteConfirm) {
+        projectToDelete?.let { targetProject ->
             AlertDialog(
-                onDismissRequest = { showDeleteConfirm = false },
-                title = { Text("Удалить проект?", color = Color(0xFF202020)) },
+                onDismissRequest = { projectToDelete = null },
+                title = { Text("Удалить проект: " + targetProject.name, color = Color(0xFF202020)) },
                 text = { Text("Все чаты в этом проекте будут безвозвратно удалены.") },
                 confirmButton = {
-                    TextButton(onClick = { onProjectDelete(currentProject); showDeleteConfirm = false; showProjectMenu = false }) {
+                    TextButton(onClick = {
+                        onProjectDelete(targetProject)
+                        projectToDelete = null
+                        showProjectMenu = false
+                    }) {
                         Text("Удалить", color = Red)
                     }
                 },
                 dismissButton = {
-                    TextButton(onClick = { showDeleteConfirm = false }) { Text("Отмена", color = Tx) }
+                    TextButton(onClick = { projectToDelete = null }) { Text("Отмена", color = Tx) }
                 }
             )
         }
