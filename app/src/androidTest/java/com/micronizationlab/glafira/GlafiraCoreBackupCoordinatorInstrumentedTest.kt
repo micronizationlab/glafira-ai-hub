@@ -2038,9 +2038,27 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             assertTrue("The injected interruption is retained as cleanup evidence",
                 failure.message.orEmpty().contains("Preserving fixture root, journal and fixture key"))
             assertTrue("The pre-move identity manifest survives interruption", File(journal, "cleanup-plan").isFile)
-            assertTrue("The moved entry remains available for identity validation",
-                File(journal, ".cleanup-" + testRunId + "-restore.pending").isFile)
+            val quarantine = File(journal, ".cleanup-" + testRunId + "-restore.pending")
+            assertTrue("The moved entry remains available for identity validation", quarantine.isFile)
             assertTrue("The rollback key remains until retry completes", rollbackKeyExists())
+
+            // A replacement at the deterministic quarantine name must not inherit the
+            // deleted entry's authorization merely by reusing its filename.
+            val originalQuarantine = File(journal, ".preserved-" + testRunId + "-restore.pending")
+            assertTrue(quarantine.renameTo(originalQuarantine))
+            quarantine.writeText("replacement-must-not-be-deleted")
+            val rejectedReplacement = assertThrows(IOException::class.java) {
+                retryOwnedRollbackCleanup()
+            }
+            assertTrue(
+                "Retry rejects a different inode at the recorded quarantine name",
+                rejectedReplacement.message.orEmpty().contains("identity differs from its pre-move cleanup manifest")
+            )
+            assertTrue("The rollback key survives an identity mismatch", rollbackKeyExists())
+            assertTrue("The replacement remains untouched", quarantine.isFile)
+            assertEquals("replacement-must-not-be-deleted", quarantine.readText())
+            assertTrue("The original quarantined inode can be restored for safe retry", quarantine.delete())
+            assertTrue(originalQuarantine.renameTo(quarantine))
 
             retryOwnedRollbackCleanup()
 
