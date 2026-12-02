@@ -1280,7 +1280,7 @@ printf '%s\n' "$normalized_pr" >> "$normalized_prs_file"
           #!/usr/bin/env bash
           set -euo pipefail
           echo request >> "$CALL_LOG"
-          printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":40,"state":"OPEN","title":"malformed head OID","headRefName":"bad","headRefOid":"bad-head\\n","baseRefOid":"bad-base","isDraft":false,"url":"https://example.test/40"}]}}}}'
+          printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":40,"state":"OPEN","title":"malformed head OID","headRefName":"bad","headRefOid":"bad-head\n","baseRefOid":"bad-base","isDraft":false,"url":"https://example.test/40"}]}}}}'
           GH_BAD_HEAD_OID
           chmod +x "$tmp/fake-bin/gh"
           : > "$tmp/bad-head-oid.calls"
