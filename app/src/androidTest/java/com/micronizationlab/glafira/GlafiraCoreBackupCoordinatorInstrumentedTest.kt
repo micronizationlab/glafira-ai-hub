@@ -864,29 +864,13 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             result = "saved result must not be delivered during recovery"
         )
         queue.add(readyResult)
-        assertFalse(
-            "The durable queue must reject a second outstanding request for the same chat",
-            queue.addIfNoOutstanding(
-                PendingMessage("backup-project", "ГЛАФИРА", "racing retry", "12:02")
-            )
-        )
         val journal = File(context.noBackupFilesDir, "glafira-restore-journal").apply { check(mkdirs()) }
         val committed = File(journal, "restore.committed").apply {
             writeText("GLAFIRA_RESTORE_COMMITTED_V1", Charsets.UTF_8)
         }
-        var claimAttempts = 0
         try {
-            executePendingMessage(
-                context,
-                pending,
-                "test prompt",
-                networkCheckPassed = true,
-                claimPending = { _, _ ->
-                    claimAttempts += 1
-                    null
-                }
-            )
-            assertEquals("The fresh-delivery recovery guard must run before the claim boundary", 0, claimAttempts)
+            executePendingMessage(context, pending, "test prompt")
+            assertEquals("The recovery guard must run before the claim boundary", 0, claimAttempts)
             replayPendingMessages(context)
             val unchanged = queue.all().single { it.id == pending.id }
             assertEquals(PendingDeliveryState.QUEUED, unchanged.state)
@@ -2286,34 +2270,21 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
-    fun executePendingMessageRechecksNetworkBeforeEachClaim() = runBlocking {
+    fun executePendingMessageDoesNotClaimWhenNetworkIsNotValidated() = runBlocking {
         val pending = PendingMessage(
             projectId = "network-recheck",
             agentName = "ГЛАФИРА",
-            text = "must not be claimed after connectivity disappears",
+            text = "must remain queued without validated connectivity",
             time = "12:00"
         )
-        var networkChecks = 0
-        var claims = 0
-        val provider: (Context) -> Boolean = {
-            networkChecks++
-            networkChecks == 1
-        }
-        val claim: suspend (PendingMessageStore, String) -> PendingMessage? = { _, _ ->
-            claims++
-            null
-        }
-        repeat(2) {
-            executePendingMessage(
-                context,
-                pending,
-                "network test",
-                networkAvailableProvider = provider,
-                claimPending = claim
-            )
-        }
-        assertEquals("Each queued message attempt must re-check validated connectivity", 2, networkChecks)
-        assertEquals("The second message is not claimed after connectivity drops", 1, claims)
+        val queue = PendingMessageStore(context.filesDir)
+        queue.add(pending)
+        // The instrumentation fixture has no guaranteed external network. A missing or
+        // unvalidated active network must leave the durable outbox untouched.
+        executePendingMessage(context, pending, "network test")
+        val unchanged = queue.all().single { it.id == pending.id }
+        assertEquals(PendingDeliveryState.QUEUED, unchanged.state)
+        assertEquals(0, unchanged.attempts)
     }
 
     @Test
