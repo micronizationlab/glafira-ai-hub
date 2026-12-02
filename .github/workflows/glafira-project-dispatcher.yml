@@ -1712,7 +1712,11 @@ jobs:
           cat > "$tmp/fake-bin/gh" <<'GH_UNFINISHED_PAGE'
           #!/usr/bin/env bash
           set -euo pipefail
-          printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"cursor-missing"},"nodes":[]}}}}'
+          if [[ "$1" == "api" && "$2" == "graphql" ]]; then
+            printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"cursor-missing"},"nodes":[]}}}}'
+            exit 0
+          fi
+          exit 2
           GH_UNFINISHED_PAGE
           chmod +x "$tmp/fake-bin/gh"
           if PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/unfinished-page.stdout" 2>"$tmp/unfinished-page.err"; then
