@@ -145,6 +145,25 @@ class AiProviderOutcomeTest {
         assertNull(httpFailure.error.providerRefusalReason)
     }
 
+    @Test fun commonEnglishAndRussianRefusalVariantsAreAttributed() {
+        val variants = listOf(
+            "I'm unable to assist with this request.",
+            "I'm sorry, but I can't help with that.",
+            "I’m sorry, but I can’t assist with that request.",
+            "К сожалению, я не могу помочь с этим запросом."
+        )
+
+        variants.forEach { response ->
+            val result = classifyProviderRefusal(ProviderId.OPENAI, response)
+            assertTrue(response, result is AiProviderResult.Failure)
+            val error = (result as AiProviderResult.Failure).error
+            assertEquals(response, AiProviderErrorCategory.PROVIDER_REFUSAL, error.category)
+            assertEquals(response, AiRequestOutcome.REJECTED, error.outcome)
+            assertEquals(response, ProviderId.OPENAI.displayName, error.refusingProviderId)
+            assertFalse(response, error.canRetryAutomatically)
+        }
+    }
+
     @Test fun ordinaryNegativeAnswerAndQuotedRefusalAreNotMisclassified() {
         val ordinary = classifyProviderRefusal(
             ProviderId.OPENAI,
