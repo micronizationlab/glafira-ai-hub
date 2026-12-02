@@ -1293,6 +1293,22 @@ printf '%s\n' "$normalized_pr" >> "$normalized_prs_file"
           grep -Fq "GraphQL PR page rejected before aggregation" "$tmp/bad-head-oid.err"
           [[ "$(wc -l < "$tmp/bad-head-oid.calls")" -eq 1 ]]
 
+          # A noisy transport failure must be bounded while stderr is captured,
+          # not only after a full diagnostic has already been written to disk.
+          cat > "$tmp/fake-bin/gh" <<'GH_NOISY_TRANSPORT'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          printf '%s\n' '{"data":{"repository":{"pullRequests":{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}'
+          head -c 20000 /dev/zero | tr '\0' x >&2
+          GH_NOISY_TRANSPORT
+          chmod +x "$tmp/fake-bin/gh"
+          if noisy_transport="$(PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub 2>"$tmp/noisy-transport.err")"; then
+            echo "noisy failing GraphQL transport was accepted" >&2; exit 1
+          fi
+          [[ -z "$noisy_transport" ]]
+          grep -Fq "first GraphQL PR page fetch failed" "$tmp/noisy-transport.err"
+          [[ "$(wc -c < "$tmp/noisy-transport.err")" -lt 1000 ]]
+
           # A continuation page with no PR rows cannot complete a previously nonempty inventory.
           cat > "$tmp/fake-bin/gh" <<'GH_EMPTY_PR_CONTINUATION'
           #!/usr/bin/env bash
