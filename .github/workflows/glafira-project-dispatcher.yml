@@ -1296,6 +1296,34 @@ printf '%s\n' "$normalized_pr" >> "$normalized_prs_file"
           grep -Fq "GraphQL PR page rejected before aggregation" "$tmp/empty-pr-continuation.err"
           [[ "$(wc -l < "$tmp/empty-pr-continuation.calls")" -eq 2 ]]
 
+          # A page that becomes a shorter but still valid JSON document after schema
+          # validation must not silently drop PRs before aggregation.
+          cat > "$tmp/fake-bin/gh" <<'GH_MUTABLE_PR_PAGE'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":51,"state":"OPEN","title":"first staged PR","headRefName":"a","headRefOid":"h51","baseRefOid":"b51","isDraft":false,"url":"https://example.test/51"},{"number":52,"state":"OPEN","title":"second staged PR","headRefName":"b","headRefOid":"h52","baseRefOid":"b52","isDraft":false,"url":"https://example.test/52"}]}}}}'
+          GH_MUTABLE_PR_PAGE
+          chmod +x "$tmp/fake-bin/gh"
+          mkdir -p "$tmp/mutate-pr-page-jq-bin"
+          cat > "$tmp/mutate-pr-page-jq-bin/jq" <<'JQ_MUTATE_PR_PAGE'
+          #!/usr/bin/env bash
+          /usr/bin/jq "$@"
+          jq_status=$?
+          page_file="${@: -1}"
+          if (( jq_status == 0 )) && [[ "$*" == *"pullRequests.nodes[]"* ]] && [[ "$page_file" == *glafira-pr-page.* ]]; then
+            printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":51,"state":"OPEN","title":"first staged PR","headRefName":"a","headRefOid":"h51","baseRefOid":"b51","isDraft":false,"url":"https://example.test/51"}]}}}}' > "$page_file"
+          fi
+          exit "$jq_status"
+          JQ_MUTATE_PR_PAGE
+          chmod +x "$tmp/mutate-pr-page-jq-bin/jq"
+          if changed_pr_page="$(PATH="$tmp/mutate-pr-page-jq-bin:$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub 2>"$tmp/changed-pr-page.err")"; then
+            echo "a shortened but valid staged PR page was accepted" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          [[ -z "$changed_pr_page" ]]
+          grep -Fq "staged GraphQL PR page changed size during validation" "$tmp/changed-pr-page.err"
+
           # Check contexts are fetched from their own connection and independently paginated.
           cat > "$tmp/fake-bin/gh" <<'GH'
           #!/usr/bin/env bash
