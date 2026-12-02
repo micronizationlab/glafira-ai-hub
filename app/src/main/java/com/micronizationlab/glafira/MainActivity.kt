@@ -760,6 +760,18 @@ fun ChatScreen(
     var showDeleteProjectDialog by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+
+    fun persistPinned(updated: Set<Int>) {
+        pinned = updated
+        scope.launch {
+            try {
+                withContext(draftIoDispatcher) { savePinned(context, historyKey, updated) }
+            } catch (error: Exception) {
+                ToastHelper.short(context, error.message ?: "Не удалось сохранить закрепления.")
+            }
+        }
+    }
+
     LaunchedEffect(Unit) {
         TtsHelper.init(context)
     }
@@ -1143,8 +1155,7 @@ fun ChatScreen(
                                         modifier = Modifier.weight(1f)
                                     )
                                     Text("✕", color = Red, fontSize = 12.sp, modifier = Modifier.clickable {
-                                        pinned = pinned - idx
-                                        savePinned(context, historyKey, pinned)
+                                        persistPinned(pinned - idx)
                                     }.padding(start = 6.dp))
                                 }
                             }
@@ -1351,8 +1362,7 @@ fun ChatScreen(
                             }.padding(vertical = 6.dp))
                             val isPinned = idx in pinned
                             Text(if (isPinned) "Открепить" else "Закрепить", color = Gr, fontSize = 14.sp, modifier = Modifier.fillMaxWidth().clickable {
-                                pinned = if (isPinned) pinned - idx else pinned + idx
-                                savePinned(context, historyKey, pinned)
+                                persistPinned(if (isPinned) pinned - idx else pinned + idx)
                                 messageActionIndex = null
                             }.padding(vertical = 6.dp))
                             if (!msg.isUser) {
