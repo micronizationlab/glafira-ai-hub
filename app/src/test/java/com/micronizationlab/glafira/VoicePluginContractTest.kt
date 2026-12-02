@@ -112,6 +112,46 @@ class VoicePluginContractTest {
     }
 
     @Test
+    fun sessionCannotGainUnrequestedCapabilityByCopyOrMutableSet() = runBlocking {
+        val plugin = FakePlugin()
+        val registry = VoicePluginRegistry().apply { register(plugin) }
+        val runtime = VoiceAssistantRuntime(registry) { 10_000L }
+        runtime.enableByOwner()
+        val session = (runtime.startSession(
+            "mock-voice",
+            setOf(VoiceCapability.SPEECH_TO_TEXT),
+            microphonePermissionGranted = true
+        ) as VoiceRuntimeResult.Success).value
+        val profile = VoiceProfileAuthorization(
+            "original-synthetic-voice",
+            VoiceProfileKind.ORIGINAL_SYNTHETIC,
+            setOf(VoiceSynthesisUse.PERSONAL_CONVERSATION)
+        )
+        val request = VoiceSynthesisRequest(
+            "hello",
+            profile,
+            VoiceSynthesisUse.PERSONAL_CONVERSATION,
+            VoiceDeliveryProfile.PERSONAL_INFORMAL
+        )
+
+        val forged = session.copy(capabilities = setOf(
+            VoiceCapability.SPEECH_TO_TEXT,
+            VoiceCapability.TEXT_TO_SPEECH
+        ))
+        val forgedResult = runtime.synthesize(forged, request)
+        assertEquals(VoiceRuntimeError.SESSION_NOT_ACTIVE, (forgedResult as VoiceRuntimeResult.Failure).error)
+        assertEquals(0, plugin.synthesisCalls)
+
+        val mutation = runCatching {
+            (session.capabilities as MutableSet<VoiceCapability>).add(VoiceCapability.TEXT_TO_SPEECH)
+        }
+        assertTrue("Granted session capabilities must be immutable", mutation.isFailure)
+        val originalResult = runtime.synthesize(session, request)
+        assertEquals(VoiceRuntimeError.CAPABILITY_UNAVAILABLE, (originalResult as VoiceRuntimeResult.Failure).error)
+        assertEquals(0, plugin.synthesisCalls)
+    }
+
+    @Test
     fun disablingRuntimeInvalidatesActiveSession() = runBlocking {
         val registry = VoicePluginRegistry().apply { register(FakePlugin()) }
         val runtime = VoiceAssistantRuntime(registry) { 10_000L }
