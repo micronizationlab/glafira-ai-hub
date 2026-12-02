@@ -3012,7 +3012,7 @@ jobs:
           cat > "$tmp/fake-bin/gh" <<'GH_SECOND_FAIL'
           #!/usr/bin/env bash
           set -euo pipefail
-          if [[ "$1" == "api" && "$2" == "--graphql" && "$3" == "graphql" && "$4" == "-f" ]]; then
+          if [[ "$1" == "api" && "$2" == "graphql" && "$3" == "-f" ]]; then
             count="$(cat "$SCAN_COUNTER")"
             count=$((count + 1))
             printf '%s\n' "$count" > "$SCAN_COUNTER"
