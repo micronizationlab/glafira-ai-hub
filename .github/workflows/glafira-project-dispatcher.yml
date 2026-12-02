@@ -1792,7 +1792,7 @@ jobs:
           printf '%s\n' '{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"cursor-missing"},"nodes":[]}}}}'
           GH_UNFINISHED_PAGE
           chmod +x "$tmp/fake-bin/gh"
-          if PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/unfinished-page.stdout" 2>"$tmp/unfinished-page.err"; then
+          if PATH="$tmp/fake-bin:$PATH" bash -x "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/unfinished-page.stdout" 2>"$tmp/unfinished-page.err"; then
             echo "unfinished GraphQL pagination was incorrectly accepted" >&2; exit 1
           else
             [[ "$?" -eq 2 ]]
