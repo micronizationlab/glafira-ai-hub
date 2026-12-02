@@ -1191,6 +1191,81 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
     }
 
     @Test
+    fun missingAliasOwnerLookupKeepsDurableMarkerUntilOrphanSweep() {
+        val runId = UUID.randomUUID().toString()
+        val alias = "glafira_test_rollback_" + runId.replace("-", "")
+        val root = File(appContext.cacheDir, "glafira-backup-test-$runId")
+        assertTrue(root.mkdir())
+        val cipher = GlafiraRollbackSnapshotCipher(alias)
+        val aliasMarker = fixtureKeyOwnerMarker(alias, runId)
+        try {
+            writeFixtureRootOwnerMarker(runId, root, alias)
+            registerFixtureKeyAlias(alias, runId)
+            val source = File(root, "source").apply { writeText("owned-key-material") }
+            cipher.encrypt(source, File(root, "encrypted"))
+            assertTrue("The fixture creates the Keystore key before cleanup", cipher.keyExists())
+
+            // Simulate a cleanup lookup miss without deleting the durable ownership record.
+            clearFixtureKeyAliasOwner(alias, runId) { _, _ ->
+                File(appContext.noBackupFilesDir, "missing-owner-$runId")
+            }
+            assertTrue("The actual durable alias marker remains intact", aliasMarker.isFile)
+
+            cleanupOwnedLeftoverRollbackFixture()
+
+            assertFalse("The orphan fixture root is reclaimed", root.exists())
+            assertFalse("The durable alias marker is removed after safe key cleanup", aliasMarker.exists())
+            assertFalse("The exact fixture Keystore key is reclaimed", cipher.keyExists())
+        } finally {
+            if (root.exists()) root.deleteRecursively()
+            if (aliasMarker.exists()) aliasMarker.delete()
+            runCatching { cipher.deleteKey() }
+        }
+    }
+
+    @Test
+    fun rollbackJournalReservationNeverReplacesEmptyOrNonemptyConcurrentDirectory() {
+        val journal = File(context.noBackupFilesDir, "glafira-restore-journal")
+        val passphrase = "no-replace-journal-publication".toCharArray()
+        var hookCreatedJournal = false
+        try {
+            fixtureRuntimeHooks.beforeRollbackJournalReservation = {
+                hookCreatedJournal = journal.mkdir()
+                check(hookCreatedJournal)
+            }
+            assertThrows(java.nio.file.FileAlreadyExistsException::class.java) {
+                isolatedCoordinator().prepareRollback(passphrase)
+            }
+            assertTrue("The concurrently-created empty journal directory survives", journal.isDirectory)
+            assertEquals("The empty competing directory remains empty", 0, journal.list()?.size ?: -1)
+            assertTrue(
+                "Failed publication removes only its own staging directory",
+                context.noBackupFilesDir.listFiles { file ->
+                    file.name.startsWith(".glafira-restore-journal-staging-")
+                }.orEmpty().isEmpty()
+            )
+
+            deleteTreeWithoutFollowingLinks(journal.toPath())
+            hookCreatedJournal = false
+            val sentinel = File(journal, "concurrent-owner-sentinel")
+            fixtureRuntimeHooks.beforeRollbackJournalReservation = {
+                hookCreatedJournal = journal.mkdir()
+                check(hookCreatedJournal)
+                sentinel.writeText("must-survive")
+            }
+            assertThrows(java.nio.file.FileAlreadyExistsException::class.java) {
+                isolatedCoordinator().prepareRollback(passphrase)
+            }
+            assertEquals("must-survive", sentinel.readText())
+            assertTrue("The concurrently-created nonempty journal directory survives", journal.isDirectory)
+        } finally {
+            fixtureRuntimeHooks.beforeRollbackJournalReservation = null
+            passphrase.fill(0.toChar())
+            if (hookCreatedJournal && journal.exists()) deleteTreeWithoutFollowingLinks(journal.toPath())
+        }
+    }
+
+    @Test
     fun coordinatorArchiveContainsCoreDatabaseSnapshot() = runBlocking {
         val coordinator = isolatedCoordinator()
         val passphrase = "GLAFIRA-test-passphrase-2026".toCharArray()
