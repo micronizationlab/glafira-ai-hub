@@ -1027,7 +1027,7 @@ jobs:
           [[ ! -e "$new_summary" && ! -L "$new_summary" ]]
           bash "$RUNNER_TEMP/publish-dispatcher-status.sh" "$renderer" "$tmp/prs.json" "$tmp/runs.json" "$new_summary"
           [[ -f "$new_summary" && ! -L "$new_summary" ]]
-          [[ "$(grep -c '^| \\[#' "$new_summary")" -eq "$expected_published_rows" ]]
+          [[ "$(grep -c '^| \[#' "$new_summary")" -eq "$expected_published_rows" ]]
           echo "production publisher initializes a missing summary file: PASS"
 
           # A renderer failure may add an UNKNOWN diagnostic, but never a normal-looking table.
