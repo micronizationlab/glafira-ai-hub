@@ -392,9 +392,37 @@ jobs:
                 )
             ' >/dev/null
           }
+          # Installation-level API quotas are shared by concurrent GLAFIRA workflows.
+          # Retry only explicit rate-limit responses; permission/validation failures
+          # remain immediate failures. Exhaustion still fails closed as UNKNOWN.
+          gh_api_with_rate_limit_retry() {
+            local attempt=1 max_attempts=4 delay_seconds=5 status=0 response diagnostic
+            local request_error="$tmp.api-request-error"
+            while (( attempt <= max_attempts )); do
+              : > "$request_error"
+              if response="$(gh api "$@" 2>"$request_error")"; then
+                printf '%s\\n' "$response"
+                return 0
+              else
+                status=$?
+              fi
+              diagnostic="$(head -c 1200 "$request_error" 2>/dev/null | tr '\\n' ' ' || true)"
+              if [[ "$diagnostic" =~ [Rr]ate[[:space:]]limit[[:space:]]exceeded|secondary[[:space:]]rate[[:space:]]limit|HTTP[[:space:]]429 ]] &&
+                 (( attempt < max_attempts )); then
+                echo "WARN: GitHub Actions API rate limit; retry $((attempt + 1))/$max_attempts after ${delay_seconds}s." >&2
+                sleep "$delay_seconds"
+                delay_seconds=$((delay_seconds * 2))
+                attempt=$((attempt + 1))
+                continue
+              fi
+              [[ -z "$diagnostic" ]] || echo "$diagnostic" >&2
+              return "$status"
+            done
+            return 2
+          }
           # Fast path: inspect the newest 1,000 runs once.
           for page in $(seq 1 10); do
-            response="$(gh api "repos/$repo/actions/runs?per_page=100&page=$page&sort=created&direction=desc")"
+            response="$(gh_api_with_rate_limit_retry "repos/$repo/actions/runs?per_page=100&page=$page&sort=created&direction=desc")"
             if ! validate_runs_page <<< "$response"; then
               echo "ERROR: malformed Actions history page $page." >&2
               exit 2
@@ -458,7 +486,7 @@ jobs:
             head_sha="$(jq -r '.head' <<< "$head_group")"
             targeted_complete=false
             for page in $(seq 1 10); do
-              response="$(gh api "repos/$repo/actions/runs?head_sha=$head_sha&per_page=100&page=$page")"
+              response="$(gh_api_with_rate_limit_retry "repos/$repo/actions/runs?head_sha=$head_sha&per_page=100&page=$page")"
               if ! validate_runs_page <<< "$response"; then
                 echo "ERROR: malformed targeted Actions history for shared head $head_sha on page $page." >&2
                 exit 2
@@ -1044,6 +1072,51 @@ jobs:
             and any(.[]; .headSha == "older-head" and .workflowPath == ".github/workflows/security-scan.yml" and any(.pullRequests[]; .number == 800 and .base.sha == "older-base"))
             and all(.[]; .url != "https://example.test/run/stale-base")
             and all(.[]; .headSha != "old-head" or all(.pullRequests[]; .number != 779))' "$tmp/targeted-runs.json" >/dev/null
+
+          # Explicit installation API rate limits get bounded exponential retries.
+          printf '%s\\n' '[{"number":7009,"headRefOid":"rate-limit-head","baseRefOid":"rate-limit-base"}]' > "$tmp/rate-limit-prs.json"
+          cat > "$tmp/fake-bin/gh" <<'GH_RATE_LIMIT'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          count=0
+          [[ ! -f "$DISPATCHER_RATE_LIMIT_COUNTER" ]] || count="$(cat "$DISPATCHER_RATE_LIMIT_COUNTER")"
+          count=$((count + 1))
+          printf '%s' "$count" > "$DISPATCHER_RATE_LIMIT_COUNTER"
+          if [[ "$count" -le 2 ]]; then
+            echo "gh: API rate limit exceeded for installation (HTTP 403)" >&2
+            exit 1
+          fi
+          printf '%s\\n' '{"total_count":1,"workflow_runs":[{"head_sha":"rate-limit-head","name":"CI","path":".github/workflows/ci.yml","workflow_id":19,"display_title":"rate-limit fixture","status":"completed","conclusion":"success","created_at":"2026-12-02T00:00:00Z","html_url":"https://example.test/run/rate-limit","pull_requests":[{"number":7009,"base":{"sha":"rate-limit-base"}}]}]}'
+          GH_RATE_LIMIT
+          cat > "$tmp/fake-bin/sleep" <<'SLEEP_RATE_LIMIT'
+          #!/usr/bin/env bash
+          printf '%s\\n' "$1" >> "$DISPATCHER_RATE_LIMIT_SLEEP_LOG"
+          SLEEP_RATE_LIMIT
+          chmod +x "$tmp/fake-bin/gh" "$tmp/fake-bin/sleep"
+          DISPATCHER_RATE_LIMIT_COUNTER="$tmp/rate-limit-count" DISPATCHER_RATE_LIMIT_SLEEP_LOG="$tmp/rate-limit-sleeps" PATH="$tmp/fake-bin:$PATH" \\
+            bash "$fetch_runs" micronizationlab/glafira-ai-hub "$tmp/rate-limit-prs.json" > "$tmp/rate-limit-runs.json"
+          [[ "$(cat "$tmp/rate-limit-count")" -eq 3 ]]
+          [[ "$(paste -sd, "$tmp/rate-limit-sleeps")" == "5,10" ]]
+          jq -e 'length == 1 and .[0].headSha == "rate-limit-head" and any(.[0].pullRequests[]; .number == 7009 and .base.sha == "rate-limit-base")' "$tmp/rate-limit-runs.json" >/dev/null
+          echo "dispatcher Actions API transient rate-limit retry and exact PR/head/base retention: PASS"
+
+          # Persistent rate limits remain explicit failures; they never yield partial evidence.
+          cat > "$tmp/fake-bin/gh" <<'GH_RATE_LIMIT_ALWAYS'
+          #!/usr/bin/env bash
+          echo "gh: API rate limit exceeded for installation (HTTP 403)" >&2
+          exit 1
+          GH_RATE_LIMIT_ALWAYS
+          chmod +x "$tmp/fake-bin/gh"
+          if DISPATCHER_RATE_LIMIT_COUNTER="$tmp/persistent-rate-limit-count" DISPATCHER_RATE_LIMIT_SLEEP_LOG="$tmp/persistent-rate-limit-sleeps" PATH="$tmp/fake-bin:$PATH" \\
+            bash "$fetch_runs" micronizationlab/glafira-ai-hub "$tmp/rate-limit-prs.json" > "$tmp/persistent-rate-limit-runs.json" 2> "$tmp/persistent-rate-limit-error.log"; then
+            echo "persistent Actions API rate limit was incorrectly accepted" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          [[ "$(wc -l < "$tmp/persistent-rate-limit-sleeps")" -eq 3 ]]
+          grep -Fq "API rate limit exceeded" "$tmp/persistent-rate-limit-error.log"
+          [[ ! -s "$tmp/persistent-rate-limit-runs.json" ]]
+          echo "dispatcher persistent Actions API rate limit remains fail-closed: PASS"
           # The API's 1,000-result cap must never be mistaken for complete history.
           printf '%s\n' '[{"number":999,"headRefOid":"head-overflow","baseRefOid":"base-overflow"}]' > "$tmp/overflow-prs.json"
           cat > "$tmp/fake-bin/gh" <<'GH'
