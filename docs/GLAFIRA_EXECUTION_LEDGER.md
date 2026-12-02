@@ -602,3 +602,13 @@ This checkpoint updates the live integration state after the previous Outbox/res
 - **Correction:** queue project filtering is specified before pagination; WAITING_FOR_OWNER is resolved by reason and approval-record presence; task IDs/action hashes and approval expiry are explicit; all persisted queue states have distinct wording/actions; copy history is project-scoped; export uses a user-accessible SAF destination; Password Vault and Backup & Recovery retain Settings routes; provider health is distinct from key configuration.
 - **Procedure:** (1) correct repository baseline claims; (2) map persisted task states to reason-specific actions; (3) define project-filter-before-pagination; (4) specify approval identity, hash and expiry; (5) preserve vault/backup routes; (6) define export/history scope and provider health; (7) obtain independent and owner review.
 - **Status:** REVIEW_CORRECTIONS_APPLIED; predecessor #714 and owner acceptance remain gates. No runtime behavior or functional acceptance is claimed.
+
+
+## Append-only correction — shared visual system and provider health lifecycle — 2026-12-02
+
+- **PR / branch:** #716, `design/android-operational-screens-ux-stacked-20261125`; the existing stacked base on #714 is preserved.
+- **Changed deliverable:** `docs/design/ANDROID_OPERATIONAL_SCREENS_UX.md` only; this append-only ledger entry records the design correction.
+- **Visual correction:** the operational screens now explicitly consume the shared semantic token spec and Compose token implementation; the visual direction is ICQ 2003 chat familiarity with restrained component-local macOS gloss. The five-petal green flower remains the approved brand mark; no emoji or replacement artwork is introduced.
+- **Provider-health correction:** provider health is an observed state with last-checked time and evidence source; rate limits respect Retry-After; quota exhaustion is not a permanent configuration state; credential replacement invalidates stale health evidence without claiming the provider is reachable.
+- **Boundaries:** no Compose/runtime, provider integration, OS permission or security behavior is changed. This is design advancement only; #714 predecessor and owner acceptance remain gates.
+- **Evidence:** design document commit `18e27eb60a20d73375563028794f17c3cd22416b`; no runtime or visual acceptance is claimed.
