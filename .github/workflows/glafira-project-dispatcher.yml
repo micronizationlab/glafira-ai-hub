@@ -1962,9 +1962,9 @@ jobs:
           [[ "$(cat "$tmp/invalid-json.calls")" == "graphql" ]]
           grep -Fq "GraphQL response validation failed; refusing malformed or empty inventory." "$tmp/invalid-json.err"
 
-          # A failed tail must not erase the original UNKNOWN state or command exit status.
-          mkdir -p "$tmp/failing-tail-bin"
-          cat > "$tmp/failing-tail-bin/tail" <<'TAIL'
+          # A failed bounded diagnostic read must not erase the original UNKNOWN state or command exit status.
+          mkdir -p "$tmp/failing-head-bin"
+          cat > "$tmp/failing-head-bin/head" <<'TAIL'
           #!/usr/bin/env bash
           exit 73
           TAIL
@@ -1978,7 +1978,7 @@ jobs:
           chmod +x "$tmp/fake-bin/gh"
           : > "$tmp/tail-validation.calls"
           if CALL_LOG="$tmp/tail-validation.calls" PATH="$tmp/failing-tail-bin:$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/tail-validation.stdout" 2>"$tmp/tail-validation.err"; then
-            echo "validation log read failure was incorrectly accepted" >&2; exit 1
+            echo "validation diagnostic read failure was incorrectly accepted" >&2; exit 1
           else
             [[ "$?" -eq 1 ]]
           fi
