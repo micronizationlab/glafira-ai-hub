@@ -94,8 +94,8 @@ jobs:
                 | sort_by(.createdAt // "") | reverse | group_by(
                     ((.workflowId // "") | tostring) as $id
                     | (.normalizedWorkflowPath // "") as $path
-                    | if $id != "" then ("id:" + $id)
-                      elif $path != "" then ("path:" + $path)
+                    | if $path != "" then ("path:" + $path)
+                      elif $id != "" then ("id:" + $id)
                       else ("name:" + (.workflowName // .name // "unknown")) end
                   ) | map(.[0])
               ' <<< "$runs")"
@@ -219,11 +219,11 @@ jobs:
                     }
                   ]' <<< "$pages" > "$projection_file" 2>"$projection_error"; then
                     if ! expected_total="$(jq -s -er '.[0].data.repository.pullRequests.totalCount | select(type == "number" and . >= 0 and . == floor)' <<< "$pages")"; then
-                      printf 'UNKNOWN: GraphQL inventory totalCount extraction failed; no boundary confirmation is available.\\n' >&2
+                      printf 'UNKNOWN: GraphQL inventory totalCount extraction failed; no boundary confirmation is available.\n' >&2
                       exit 1
                     fi
                     if ! expected_boundary="$(jq -s -c '.[0].data.repository.pullRequests.nodes[0].number // null' <<< "$pages")"; then
-                      printf 'UNKNOWN: GraphQL inventory boundary extraction failed; no boundary confirmation is available.\\n' >&2
+                      printf 'UNKNOWN: GraphQL inventory boundary extraction failed; no boundary confirmation is available.\n' >&2
                       exit 1
                     fi
                     if boundary="$("$gh_bin" api graphql -f query="$boundary_query" 2>"$boundary_error")"; then
@@ -250,7 +250,7 @@ jobs:
                         )
                       ' >/dev/null 2>&"$boundary_validation_fd" <<< "$boundary"; then
                         exec {boundary_validation_fd}>&-
-                        printf 'UNKNOWN: GraphQL open-PR boundary response has an invalid schema; no inventory comparison was accepted.\\n' >&2
+                        printf 'UNKNOWN: GraphQL open-PR boundary response has an invalid schema; no inventory comparison was accepted.\n' >&2
                         exit 1
                       fi
                       if jq -s -e --argjson total "$expected_total" --argjson boundary "$expected_boundary" '
@@ -416,7 +416,7 @@ jobs:
           [[ "$fetch_script" = /* ]] || fetch_script="$working_directory/$fetch_script"
           [[ "$comparator" = /* ]] || comparator="$working_directory/$comparator"
           latest_dir_with_sentinel="$(dirname -- "$latest_file"; printf '.')"
-          latest_dir="${latest_dir_with_sentinel%$'\\x0a'.}"
+          latest_dir="${latest_dir_with_sentinel%$'\x0a'.}"
           latest_file_name="${latest_file##*/}"
           [[ -n "$latest_file_name" && "$latest_file_name" != "." && "$latest_file_name" != ".." ]] ||
             { echo "UNKNOWN: second PR snapshot destination must name a file." >&2; exit 1; }
@@ -628,8 +628,9 @@ jobs:
             {"headSha":"sha-meta","workflowName":"Security Scan","displayTitle":"METADATA_ONLY - commit subject","status":"completed","conclusion":"success","createdAt":"2026-11-24T12:09:00Z","url":"https://example.test/run/security-valid","pullRequests":[{"number":562,"base":{"sha":"base-meta-562"}}]},
             {"headSha":"sha-title","workflowName":"Security Scan","displayTitle":"METADATA_ONLY - ordinary commit title","status":"completed","conclusion":"success","createdAt":"2026-11-24T12:10:00Z","url":"https://example.test/run/title-valid","pullRequests":[{"number":565,"base":{"sha":"base-title"}}]},
             {"headSha":"sha-meta-rollup","workflowName":"GLAFIRA Java Format Check","displayTitle":"VALIDATION - Java format","status":"completed","conclusion":"success","createdAt":"2026-11-24T12:11:00Z","url":"https://example.test/run/format-rollup-fallback","pullRequests":[{"number":566,"base":{"sha":"base-meta-rollup"}}]},
-            {"headSha":"sha-path","workflowName":"Android CI","workflowPath":".github/workflows/android.yml@refs/heads/main","workflowId":77,"displayTitle":"older workflow ID success","status":"completed","conclusion":"success","createdAt":"2026-11-24T12:12:00Z","url":"https://example.test/run/path-old","pullRequests":[{"number":567,"base":{"sha":"base-path"}}]},
-            {"headSha":"sha-path","workflowName":"Android CI","workflowPath":null,"workflowId":77,"displayTitle":"newer missing workflow path failure","status":"completed","conclusion":"failure","createdAt":"2026-11-24T12:13:00Z","url":"https://example.test/run/path-new","pullRequests":[{"number":567,"base":{"sha":"base-path"}}]},
+            {"headSha":"sha-path","workflowName":"Android CI","workflowPath":".github/workflows/android.yml@refs/heads/main","displayTitle":"older path-only success","status":"completed","conclusion":"success","createdAt":"2026-11-24T12:12:00Z","url":"https://example.test/run/path-old","pullRequests":[{"number":567,"base":{"sha":"base-path"}}]},
+            {"headSha":"sha-path","workflowName":"Android CI","workflowPath":null,"workflowId":77,"displayTitle":"newer ID-only failure","status":"completed","conclusion":"failure","createdAt":"2026-11-24T12:13:00Z","url":"https://example.test/run/path-new","pullRequests":[{"number":567,"base":{"sha":"base-path"}}]},
+            {"headSha":"sha-history","workflowName":"Android CI","workflowPath":".github/workflows/android.yml@refs/heads/main","workflowId":77,"displayTitle":"history record maps workflow ID to path","status":"completed","conclusion":"success","createdAt":"2026-11-24T12:18:00Z","url":"https://example.test/run/path-history","pullRequests":[]},
             {"headSha":"sha-distinct","workflowName":"Shared CI","workflowPath":".github/workflows/alpha.yml@refs/heads/main","workflowId":81,"status":"completed","conclusion":"success","createdAt":"2026-11-24T12:14:00Z","url":"https://example.test/run/alpha","pullRequests":[{"number":568,"base":{"sha":"base-distinct"}}]},
             {"headSha":"sha-distinct","workflowName":"Shared CI","workflowPath":".github/workflows/beta.yml@refs/heads/main","workflowId":82,"status":"completed","conclusion":"failure","createdAt":"2026-11-24T12:15:00Z","url":"https://example.test/run/beta","pullRequests":[{"number":568,"base":{"sha":"base-distinct"}}]},
             {"headSha":"sha-no-id","workflowName":"Renamed Workflow","workflowPath":".github/workflows/shared.yml@refs/heads/main","status":"completed","conclusion":"success","createdAt":"2026-11-24T12:16:00Z","url":"https://example.test/run/no-id-old","pullRequests":[{"number":569,"base":{"sha":"base-no-id"}}]},
@@ -680,7 +681,7 @@ jobs:
           fi
 
           mkdir -p "$tmp/fake-bin"
-          # GraphQL pagination preserves base SHA and check-rollup data.
+          # An incomplete cursor chain is rejected before a partial PR inventory is emitted.
           cat > "$tmp/fake-bin/gh" <<'GH'
           #!/usr/bin/env bash
           set -euo pipefail
@@ -743,7 +744,7 @@ jobs:
           set -euo pipefail
           if [[ "$1" == "api" && "$2" == "graphql" && "$3" == "--paginate" ]]; then
             echo scan >> "$CALL_LOG"
-            printf '%s\\n' '{"data":{"repository":{"pullRequests":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":"cursor-terminal"},"nodes":[{"number":"1","title":"one","headRefName":"a","headRefOid":"head-a","baseRefOid":"base-a","isDraft":false,"url":"https://example.test/1"}]}}}}'
+            printf '%s\n' '{"data":{"repository":{"pullRequests":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":"cursor-terminal"},"nodes":[{"number":"1","title":"one","headRefName":"a","headRefOid":"head-a","baseRefOid":"base-a","isDraft":false,"url":"https://example.test/1"}]}}}}'
             exit 0
           fi
           exit 99
@@ -754,7 +755,7 @@ jobs:
             echo "string PR number in a page was incorrectly accepted" >&2; exit 1
           fi
           [[ -z "$bad_page_number" ]]
-          grep -Fq "GraphQL open-PR response failed schema/completeness validation" "$tmp/bad-page-number.err"
+          grep -Fq "GraphQL open-PR response failed schema/completeness validation (jq exit 1)" "$tmp/bad-page-number.err"
           [[ "$(cat "$tmp/bad-page-number.log")" == "scan" ]]
 
           # A malformed boundary number must never confirm a complete inventory.
@@ -810,9 +811,9 @@ jobs:
             count=$((count + 1))
             printf '%s\n' "$count" > "$boundary_counter"
             if [[ "$count" -eq 1 ]]; then
-              printf '%s\\n' '{"data":{"repository":{"pullRequests":{"totalCount":1,"nodes":[{"number":3}]}}}}'
+              printf '%s\n' '{"data":{"repository":{"pullRequests":{"totalCount":1,"nodes":[{"number":3}]}}}}'
             else
-              printf '%s\\n' '{"data":{"repository":{"pullRequests":{"totalCount":2,"nodes":[{"number":3}]}}}}'
+              printf '%s\n' '{"data":{"repository":{"pullRequests":{"totalCount":2,"nodes":[{"number":3}]}}}}'
             fi
             exit 0
           fi
