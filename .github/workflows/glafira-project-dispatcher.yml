@@ -1496,14 +1496,14 @@ jobs:
           jq -n '[{number:6001,title:"same ref draft",headRefName:"feature/draft-ready",headRefOid:"same-head",baseRefName:"main",baseRefOid:"same-base",isDraft:true,url:"https://example.test/6001",statusCheckRollup:[]}]' > "$tmp/draft-ready-initial.json"
           jq '.[0].isDraft = false' "$tmp/draft-ready-initial.json" > "$tmp/draft-ready-ready.json"
           printf '[]\n' > "$tmp/draft-ready-empty-runs.json"
-          jq -n '[{headSha:"same-head",workflowName:"GLAFIRA CI",status:"completed",conclusion:"success",createdAt:"2026-12-02T00:00:00Z",url:"https://example.test/run/draft-ready",pullRequests:[{number:6001,base:{sha:"same-base"}}]}]' > "$tmp/draft-ready-runs.json"
+          jq -n '[{headSha:"same-head",workflowName:"GLAFIRA CI",status:"completed",conclusion:"success",createdAt:"2026-12-02T00:00:00Z",url:"https://example.test/run/draft-ready",pullRequests:[{number:6001,base:{sha:"same-base"}}]}]' > "$tmp/draft-ready-success-fixture.json"
           jq -c . "$tmp/draft-ready-initial.json" > "$tmp/draft-ready-sequence.jsonl"
           jq -c . "$tmp/draft-ready-ready.json" >> "$tmp/draft-ready-sequence.jsonl"
           jq -c . "$tmp/draft-ready-ready.json" >> "$tmp/draft-ready-sequence.jsonl"
-          printf '%s\n' "$tmp/draft-ready-empty-runs.json" "$tmp/draft-ready-runs.json" > "$tmp/draft-ready-runs-sequence.txt"
+          printf '%s\n' "$tmp/draft-ready-empty-runs.json" "$tmp/draft-ready-success-fixture.json" > "$tmp/draft-ready-runs-sequence.txt"
           : > "$tmp/draft-ready-runs.calls"
           : > "$tmp/draft-ready.events"
-          draft_ready_result="$(RUNNER_TEMP="$RUNNER_TEMP" DISPATCHER_SEQUENCE_FILE="$tmp/draft-ready-sequence.jsonl" DISPATCHER_CALLS_FILE="$tmp/draft-ready.calls" DISPATCHER_RUNS_FIXTURE="$tmp/draft-ready-runs.json" DISPATCHER_RUNS_FIXTURE_SEQUENCE="$tmp/draft-ready-runs-sequence.txt" DISPATCHER_RUNS_FIXTURE_CALLS="$tmp/draft-ready-runs.calls" DISPATCHER_EVENT_FILE="$tmp/draft-ready.events" bash "$RUNNER_TEMP/reconcile-and-report.sh" "$tmp/draft-ready-initial.json" "$tmp/draft-ready.latest.json" "$tmp/fetch-sequence.sh" "$comparator" unused "$tmp/draft-ready.summary.md" "$tmp/fetch-runs-fixture.sh" "$tmp/draft-ready-runs.json")"
+          draft_ready_result="$(RUNNER_TEMP="$RUNNER_TEMP" DISPATCHER_SEQUENCE_FILE="$tmp/draft-ready-sequence.jsonl" DISPATCHER_CALLS_FILE="$tmp/draft-ready.calls" DISPATCHER_RUNS_FIXTURE="$tmp/draft-ready-success-fixture.json" DISPATCHER_RUNS_FIXTURE_SEQUENCE="$tmp/draft-ready-runs-sequence.txt" DISPATCHER_RUNS_FIXTURE_CALLS="$tmp/draft-ready-runs.calls" DISPATCHER_EVENT_FILE="$tmp/draft-ready.events" bash "$RUNNER_TEMP/reconcile-and-report.sh" "$tmp/draft-ready-initial.json" "$tmp/draft-ready.latest.json" "$tmp/fetch-sequence.sh" "$comparator" unused "$tmp/draft-ready.summary.md" "$tmp/fetch-runs-fixture.sh" "$tmp/draft-ready-runs.json")"
           [[ "$draft_ready_result" == "CHANGED" ]]
           [[ "$(cat "$tmp/draft-ready.calls")" -eq 3 ]]
           [[ "$(cat "$tmp/draft-ready-runs.calls")" -eq 2 ]]
