@@ -87,28 +87,60 @@ jobs:
           else
             cp "$runs_file" "$normalized_runs"
           fi
-          # Stage the complete render before exposing any bytes to the caller.
-          # A jq or late-read failure must not publish a plausible partial table.
-          rendered_rows_file="$(mktemp "$RUNNER_TEMP/dispatcher-pr-rows-copy.XXXXXX")" || {
-            echo "cannot allocate rendered PR rows file" >&2
+          # Stage source rows and rendered Markdown separately. Each read is checked
+          # before any bytes are exposed to the caller.
+          prs_rows_file="$(mktemp "$RUNNER_TEMP/dispatcher-pr-rows.XXXXXX")" || {
+            echo "cannot allocate temporary pull request rows file" >&2
+            exit 2
+          }
+          prs_rows_copy_file="$(mktemp "$RUNNER_TEMP/dispatcher-pr-rows-copy.XXXXXX")" || {
+            rm -f -- "$prs_rows_file"
+            echo "cannot allocate verified pull request rows file" >&2
+            exit 2
+          }
+          rendered_rows_file="$(mktemp "$RUNNER_TEMP/dispatcher-rendered-rows.XXXXXX")" || {
+            rm -f -- "$prs_rows_file" "$prs_rows_copy_file"
+            echo "cannot allocate rendered rows file" >&2
             exit 2
           }
           rendered_readback_file="$(mktemp "$RUNNER_TEMP/dispatcher-rendered-readback.XXXXXX")" || {
-            rm -f -- "$rendered_rows_file"
-            echo "cannot allocate rendered PR readback file" >&2
+            rm -f -- "$prs_rows_file" "$prs_rows_copy_file" "$rendered_rows_file"
+            echo "cannot allocate verified rendered rows file" >&2
             exit 2
           }
-          rendered_publish_file="$(mktemp "$RUNNER_TEMP/dispatcher-rendered-rows.XXXXXX")" || {
-            rm -f -- "$rendered_rows_file" "$rendered_readback_file"
-            echo "cannot allocate rendered PR publish file" >&2
+          trap 'rm -f -- "$prs_rows_file" "$prs_rows_copy_file" "$rendered_rows_file" "$rendered_readback_file"' EXIT
+          if ! jq -c '.[]' "$prs_file" > "$prs_rows_file"; then
+            echo "pull request inventory rows could not be materialized" >&2
             exit 2
-          }
-          final_readback_file="$(mktemp "$RUNNER_TEMP/dispatcher-final-readback.XXXXXX")" || {
-            rm -f -- "$rendered_rows_file" "$rendered_readback_file" "$rendered_publish_file"
-            echo "cannot allocate final PR readback file" >&2
+          fi
+          expected_rows="$(jq 'length' "$prs_file")"
+          expected_pr_row_bytes="$(wc -c < "$prs_rows_file" | tr -d '[:space:]')"
+          if [[ ! "$expected_rows" =~ ^[0-9]+$ || ! "$expected_pr_row_bytes" =~ ^[0-9]+$ ]]; then
+            echo "pull request inventory row or byte count is invalid" >&2
             exit 2
-          }
-          trap 'rm -f -- "$rendered_rows_file" "$rendered_readback_file" "$rendered_publish_file" "$final_readback_file"' EXIT
+          fi
+          if ! cat "$prs_rows_file" > "$prs_rows_copy_file"; then
+            echo "pull request inventory staged rows could not be copied completely" >&2
+            exit 2
+          fi
+          actual_pr_row_bytes="$(wc -c < "$prs_rows_copy_file" | tr -d '[:space:]')"
+          if [[ ! "$actual_pr_row_bytes" =~ ^[0-9]+$ || "$actual_pr_row_bytes" -ne "$expected_pr_row_bytes" ]]; then
+            echo "pull request inventory staged rows were shortened; refusing partial rendering" >&2
+            exit 2
+          fi
+          set +e
+          cat "$prs_rows_copy_file" > "$rendered_readback_file"
+          input_read_status=$?
+          set -e
+          if [[ "$input_read_status" -ne 0 ]]; then
+            printf "pull request rows could not be read or formatted completely; refusing partial rendering (exit %s)\n" "$input_read_status" >&2
+            exit 2
+          fi
+          input_read_bytes="$(wc -c < "$rendered_readback_file" | tr -d '[:space:]')"
+          if [[ ! "$input_read_bytes" =~ ^[0-9]+$ || "$input_read_bytes" -ne "$expected_pr_row_bytes" ]] || ! cmp -s "$prs_rows_copy_file" "$rendered_readback_file"; then
+            echo "pull request rows could not be read or formatted completely; refusing partial rendering" >&2
+            exit 2
+          fi
           # Build the exact PR/head/base run index once, then render all PR rows in
           # one jq pass. This avoids rescanning the 1,000-run history for every PR.
           if jq -r -L "$RUNNER_TEMP" --slurpfile runs "$normalized_runs" '
