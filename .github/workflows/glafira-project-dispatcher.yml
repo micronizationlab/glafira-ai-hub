@@ -1208,17 +1208,20 @@ jobs:
           [[ ! -f "$DISPATCHER_RESET_BUDGET_COUNTER" ]] || count="$(cat "$DISPATCHER_RESET_BUDGET_COUNTER")"
           count=$((count + 1))
           printf '%s' "$count" > "$DISPATCHER_RESET_BUDGET_COUNTER"
-          printf 'HTTP/2.0 429 Too Many Requests\\r\\nRetry-After: 60\\r\\n\\r\\n{"message":"secondary rate limit"}\\n'
+          printf 'HTTP/2.0 429 Too Many Requests\r\nRetry-After: 60\r\n\r\n{"message":"secondary rate limit"}\n'
           echo "gh: secondary rate limit exceeded (HTTP 429)" >&2
           exit 1
           GH_RESET_BUDGET
           chmod +x "$tmp/fake-bin/gh"
-          if DISPATCHER_RESET_BUDGET_COUNTER="$tmp/reset-budget-count" DISPATCHER_RETRY_AFTER_SLEEP_LOG="$tmp/reset-budget-sleeps" PATH="$tmp/fake-bin:$PATH" \\
+          if DISPATCHER_RESET_BUDGET_COUNTER="$tmp/reset-budget-count" DISPATCHER_RETRY_AFTER_SLEEP_LOG="$tmp/reset-budget-sleeps" PATH="$tmp/fake-bin:$PATH" \
             bash "$fetch_runs" micronizationlab/glafira-ai-hub "$tmp/rate-limit-prs.json" > "$tmp/reset-budget-runs.json" 2> "$tmp/reset-budget-error.log"; then
             echo "cumulative API quota wait exceeded the configured budget" >&2; exit 1
           fi
           [[ "$(cat "$tmp/reset-budget-count")" -eq 3 ]]
-          [[ "$(cat "$tmp/reset-budget-sleeps")" == 
+          [[ "$(paste -sd, "$tmp/reset-budget-sleeps")" == "60,60" ]]
+          grep -Fq "cumulative 120s retry budget" "$tmp/reset-budget-error.log"
+          [[ ! -s "$tmp/reset-budget-runs.json" ]]
+          echo "dispatcher enforces cumulative API retry wait budget: PASS"
           cat > "$tmp/fake-bin/gh" <<'GH_RATE_LIMIT_ALWAYS'
           #!/usr/bin/env bash
           echo "gh: API rate limit exceeded for installation (HTTP 403)" >&2
