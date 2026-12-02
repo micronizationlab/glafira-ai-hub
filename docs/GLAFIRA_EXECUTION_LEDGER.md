@@ -1179,3 +1179,10 @@ Owner directive: “Удалить все найденные дефекты из
 - **History:** append-only correction; no prior commits, review history or PR ancestry rewritten.
 - **Verification:** source change inspected after commit. Exact-head CI and Android JVM tests have not yet run for this SHA; no test pass is claimed.
 - **Owner policy update:** the owner explicitly granted a one-time ordinary-size-limit exception for PR #868 while instructing that it remain Draft. This waives only the size threshold; it does not authorize merge, does not resolve the out-of-reservation `SettingsScreen.kt` path gate, stale Main ancestry, ownership rescan or legacy #547 overlap. Keep Draft until those separate gates are reconciled.
+
+
+### W14 defect-removal correction 0010 — append-only — 2026-12-02
+
+- **Work item:** `GLAFIRA-S000-W14`; **PR:** #868; **branch:** `fix/W14-bounded-file-maintenance-lock-20261202`.
+- **Regression test:** commit `52f9db6a71f6689939ca5393328149f8dcaade4e` adds `durableJsonFileSerializesConcurrentUpdatesThroughMaintenanceGate`. Forty concurrent read-modify-write updates are submitted from a four-thread pool and the final durable value is asserted to be 40. This directly verifies that the process-wide maintenance gate still serializes DurableJsonFile updates after removing the redundant per-file monitor.
+- **Verification:** test source and fixture cleanup inspected. The test has not run in GitHub Actions or a local Android/JVM environment in this session; no pass is claimed.
