@@ -1927,7 +1927,7 @@ jobs:
           mkdir -p "$tmp/validation-secret-jq-bin"
           cat > "$tmp/validation-secret-jq-bin/jq" <<'JQ_VALIDATION_SECRET'
           #!/usr/bin/env bash
-          if [[ "$*" == *"length > 0"* ]]; then
+          if [[ "$*" == *".data.repository.pullRequests"* && "$*" == *".nodes"* ]]; then
             printf '%s\n' 'synthetic validation failure github_pat_abcdEFGHijklMNOPqrstUVWX-1234567890' >&2
             exit 1
           fi
