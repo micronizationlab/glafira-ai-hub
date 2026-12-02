@@ -76,6 +76,14 @@ internal suspend fun executePendingMessage(
     claimPending: suspend (PendingMessageStore, String) -> PendingMessage? = { store, operationId ->
         withContext(Dispatchers.IO) { store.claim(operationId) }
     },
+    providerCall: suspend (Context, PendingMessage, ProviderId, List<Msg>, String) -> AiProviderResult =
+        { app, claimed, provider, history, effectivePrompt ->
+            if (claimed.agentName == "ГЛАФИРА") {
+                GlafiraCoordinator.respondResult(app, provider, history, effectivePrompt, claimed.projectId)
+            } else {
+                callAiProviderResult(app, provider, history, effectivePrompt)
+            }
+        },
     networkCheckPassed: Boolean = false,
     recoveryCheckPassed: Boolean = false
 ) {
@@ -94,9 +102,7 @@ internal suspend fun executePendingMessage(
     try {
         val history = withContext(Dispatchers.IO) { appendPendingUserMessage(context, claimed) }
         val provider = runCatching { ProviderId.valueOf(claimed.providerId) }.getOrDefault(ProviderId.GIGACHAT)
-        val reply = if (claimed.agentName == "ГЛАФИРА")
-            GlafiraCoordinator.respondResult(context, provider, history, claimed.systemPrompt ?: prompt, claimed.projectId)
-        else callAiProviderResult(context, provider, history, claimed.systemPrompt ?: prompt)
+        val reply = providerCall(context, claimed, provider, history, claimed.systemPrompt ?: prompt)
         // Once the response arrives, navigation/cancellation must not discard it.
         withContext(NonCancellable + Dispatchers.IO) {
             when (reply) {

@@ -939,7 +939,7 @@ A subsequent independent review against head `edc6edf4692eda8de2e30db40c5faad24c
 
 | Work Item ID | Registered parent | Step / executable leaf | Owner | Scope | Status | Evidence / next action |
 |---|---|---|---|---|---|---|
-| GLAFIRA-S000-W10 | `1.1.7.1.1.1` | `1.1.7.1.1.1.1` (subtask `1.1.7.1.1.1`) | GLAFIRA (active assignment after fresh scan) | Core pending-delivery recovery guard; issue #828 | PROPOSED | PR #834; branch `wbs/GLAFIRA-S000-W10-pending-delivery-journal-guard`; base `06b9bfdee05c9cc626b5fafb7446870b53a0cc5c`; changed files WBS §17 + W10 row/detail only; implementation files `PendingDelivery.kt` and new `PendingDeliveryInstrumentedTest.kt` remain blocked pending #827 merge and exact Main/path pin |
+| GLAFIRA-S000-W10 | `1.1.7.1.1.1` | `1.1.7.1.1.1.1` (subtask `1.1.7.1.1.1`) | GLAFIRA (active assignment after fresh scan) | Core pending-delivery recovery guard; issue #828 | IN_PROGRESS | PR #834; branch `wbs/GLAFIRA-S000-W10-pending-delivery-journal-guard`; base `06b9bfdee05c9cc626b5fafb7446870b53a0cc5c`; changed files WBS §17 + W10 row/detail only; implementation files `PendingDelivery.kt` and new `PendingDeliveryInstrumentedTest.kt` remain blocked pending #827 merge and exact Main/path pin |
 
 ### GLAFIRA-S000-W10 — detailed WBS record
 
@@ -1110,3 +1110,13 @@ W08 is separately reserved: PR #801 merged at `995c143c252fc93454c45c646af18a065
 - **Out of scope:** backup archive format, rollback-journal algorithm, Core queue/dispatcher, provider routing, unrelated storage APIs, UI redesign, new settings/features and files outside the five reserved paths.
 - **Status:** `READY` (reservation PR unmerged). This reservation does not authorize implementation edits. After merge, reread Main, rescan all open PRs/branches and reserved paths, append the `READY → RESERVED` event with exact merge SHA, then start the implementation branch from that resulting Main SHA.
 - **Historical reservation cleanup:** stale reservation drafts #778 and #800 were closed unmerged by explicit owner authorization on 2026-12-02; #799 was already closed unmerged. Their PRs, comments, branches and commit histories are preserved. They are not the canonical reservation. The old #800 Work Item `GLAFIRA-S000-W07` is not reused because W07 is already registered under the Token/GCU parent; this replacement uses the unique W14 identity and a new WBS leaf. No old draft is represented as a merged reservation or completed implementation.
+
+
+### W10 lifecycle reconciliation — fresh two-pool scan and implementation activation — 2026-12-02
+
+| Sequence | Unique event ID | Transition | Timestamp | Actor | Reason / evidence |
+|---|---|---|---|---|---|
+| 0001 | `WBS-2026-12-02-GLAFIRA-S000-W10-PROPOSED-READY-001` | PROPOSED → READY | 2026-12-02T02:39:59.726Z | GLAFIRA | Fresh Action Pool A / Workstream 11 scan recorded in issue #782 comment #7333024400 at 2026-12-02T02:37:11.472Z against protected Main `6e0ff8a1648cd762bdc71d66f6c68cffdb7b0361`. Action Pool A contained 70 open PRs; P0 #260 is not implementation-ready (former #865 closed unmerged), P0 #266 remains blocked on #366 trusted-recipient authority, other Core W01/W02 are blocked, P2 Backup PR #813 and W14 #868 remain Draft/incomplete, and Workstream 11 #753 remains stale/Draft with no new helper-ready report. No equal/higher-priority dependency-ready item was found. Owner's one-time W10 authorization from 2026-12-01 is recorded in issue #828. |
+| 0002 | `WBS-2026-12-02-GLAFIRA-S000-W10-READY-RESERVED-002` | READY → RESERVED | 2026-12-02T02:40:00.726Z | GLAFIRA | Post-merge reconciliation of reservation PR #834, merged 2026-11-28T05:26:43Z at exact merge SHA `3ae8aaa600cda8bee5276de3ce95baa472b4d2bb`. The merge had previously been recorded for provenance while W10 remained PROPOSED because the priority scan was missing; this event records the now-validated reservation state without rewriting historical entries. |
+| 0003 | `WBS-2026-12-02-GLAFIRA-S000-W10-RESERVED-IN-PROGRESS-003` | RESERVED → IN_PROGRESS | 2026-12-02T02:40:01.726Z | GLAFIRA | First post-reservation implementation commit created from exact current Main `6e0ff8a1648cd762bdc71d66f6c68cffdb7b0361` on branch `fix/core-w10-pending-delivery-test-20261202-atomic`. The commit contains only the two reserved implementation paths plus the controlled W10 Status/event projection in this ledger and WBS §17. |
+
