@@ -147,7 +147,7 @@ jobs:
                 }
               ]' 2>&"$graphql_validation_fd" <<< "$pages")"; then
                 exec {graphql_validation_fd}>&-
-                printf '%s\\n' "$projected_prs"
+                printf '%s\n' "$projected_prs"
                 exit 0
               else
                 validation_status=$?
