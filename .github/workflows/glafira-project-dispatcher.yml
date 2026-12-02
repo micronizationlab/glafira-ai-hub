@@ -1203,7 +1203,7 @@ jobs:
           set -euo pipefail
           summary_file="$1"
           failure_file="${2:-}"
-          failure_reason="${4:-Second PR inventory fetch or exact PR/head/base comparison failed.}"
+          failure_reason="${4:-Dispatcher reconciliation failed.}"
           failure_detail="${3:-$failure_reason}"
           if [[ -n "$failure_file" && -r "$failure_file" ]]; then
             if ! failure_detail="$(head -c 800 "$failure_file" 2>/dev/null | tr '\n' ' ')" || [[ -z "$failure_detail" ]]; then
@@ -1249,7 +1249,7 @@ jobs:
             if [[ -s "$reconciliation_error" ]]; then
               cat "$reconciliation_error" >&2
             fi
-            bash "$RUNNER_TEMP/write-reconciliation-failure-summary.sh" "$summary_file" "$reconciliation_error"
+            bash "$RUNNER_TEMP/write-reconciliation-failure-summary.sh" "$summary_file" "$reconciliation_error" "PR inventory reconciliation failed; diagnostic unavailable." "PR inventory reconciliation failed."
             exit 1
           fi
           REPORT
@@ -1428,11 +1428,11 @@ jobs:
             if grep -Fq "PR inventory fetch failed on reconciliation attempt" "$reconciliation_error"; then
               printf '%s\n' "Second PR inventory fetch or exact PR/head/base comparison failed." >> "$summary_file"
             fi
-            bash "$failure_summary_script" "$summary_file" "$reconciliation_error" "Stable Dispatcher report rendering failed; diagnostic unavailable." "Stable Dispatcher report rendering failed."
+            bash "$failure_summary_script" "$summary_file" "$reconciliation_error" "PR inventory reconciliation failed; diagnostic unavailable." "PR inventory reconciliation failed."
             exit 1
           fi
           if ! bash "$render_script" "$latest_file" "$runs_file" "$summary_file"; then
-            bash "$failure_summary_script" "$summary_file" "$reconciliation_error"
+            bash "$failure_summary_script" "$summary_file" "" "Stable Dispatcher report rendering failed; diagnostic unavailable." "Stable Dispatcher report rendering failed."
             exit 1
           fi
           BUILD
