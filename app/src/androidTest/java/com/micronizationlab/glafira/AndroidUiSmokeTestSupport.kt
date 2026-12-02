@@ -563,11 +563,15 @@ internal fun recoverLegacyBiometricPreference(context: Context) {
         check(!Files.isSymbolicLink(fileSnapshot.toPath()) &&
             Files.isRegularFile(fileSnapshot.toPath(), LinkOption.NOFOLLOW_LINKS)
         ) { "Unsafe biometric smoke snapshot; refusing to modify either recovery record." }
-        val fileValue = when (fileSnapshot.readText(Charsets.UTF_8)) {
+        val fileValue = when (readBoundedUtf8(
+            fileSnapshot,
+            MAX_BIOMETRIC_SNAPSHOT_BYTES,
+            "Biometric smoke snapshot"
+        )) {
             "absent" -> false to false
             "present:true" -> true to true
             "present:false" -> true to false
-            else -> error("Biometric smoke snapshot is malformed; refusing to modify either recovery record.")
+            else -> throw IOException("Biometric smoke snapshot is malformed; refusing to modify either recovery record.")
         }
         check(fileValue.first == present && (!present || fileValue.second == value)) {
             "Conflicting legacy and file-backed biometric recovery records; refusing to overwrite either record."
@@ -590,34 +594,28 @@ internal fun recoverInterruptedBiometricPreference(context: Context) {
     recoverLegacyBiometricPreference(context)
     val snapshot = biometricSmokeSnapshotFile(context)
     val temporary = File(snapshot.path + ".tmp")
-    if (Files.isSymbolicLink(snapshot.toPath()) || Files.isSymbolicLink(temporary.toPath())) {
-        error("Refusing to follow a biometric smoke snapshot symlink.")
-    }
-    if (!Files.exists(snapshot.toPath(), LinkOption.NOFOLLOW_LINKS)) {
-        if (temporary.exists()) {
-            check(temporary.isFile && temporary.delete()) {
-                "Could not remove an abandoned biometric smoke snapshot temp."
-            }
-        }
+    if (!pathExistsNoFollowOrThrow(snapshot.toPath())) {
+        removeSafeRecoveryTemp(temporary, "biometric snapshot")
         return
     }
-    check(Files.isRegularFile(snapshot.toPath(), LinkOption.NOFOLLOW_LINKS)) {
-        "Biometric smoke snapshot is not a regular file."
-    }
-    val (present, value) = when (snapshot.readText(Charsets.UTF_8)) {
+    val (present, value) = when (
+        readBoundedUtf8(snapshot, MAX_BIOMETRIC_SNAPSHOT_BYTES, "Biometric smoke snapshot")
+    ) {
         "absent" -> false to false
         "present:true" -> true to true
         "present:false" -> true to false
-        else -> error("Biometric smoke snapshot is malformed; refusing to overwrite the preference.")
+        else -> throw IOException("Biometric smoke snapshot is malformed; refusing to overwrite the preference.")
     }
+    // Do not replay or retire the published snapshot until its temp sibling is safe.
+    removeSafeRecoveryTemp(temporary, "biometric snapshot")
     restoreBiometricPreferenceAndRelock(
         context,
         context.getSharedPreferences("glafira_prefs", Context.MODE_PRIVATE),
         present,
-        value
+        value,
+        clearSnapshot = false
     )
-    if (temporary.exists()) check(temporary.delete()) { "Could not remove stale biometric smoke snapshot temp." }
-    syncSmokeTestParentDirectory(snapshot.toPath())
+    clearBiometricPreferenceSnapshot(context)
 }
 
 /** Remove the durable snapshot only after the in-memory preference has been restored. */
