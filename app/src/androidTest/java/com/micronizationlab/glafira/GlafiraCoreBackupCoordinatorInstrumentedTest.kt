@@ -408,9 +408,9 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             }
             // Fault injection runs only after the complete temporary record is synced.
             beforePublish(temporary)
-            // createLink is an atomic no-replace publication on the same filesystem.
-            Files.createLink(marker.toPath(), temporary.toPath())
-            check(temporary.delete()) { "Could not remove temporary rollback owner marker." }
+            // Same-directory move without REPLACE_EXISTING publishes the already-synced
+            // record and fails if another writer has installed the destination marker.
+            Files.move(temporary.toPath(), marker.toPath())
             syncMarkerDirectory(parent)
         } catch (error: Throwable) {
             try {
@@ -465,8 +465,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 output.fd.sync()
             }
             beforePublish(temporary)
-            Files.createLink(marker.toPath(), temporary.toPath())
-            check(temporary.delete()) { "Could not remove temporary fixture owner marker." }
+            // Same-directory move without REPLACE_EXISTING preserves any intervening marker.
+            Files.move(temporary.toPath(), marker.toPath())
             syncMarkerDirectory(root)
         } catch (error: Throwable) {
             if (temporary.exists()) {
@@ -544,8 +544,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 it.fd.sync()
             }
             beforePublish(temporary)
-            Files.createLink(marker.toPath(), temporary.toPath())
-            check(temporary.delete()) { "Could not remove temporary fixture key ownership marker." }
+            // Same-directory move without REPLACE_EXISTING preserves any intervening marker.
+            Files.move(temporary.toPath(), marker.toPath())
             // If this fsync fails, retain the complete published marker: the alias is unique
             // to this run and a later setup can safely reclaim it, even after process death.
             syncMarkerDirectory(checkNotNull(marker.parentFile))
