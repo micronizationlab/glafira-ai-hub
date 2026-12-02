@@ -96,7 +96,7 @@ An exception is valid only when the owner/integrator approves it in writing befo
 
 ## 8. File-count-only exception and approval timing
 
-The file limit is independent of the line limit. A PR with 1–200 changed lines that needs 6–10 files is not automatically allowed by the 201–300-line exception row.
+The file limit is independent of the line limit. A PR with 1–200 changed lines that needs 6–10 files is not automatically allowed by the 201–300-line exception row. The pre-implementation approval deadline and general split requirements in this Section apply to ordinary exceptions; they do not override a specific written owner-authorized exception recorded under Section 9. Section 9 takes precedence only for the named PR and its already-existing scope.
 
 - A **file-count-only exception** may be approved only for one coherent, independently testable change with no more than 200 changed lines and 6–10 explicitly listed files.
 - Written owner/integrator approval must be recorded **before implementation begins**. The request must state why the files cannot be split, list every path, name the executor/reviewer, and identify the focused validation.
