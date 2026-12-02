@@ -705,20 +705,27 @@ fun ChatScreen(
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri -> selectedPhotoUri = uri }
-    var messages by remember(historyKey) { mutableStateOf(loadHistory(context, historyKey)) }
+    var messages by remember(historyKey) { mutableStateOf(emptyList<Msg>()) }
     var pendingMessages by remember(historyKey) { mutableStateOf(emptyList<PendingMessage>()) }
+    var pinned by remember(historyKey) { mutableStateOf(emptySet<Int>()) }
     var historyInitialized by remember(historyKey) { mutableStateOf(false) }
-    var lastObservedMessage by remember(historyKey) { mutableStateOf<Msg?>(messages.lastOrNull()) }
+    var lastObservedMessage by remember(historyKey) { mutableStateOf<Msg?>(null) }
     var retryConfirmation by remember { mutableStateOf<PendingMessage?>(null) }
     LaunchedEffect(historyKey) {
         while (true) {
             withContext(Dispatchers.IO) {
-                loadHistory(context, historyKey) to loadPendingQueue(context).filter {
-                    it.projectId == project.id && it.agentName == agent.n && it.state != PendingDeliveryState.COMPLETED && it.state != PendingDeliveryState.CANCELLED
-                }
-            }.let { (history, pending) ->
+                Triple(
+                    loadHistory(context, historyKey),
+                    loadPendingQueue(context).filter {
+                        it.projectId == project.id && it.agentName == agent.n &&
+                            it.state != PendingDeliveryState.COMPLETED && it.state != PendingDeliveryState.CANCELLED
+                    },
+                    loadPinned(context, historyKey)
+                )
+            }.let { (history, pending, loadedPinned) ->
                 messages = history
                 pendingMessages = pending
+                pinned = loadedPinned
                 if (!historyInitialized) {
                     lastObservedMessage = history.lastOrNull()
                     historyInitialized = true
@@ -740,7 +747,6 @@ fun ChatScreen(
     var isSearching by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var showTransferDialog by remember { mutableStateOf(false) }
-    var pinned by remember { mutableStateOf(loadPinned(context, historyKey)) }
     var showPinnedPanel by remember { mutableStateOf(false) }
     var messageActionIndex by remember { mutableStateOf<Int?>(null) }
     var showClearConfirm by remember { mutableStateOf(false) }
