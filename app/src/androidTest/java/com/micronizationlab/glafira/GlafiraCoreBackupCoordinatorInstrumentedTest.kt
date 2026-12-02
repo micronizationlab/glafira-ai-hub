@@ -964,10 +964,33 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             check(journalAttributes.isDirectory && !journalAttributes.isSymbolicLink &&
                 journalAttributes.fileKey() == expectedJournalKey
             ) { "Rollback journal was replaced before empty directory removal." }
-            parent.newDirectoryStream(journalName, LinkOption.NOFOLLOW_LINKS).use { emptyJournal ->
-                check(!emptyJournal.iterator().hasNext()) { "Rollback journal is not empty after key cleanup." }
+
+            // Move the validated directory entry out of its public name before the
+            // final emptiness check. If a writer replaced the original name after
+            // validation, the moved inode will fail the identity check and remain
+            // quarantined rather than being recursively or blindly removed.
+            val quarantineName = journalName.fileSystem.getPath(
+                ".cleanup-" + runId + "-journal-" + UUID.randomUUID()
+            )
+            parent.move(journalName, parent, quarantineName)
+            val quarantinedAttributes = parent.getFileAttributeView(
+                quarantineName, BasicFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS
+            )?.readAttributes() ?: throw IOException("Quarantined rollback directory attributes are unavailable.")
+            check(quarantinedAttributes.isDirectory && !quarantinedAttributes.isSymbolicLink &&
+                quarantinedAttributes.fileKey() == expectedJournalKey
+            ) { "Rollback journal changed during final quarantine; preserving the moved directory." }
+            parent.newDirectoryStream(quarantineName, LinkOption.NOFOLLOW_LINKS).use { emptyJournal ->
+                val openedKey = emptyJournal.getFileAttributeView(BasicFileAttributeView::class.java)
+                    ?.readAttributes()?.fileKey()
+                    ?: throw IOException("Quarantined rollback directory identity is unavailable.")
+                check(openedKey == expectedJournalKey) {
+                    "Quarantined rollback directory was replaced before final removal."
+                }
+                check(!emptyJournal.iterator().hasNext()) {
+                    "Quarantined rollback journal is not empty after key cleanup; preserving it."
+                }
             }
-            parent.deleteDirectory(journalName)
+            parent.deleteDirectory(quarantineName)
             checkDirectoryDescriptorIdentity(expectedNoBackupRoot, noBackupDirectoryFd, expectedNoBackupKey, expectedNoBackupStat.st_dev, expectedNoBackupStat.st_ino)
             Os.fsync(noBackupDirectoryFd)
             checkDirectoryDescriptorIdentity(expectedNoBackupRoot, noBackupDirectoryFd, expectedNoBackupKey, expectedNoBackupStat.st_dev, expectedNoBackupStat.st_ino)
