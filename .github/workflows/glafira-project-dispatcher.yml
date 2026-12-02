@@ -3075,6 +3075,8 @@ jobs:
           chmod +x "$tmp/fake-bin/gh"
           : > "$tmp/rollup-history-calls.log"
           GH_REPO="micronizationlab/glafira-ai-hub" CALL_LOG="$tmp/rollup-history-calls.log" GITHUB_STEP_SUMMARY="$tmp/rollup-only-report.md" GLAFIRA_GH_BIN="$tmp/fake-bin/gh" env -u 'BASH_FUNC_gh%%' PATH="$tmp/fake-bin:$PATH" bash "$RUNNER_TEMP/build-dispatcher-status-report.sh"
+          cat "$tmp/rollup-only-report.md" >&2
+          cat "$tmp/rollup-history-calls.log" >&2
           grep -Fq '<code>Android CI</code>: COMPLETED/SUCCESS' "$tmp/rollup-only-report.md"
           grep -Fxq "history" "$tmp/rollup-history-calls.log"
           if grep -Fq 'HEAD-ONLY / BASE NOT VERIFIED' "$tmp/rollup-only-report.md"; then
