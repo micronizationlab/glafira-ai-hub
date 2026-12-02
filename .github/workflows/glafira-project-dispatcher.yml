@@ -304,7 +304,7 @@ jobs:
             echo "rendered PR rows were shortened during staging" >&2
             exit 2
           fi
-          if [[ -n "$GLAFIRA_RENDERED_EXPECTED_BYTES_FILE" ]]; then
+          if [[ -n "${GLAFIRA_RENDERED_EXPECTED_BYTES_FILE-}" ]]; then
             printf '%s\n' "$rendered_bytes" > "$GLAFIRA_RENDERED_EXPECTED_BYTES_FILE" || {
               echo "expected rendered byte count could not be staged" >&2
               exit 2
