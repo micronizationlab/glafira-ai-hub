@@ -104,6 +104,46 @@ class PendingDeliveryInstrumentedTest {
     }
 
     @Test
+    fun preflightExceptionDoesNotOpenQueueOrWriteQueueDiagnostic() = runBlocking {
+        val pending = PendingMessage(
+            projectId = "project-preflight-failure",
+            agentName = "ГЛАФИРА",
+            text = "Ошибка предварительной проверки",
+            time = "12:00"
+        )
+        var filesDirCalls = 0
+        var claimCalls = 0
+        var providerCalls = 0
+        val failingContext = object : ContextWrapper(context) {
+            override fun getApplicationContext(): Context = this
+            override fun getFilesDir(): File {
+                filesDirCalls++
+                throw java.io.IOException("filesDir must remain unopened during preflight")
+            }
+        }
+
+        executePendingMessage(
+            context = failingContext,
+            pending = pending,
+            prompt = "test",
+            networkAvailableProvider = { throw java.io.IOException("connectivity preflight failed") },
+            claimPending = { _, _ ->
+                claimCalls++
+                null
+            },
+            providerCall = { _, _, _, _, _ ->
+                providerCalls++
+                AiProviderResult.Success("must-not-be-produced")
+            }
+        )
+
+        assertEquals("preflight failure must not resolve queue filesDir", 0, filesDirCalls)
+        assertEquals(0, claimCalls)
+        assertEquals(0, providerCalls)
+        assertTrue("preflight failure must not create queue storage diagnostics", !File(files, "storage_diagnostics.log").exists())
+    }
+
+    @Test
     fun symlinkedJournalWithoutPendingMarkerBlocksRealDispatchBeforeClaim() = runBlocking {
         val target = File(root, "journal-target").apply { check(mkdir()) }
         val sentinel = File(target, "owner-data.bin")
@@ -290,6 +330,44 @@ class PendingDeliveryInstrumentedTest {
             activeClaim,
             store.all().single()
         )
+    }
+
+    @Test
+    fun cancellationRetainsStorageFailureWhenUnknownOutcomeCannotBeSaved() = runBlocking {
+        val pending = PendingMessage(
+            projectId = "project-cancel-storage-failure",
+            agentName = "ГЛАФИРА",
+            text = "Отмена при ошибке записи результата",
+            time = "12:06"
+        )
+        PendingMessageStore(files).add(pending)
+        var caught: java.util.concurrent.CancellationException? = null
+
+        try {
+            executePendingMessage(
+                context = context,
+                pending = pending,
+                prompt = "test",
+                networkCheckPassed = true,
+                providerCall = { _, _, _, _, _ ->
+                    val queueFile = File(files, "pending_queue.json")
+                    check(queueFile.delete())
+                    check(queueFile.mkdir())
+                    throw java.util.concurrent.CancellationException("provider request cancelled after dispatch")
+                }
+            )
+        } catch (cancelled: java.util.concurrent.CancellationException) {
+            caught = cancelled
+        }
+
+        val cancellation = checkNotNull(caught) { "The original provider cancellation must be preserved." }
+        assertTrue(
+            "A failed unknown-outcome write is attached to the cancellation",
+            cancellation.suppressed.isNotEmpty()
+        )
+        val diagnostics = File(files, "storage_diagnostics.log")
+        assertTrue("A best-effort diagnostic is recorded for the failed outcome write", diagnostics.isFile)
+        assertTrue(diagnostics.readText().contains("cancellation_outcome_"))
     }
 
     @Test
