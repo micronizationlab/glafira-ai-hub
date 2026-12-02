@@ -10,6 +10,9 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.SimpleFileVisitor
 import java.nio.file.attribute.BasicFileAttributes
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -129,6 +132,49 @@ class PendingDeliveryInstrumentedTest {
         val completed = store.all().single()
         assertEquals(PendingDeliveryState.COMPLETED, completed.state)
         assertEquals("deterministic provider result", completed.result)
+    }
+
+    @Test
+    fun boundedMaintenanceTimeoutBeforeClaimLeavesPendingQueuedAndSkipsProvider() = runBlocking {
+        val pending = PendingMessage(
+            projectId = "project-timeout",
+            agentName = "ГЛАФИРА",
+            text = "Проверка тайм-аута блокировки",
+            time = "12:03"
+        )
+        val store = PendingMessageStore(files).apply { add(pending) }
+        val acquired = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val holder = Executors.newSingleThreadExecutor()
+        var providerCalls = 0
+        try {
+            val holderFuture = holder.submit {
+                GlafiraFileMaintenance.withExclusive {
+                    acquired.countDown()
+                    // Release shortly after the 5-second waiter timeout so diagnostic I/O can finish.
+                    release.await(5_100, TimeUnit.MILLISECONDS)
+                }
+            }
+            assertTrue(acquired.await(2, TimeUnit.SECONDS))
+
+            executePendingMessage(
+                context = context,
+                pending = pending,
+                prompt = "test",
+                networkCheckPassed = true,
+                providerCall = { _, _, _, _, _ ->
+                    providerCalls++
+                    AiProviderResult.Success("must-not-be-produced")
+                }
+            )
+
+            holderFuture.get(2, TimeUnit.SECONDS)
+            assertEquals("provider must not run when queue claim cannot acquire the file lock", 0, providerCalls)
+            assertEquals("timeout before claim must leave the durable item queued", PendingDeliveryState.QUEUED, store.all().single().state)
+        } finally {
+            release.countDown()
+            holder.shutdownNow()
+        }
     }
 
     @Test
