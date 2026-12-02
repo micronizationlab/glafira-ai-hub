@@ -826,6 +826,40 @@ jobs:
           jq -e 'length == 2 and .[0].number == 3 and .[1].number == 2 and .[1].baseRefOid == "b2"' <<< "$stable_boundary_prs" >/dev/null
           [[ "$(cat "$tmp/stable-boundary.log.scan-count")" == "2" ]]
           [[ "$(cat "$tmp/stable-boundary.log.boundary-count")" == "2" ]]
+
+          # The boundary totalCount can change while the boundary PR number stays
+          # constant; the scan must retry on that count-only mismatch.
+          cat > "$tmp/fake-bin/gh" <<'GH_COUNT_ONLY_BOUNDARY'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          scan_counter="$CALL_LOG.scan-count"
+          boundary_counter="$CALL_LOG.boundary-count"
+          if [[ "$1" == "api" && "$2" == "graphql" && "$3" == "--paginate" ]]; then
+            count="$(cat "$scan_counter" 2>/dev/null || printf '0')"
+            count=$((count + 1))
+            printf '%s\n' "$count" > "$scan_counter"
+            printf '%s\n' '{"data":{"repository":{"pullRequests":{"totalCount":2,"pageInfo":{"hasNextPage":false,"endCursor":"cursor-terminal"},"nodes":[{"number":3,"title":"first","headRefName":"a","headRefOid":"h3","baseRefOid":"b3","isDraft":false,"url":"https://example.test/3"},{"number":2,"title":"second","headRefName":"b","headRefOid":"h2","baseRefOid":"b2","isDraft":false,"url":"https://example.test/2"}]}}}}'
+            exit 0
+          elif [[ "$1" == "api" && "$2" == "graphql" && "$3" == "-f" ]]; then
+            count="$(cat "$boundary_counter" 2>/dev/null || printf '0')"
+            count=$((count + 1))
+            printf '%s\n' "$count" > "$boundary_counter"
+            if [[ "$count" -eq 1 ]]; then
+              printf '%s\n' '{"data":{"repository":{"pullRequests":{"totalCount":1,"nodes":[{"number":3}]}}}}'
+            else
+              printf '%s\n' '{"data":{"repository":{"pullRequests":{"totalCount":2,"nodes":[{"number":3}]}}}}'
+            fi
+            exit 0
+          fi
+          exit 99
+          GH_COUNT_ONLY_BOUNDARY
+          chmod +x "$tmp/fake-bin/gh"
+          : > "$tmp/count-only-boundary.log"
+          count_only_boundary="$(CALL_LOG="$tmp/count-only-boundary.log" GLAFIRA_GH_BIN="$tmp/fake-bin/gh" env -u 'BASH_FUNC_gh%%' PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub)"
+          jq -e 'length == 2 and .[0].number == 3 and .[1].number == 2' <<< "$count_only_boundary" >/dev/null
+          [[ "$(cat "$tmp/count-only-boundary.log.scan-count")" == "2" ]]
+          [[ "$(cat "$tmp/count-only-boundary.log.boundary-count")" == "2" ]]
+
           # A failed boundary request must preserve its exit status and sanitized stderr.
           cat > "$tmp/fake-bin/gh" <<'GH_BOUNDARY_FAIL'
           #!/usr/bin/env bash
