@@ -232,7 +232,10 @@ jobs:
             write_error "Cannot allocate a complete status report staging file."
             exit 1
           }
-          trap 'rm -f -- "$rendered_rows" "$expected_bytes_file" "$rendered_readback" "$report_file"' EXIT
+          report_header=""
+          report_footer=""
+          summary_candidate=""
+          trap 'rm -f -- "$rendered_rows" "$expected_bytes_file" "$rendered_readback" "$report_file" "${report_header:-}" "${report_footer:-}" "${summary_candidate:-}" 2>/dev/null || true' EXIT
           if ! GLAFIRA_RENDERED_EXPECTED_BYTES_FILE="$expected_bytes_file" bash "$renderer" "$prs_file" "$runs_file" > "$rendered_rows"; then
             write_error "PR rows could not be staged safely; no normal-looking partial table was published."
             exit 1
@@ -265,20 +268,55 @@ jobs:
             write_error "Rendered PR readback was shortened; no normal status table was published."
             exit 1
           fi
-          {
-            echo "# GLAFIRA Project Dispatcher"
-            echo ""
-            echo "Generated: $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
-            echo ""
-            echo "| PR | Branch | Head SHA | Latest matching CI | Draft |"
-            echo "|---:|---|---|---|:---:|"
-            cat "$rendered_readback"
-            echo ""
-            echo "Policy: GraphQL cursor pagination is authoritative; REST offset fallback is disabled. Fallback Actions runs require exact PR number, head SHA, and non-empty current base SHA. Skipped, cancelled, queued, partial or unknown states are not acceptance passes."
-          } > "$report_file" || {
-            write_error "Complete status report could not be staged; no normal table was published."
+          report_header="$(mktemp "$RUNNER_TEMP/glafira-dispatcher-header.XXXXXX")" || {
+            write_error "Cannot allocate the status report header staging file."
             exit 1
           }
+          report_footer="$(mktemp "$RUNNER_TEMP/glafira-dispatcher-footer.XXXXXX")" || {
+            write_error "Cannot allocate the status report footer staging file."
+            exit 1
+          }
+          printf '%s\n' \
+            "# GLAFIRA Project Dispatcher" \
+            "" \
+            "Generated: $(date -u '+%Y-%m-%d %H:%M:%S UTC')" \
+            "" \
+            "| PR | Branch | Head SHA | Latest matching CI | Draft |" \
+            "|---:|---|---|---|:---:|" > "$report_header" || {
+              write_error "Complete status report header could not be staged."
+              exit 1
+            }
+          printf '%s\n' \
+            "" \
+            "Policy: GraphQL cursor pagination is authoritative; REST offset fallback is disabled. Fallback Actions runs require exact PR number, head SHA, and non-empty current base SHA. Skipped, cancelled, queued, partial or unknown states are not acceptance passes." > "$report_footer" || {
+              write_error "Complete status report footer could not be staged."
+              exit 1
+            }
+          header_bytes="$(wc -c < "$report_header" | tr -d '[:space:]')" || {
+            write_error "Status report header byte count could not be read."
+            exit 1
+          }
+          footer_bytes="$(wc -c < "$report_footer" | tr -d '[:space:]')" || {
+            write_error "Status report footer byte count could not be read."
+            exit 1
+          }
+          if [[ ! "$header_bytes" =~ ^[0-9]+$ || ! "$footer_bytes" =~ ^[0-9]+$ ]]; then
+            write_error "Status report header or footer byte count is invalid."
+            exit 1
+          fi
+          expected_report_bytes=$((header_bytes + expected_bytes + footer_bytes))
+          if ! cat "$report_header" "$rendered_readback" "$report_footer" > "$report_file"; then
+            write_error "Status report row staging failed; no normal table was published."
+            exit 1
+          fi
+          report_bytes="$(wc -c < "$report_file" | tr -d '[:space:]')" || {
+            write_error "Complete status report byte count could not be read."
+            exit 1
+          }
+          if [[ ! "$report_bytes" =~ ^[0-9]+$ || "$report_bytes" -ne "$expected_report_bytes" ]]; then
+            write_error "Status report staging was shortened; no normal table was published."
+            exit 1
+          fi
           summary_bytes_before="$(wc -c < "$summary" | tr -d '[:space:]')" || {
             write_error "Existing step summary byte count could not be read."
             exit 1
@@ -295,7 +333,6 @@ jobs:
             write_error "Cannot allocate an atomic step-summary replacement."
             exit 1
           }
-          trap 'rm -f -- "$summary_candidate"' EXIT
           if ! cat "$summary" "$report_file" > "$summary_candidate"; then
             write_error "Complete status report could not be staged with the existing summary."
             exit 1
@@ -312,7 +349,6 @@ jobs:
             write_error "Atomic step-summary replacement failed; original summary remains intact."
             exit 1
           fi
-          trap - EXIT
           
 PUBLISH
           chmod +x "$RUNNER_TEMP/publish-dispatcher-status.sh"
