@@ -743,8 +743,23 @@ jobs:
             echo "renderer accepted a failed read after partial row delivery" >&2; exit 1
           fi
           [[ ! -s "$tmp/renderer-read-failure.out" ]]
-          grep -Fq "pull request rows could not be read completely" "$tmp/renderer-read-failure.err"
+          grep -Fq "pull request rows could not be read or formatted completely" "$tmp/renderer-read-failure.err"
           echo "renderer fails closed on a late staged-row read error: PASS"
+          mkdir -p "$tmp/failing-render-jq"
+          cat > "$tmp/failing-render-jq/jq" <<'JQ'
+          #!/usr/bin/env bash
+          if [[ "$*" == *".title //"* ]]; then exit 42; fi
+          exec /usr/bin/jq "$@"
+          JQ
+          chmod +x "$tmp/failing-render-jq/jq"
+          if PATH="$tmp/failing-render-jq:$PATH" bash "$renderer" "$tmp/prs.json" "$tmp/runs.json" >"$tmp/renderer-format-failure.out" 2>"$tmp/renderer-format-failure.err"; then
+            echo "renderer published rows after a field-formatting failure" >&2; exit 1
+          else
+            [[ "$?" -eq 2 ]]
+          fi
+          [[ ! -s "$tmp/renderer-format-failure.out" ]]
+          grep -Fq "pull request rows could not be read or formatted completely" "$tmp/renderer-format-failure.err"
+          echo "renderer fails closed on field-formatting errors: PASS"
 
           row553="$(grep -F '| [#553]' <<< "$output")"
           [[ "$row553" == *'Android CI: COMPLETED/success ([run](https://example.test/run/android-new))'* && "$row553" != *'android-old'* && "$row553" != *'wrong-base'* ]]
@@ -810,6 +825,21 @@ jobs:
           chmod +x "$tmp/fake-bin/gh"
           gql_prs="$(PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub)"
           jq -e 'length == 2 and .[0].baseRefOid == "b1" and .[0].statusCheckRollup[0].name == "Android CI" and .[0].statusCheckRollup[0].databaseId == 101 and .[1].number == 2 and .[1].statusCheckRollup[0].name == "Windows CI" and .[1].statusCheckRollup[0].databaseId == 202' <<< "$gql_prs" >/dev/null
+          mkdir -p "$tmp/failing-final-count-jq"
+          cat > "$tmp/failing-final-count-jq/jq" <<'JQ'
+          #!/usr/bin/env bash
+          if [[ "$*" == *"length == $expected"* ]]; then exit 1; fi
+          exec /usr/bin/jq "$@"
+          JQ
+          chmod +x "$tmp/failing-final-count-jq/jq"
+          if PATH="$tmp/failing-final-count-jq:$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/short-normalized.out" 2>"$tmp/short-normalized.err"; then
+            echo "short normalized PR array was incorrectly published" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          [[ ! -s "$tmp/short-normalized.out" ]]
+          grep -Fq "normalized PR snapshot row count does not match" "$tmp/short-normalized.err"
+          echo "fetcher rejects shortened normalized PR arrays: PASS"
 
           # Check contexts are fetched from their own connection and independently paginated.
           cat > "$tmp/fake-bin/gh" <<'GH'
