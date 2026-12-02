@@ -1109,6 +1109,16 @@ jobs:
             echo "ERROR: previous PR snapshot must be a file path" >&2
             exit 1
           fi
+          # Validate the second-snapshot destination before fetching or mutating any state.
+          if [[ -d "$latest_file" || -L "$latest_file" || ( -e "$latest_file" && ! -f "$latest_file" ) ]]; then
+            echo "ERROR: cannot create second PR snapshot: latest destination must be a regular file path." >&2
+            exit 1
+          fi
+          latest_parent="$(dirname -- "$latest_file")"
+          if [[ ! -d "$latest_parent" || ! -w "$latest_parent" || ( -f "$latest_file" && ! -w "$latest_file" ) ]]; then
+            echo "ERROR: cannot create second PR snapshot: destination parent or existing file is not writable." >&2
+            exit 1
+          fi
           # Diagnose the caller's snapshot before copying it into private working state.
           if [[ ! -f "$previous_file" || ! -r "$previous_file" ]]; then
             echo "UNKNOWN: previous PR inventory snapshot is missing or unreadable: $previous_file" >&2
@@ -2978,6 +2988,7 @@ jobs:
             [[ "$?" -eq 1 ]]
           fi
           grep -Fq "cannot create second PR snapshot" "$tmp/local-open-error.log"
+          [[ ! -s "$tmp/local-open-fetch.log" ]]
           # Exercise the production report entry point, not only its summary writer.
           cat > "$tmp/fake-bin/gh" <<'GH_INITIAL_FAIL'
           #!/usr/bin/env bash
