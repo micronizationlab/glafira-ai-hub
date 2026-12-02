@@ -539,6 +539,7 @@ jobs:
             return "$status"
           }
           valid_graphql_pages() {
+            local diagnostic_file="$1"
             jq -s -e '
               length > 0
               and all(.[]; (.errors // [] | length) == 0
@@ -564,9 +565,9 @@ jobs:
                 [.[0].data.repository.pullRequests.nodes[].number] as $numbers
                 | ($numbers | length) == ($numbers | unique | length)
               )
-            ' >/dev/null
+            ' >/dev/null 2>"$diagnostic_file"
           }
-          if pages="$(gh_api_with_rate_limit_retry "$graphql_stderr" --graphql graphql -f query="$query")" && valid_graphql_pages <<< "$pages"; then
+          if pages="$(gh_api_with_rate_limit_retry "$graphql_stderr" --graphql graphql -f query="$query")" && valid_graphql_pages "$graphql_stderr" <<< "$pages"; then
             jq -s '[
               .[].data.repository.pullRequests.nodes[] |
               {
@@ -587,13 +588,13 @@ jobs:
             [[ -n "$rest_diagnostic" ]] || rest_diagnostic="REST diagnostic unavailable."
             echo "ERROR: REST PR inventory request failed (exit $rest_status): $rest_diagnostic" >&2
             if [[ -s "$graphql_stderr" ]]; then
-              echo "WARN: GraphQL fallback also failed: $(head -c 250 "$graphql_stderr" | tr '\n' ' ')" >&2
+              echo "WARN: GraphQL fallback also failed: $(redact_diagnostic "$graphql_stderr" 250)" >&2
             fi
             exit 2
           fi
           echo "WARN: GraphQL PR inventory unavailable or incomplete; using validated REST fallback." >&2
           if [[ -s "$graphql_stderr" ]]; then
-            echo "WARN: GraphQL request detail: $(head -c 250 "$graphql_stderr" | tr '\n' ' ')" >&2
+            echo "WARN: GraphQL request detail: $(redact_diagnostic "$graphql_stderr" 250)" >&2
           fi
           jq -s -e '
             length == 1
