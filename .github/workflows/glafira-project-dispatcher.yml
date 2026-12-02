@@ -1102,12 +1102,6 @@ jobs:
             echo "UNKNOWN: previous PR inventory snapshot is missing or unreadable: $previous_file" >&2
             exit 1
           fi
-          [[ -f "$latest_tmp" && ! -L "$latest_tmp" ]] ||
-            { echo "UNKNOWN: second PR snapshot staging output is not a regular file." >&2; exit 1; }
-          mv -nT -- "$latest_tmp" "$latest_file_name" ||
-            { echo "UNKNOWN: could not atomically publish the second PR snapshot." >&2; exit 1; }
-          [[ ! -e "$latest_tmp" && -f "$latest_file_name" && ! -L "$latest_file_name" ]] ||
-            { echo "UNKNOWN: second PR snapshot destination changed during publication." >&2; exit 1; }
           # Preserve the caller's initial snapshot; only the private working copy
           # advances between attempts, so UNKNOWN never mutates the original input.
           cp "$previous_file" "$comparison_file"
