@@ -490,6 +490,11 @@ PUBLISH
               echo "UNKNOWN: GraphQL PR page rejected before aggregation. GraphQL: $response_safe; validator: $validation_safe" >&2
               exit 1
             fi
+            page_bytes_after_validation="$(wc -c < "$pr_page_file" | tr -d '[:space:]')"
+            if [[ ! "$page_bytes_after_validation" =~ ^[0-9]+$ ]] || (( page_bytes_after_validation != page_bytes )); then
+              echo "UNKNOWN: staged GraphQL PR page changed size during validation; refusing partial inventory." >&2
+              exit 1
+            fi
             page_pr_count="$(jq '.data.repository.pullRequests.nodes | length' "$pr_page_file")"
             expected_pr_rows=$((expected_pr_rows + page_pr_count))
             incoming_numbers="$(jq -c '[.data.repository.pullRequests.nodes[].number]' "$pr_page_file")"
@@ -504,8 +509,15 @@ PUBLISH
             fi
             jq -n -c --slurpfile seen "$seen_pr_numbers_file" --argjson incoming "$incoming_numbers" 'reduce $incoming[] as $number ($seen[0]; .[($number | tostring)] = true)' > "$seen_pr_numbers_file.next"
             mv -- "$seen_pr_numbers_file.next" "$seen_pr_numbers_file"
+            pr_rows_before="$(wc -l < "$pr_rows_file" | tr -d '[:space:]')"
             if ! jq -c '.data.repository.pullRequests.nodes[]' "$pr_page_file" >> "$pr_rows_file"; then
               echo "UNKNOWN: validated PR rows could not be staged; refusing partial inventory." >&2
+              exit 1
+            fi
+            pr_rows_after="$(wc -l < "$pr_rows_file" | tr -d '[:space:]')"
+            if [[ ! "$pr_rows_before" =~ ^[0-9]+$ || ! "$pr_rows_after" =~ ^[0-9]+$ ]] ||
+              (( pr_rows_after - pr_rows_before != page_pr_count )); then
+              echo "UNKNOWN: staged PR row count does not match the validated GraphQL page." >&2
               exit 1
             fi
             has_next="$(jq -r '.data.repository.pullRequests.pageInfo.hasNextPage' "$pr_page_file")"
@@ -647,6 +659,11 @@ PUBLISH
                     validation_safe="$(redact_detail "$validation_detail" 500)"
                     [[ -n "$response_safe$validation_safe" ]] || validation_safe="No GraphQL or jq validation detail was captured."
                     echo "UNKNOWN: nested status-check page rejected for PR #$number; jq exit $jq_status. GraphQL: $response_safe; validator: $validation_safe" >&2
+                    exit 1
+                  fi
+                  check_page_bytes_after_validation="$(wc -c < "$check_page_file" | tr -d '[:space:]')"
+                  if [[ ! "$check_page_bytes_after_validation" =~ ^[0-9]+$ ]] || (( check_page_bytes_after_validation != check_page_bytes )); then
+                    echo "UNKNOWN: staged status-check page changed size during validation for PR #$number." >&2
                     exit 1
                   fi
                   page_check_total="$(jq -r ' .data.repository.object.statusCheckRollup.contexts.totalCount // 0' "$check_page_file")"
