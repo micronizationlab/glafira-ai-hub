@@ -3965,9 +3965,11 @@ jobs:
           fi
           grep -Fq 'malformed Actions history page 1' "$tmp/bad-path.stderr"
           [[ ! -s "$tmp/bad-path.stdout" ]]
+          echo "malformed Actions history rejects partial stdout: PASS"
           TEST
           chmod +x "$RUNNER_TEMP/test-renderer.sh"
           bash "$RUNNER_TEMP/test-renderer.sh"
+          echo "Dispatcher renderer fixtures: PASS"
           for failure_hook in ERR_TRAP PROBE_FAILURE; do
             failure_log="$RUNNER_TEMP/dispatcher-forced-$failure_hook.log"
             if env "GLAFIRA_FIXTURE_FORCE_$failure_hook=1" bash "$RUNNER_TEMP/test-renderer.sh" >"$failure_log" 2>&1; then
@@ -3977,8 +3979,12 @@ jobs:
               forced_status=$?
               [[ "$forced_status" -eq 37 ]]
             fi
-            grep -Fq "Dispatcher fixture failed (exit 37)" "$failure_log"
-            if [[ "$failure_hook" == "PROBE_FAILURE" ]]; then grep -Fq "Probe injected top-level failure" "$failure_log"; fi
+            if [[ "$failure_hook" == "ERR_TRAP" ]]; then
+              grep -Fq "Dispatcher fixture failed (exit 37)" "$failure_log"
+            else
+              grep -Fq "Probe injected top-level failure" "$failure_log"
+              grep -Fq "Probe injected top-level failure (exit 37)" "$failure_log"
+            fi
           done
       - name: Build cross-workstream status report
         env:
