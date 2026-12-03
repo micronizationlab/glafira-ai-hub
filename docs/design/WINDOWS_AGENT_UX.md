@@ -14,7 +14,7 @@
 Windows Agent is a lightweight subordinate worker enrolled by the Windows Desktop Hub. It is not a Core, coordinator, policy authority or independent user-facing application.
 
 - The Agent runs as a background worker with a compact tray status surface inside the existing Windows Hub UX.
-- The Desktop Hub coordinates enrollment, worker identity, leases, heartbeat and task transport under the existing contract.
+- The Desktop Hub is the intended enrollment/transport host, but its complete enrollment, lease, heartbeat and task-transport contract is not yet implemented: #123 is open. Treat these interactions as `FUTURE` proposals until the corresponding contract and acceptance tests are merged; this UX document does not claim they exist.
 - The authenticated owning Core remains authoritative for projects, conversations, provider grants, owner approvals and canonical task/result state.
 - The Agent executes only typed, allowlisted, scoped task handlers. The UI must not imply generic shell access or unrestricted filesystem access.
 - No hidden compute or silent data access is permitted.
@@ -39,7 +39,7 @@ Use the accepted GLAFIRA direction: ICQ 2003 identity with restrained Apple/macO
 | Revoked / authentication failure | Red | Hub/Core authority confirmed revocation or credential authentication failure |
 | Unknown outcome | Amber/warning in detail | Operation may have been applied but acknowledgement is missing; do not imply success |
 
-A process being present is not sufficient evidence for green. Stale or missing heartbeat is not “connected” and does not prove that the remote service is stopped; without separate service-lifecycle evidence, show Disconnected / Unknown. Offline is not revoked.
+A process being present is not sufficient evidence for green. Stale or missing heartbeat is not “connected” and does not prove that the remote service is stopped; without separate service-lifecycle evidence, show Disconnected / Unknown. Offline is not revoked. If throttled, retain the authenticated health color and add a distinct accessible **Ограничена нагрузка** label; do not represent throttling as stopped or failed.
 
 ## 4. Screen and interaction inventory
 
@@ -55,7 +55,7 @@ Each Agent row displays:
 - Current task count and bounded progress summary.
 - State and last explicit error.
 
-Actions: **Открыть**, **Приостановить / Возобновить** where supported, **Отозвать доступ**, **Диагностика**.
+Actions (all `FUTURE` until their owning Hub/Agent contracts are implemented): **Открыть**, **Приостановить / Возобновить** where supported, **Отозвать доступ**, **Диагностика**.
 
 All owner-visible labels and explanatory messages use Russian as the source locale. English identifiers in this specification (for example, `INVITATION_EXPIRED`) are protocol/state names, not literal UI copy; implementations localize them to Russian.
 
@@ -63,7 +63,7 @@ Do not expose secrets, private keys, bearer credentials, raw task payloads or se
 
 ### 4.2 Enrollment and owner consent
 
-Enrollment is initiated from the Hub, not autonomously by the Agent.
+Enrollment is intended to be initiated from the Hub, not autonomously by the Agent (`FUTURE` pending #123/#76).
 
 The owner reviews:
 - Agent identity and device fingerprint.
@@ -73,7 +73,7 @@ The owner reviews:
 - Whether the worker can access local files, and the exact allowlisted locations/types where applicable.
 - Data categories that may leave the device.
 
-Default is deny. The Agent must not self-enroll, self-approve or widen scopes after update/reboot. A device name is not identity proof. If the authenticated enrollment descriptor or trust source is unavailable, enrollment is blocked rather than downgraded to an arbitrary LAN endpoint.
+Default is deny. The Agent must not self-enroll, self-approve or widen scopes after update/reboot. The proposed proof flow verifies a short-lived signed enrollment descriptor, pins the coordinator logical ID and verified TLS/public-key identity, and compares the Agent fingerprint in the owner-controlled Hub flow; a device name or LAN address is not identity proof. These verification mechanics are `FUTURE` until #123/#76 implement and test them. If the descriptor or trust source is unavailable, enrollment is blocked rather than downgraded to an arbitrary LAN endpoint.
 
 ### 4.3 Agent detail
 
@@ -95,7 +95,7 @@ Distinguish these states:
 - PAUSED
 - RESULT_READY_LOCAL
 - RESULT_SENT
-- ACKNOWLEDGED_BY_HUB
+- ACKNOWLEDGED_BY_HUB (only after a durable ACK matching the exact task identity is received; a transport response alone is not an ACK)
 - CORE_RESULT_COMMITTED (only when the owning Core confirms)
 - FAILED
 - OUTCOME_UNKNOWN
@@ -103,9 +103,9 @@ Distinguish these states:
 - CANCELLED_CONFIRMED (authoritative cancellation acknowledgement received)
 - CANCEL_OUTCOME_UNKNOWN (request may have reached the Agent/Hub but acknowledgement is missing)
 
-For handlers that support cancellation, keep the task active while `CANCEL_REQUESTED` is pending. Show `CANCELLED_CONFIRMED` only after an authoritative acknowledgement; on lost acknowledgement show `CANCEL_OUTCOME_UNKNOWN` and reconcile without blind replay. Unsupported handlers must not expose a cancel action.
+For handlers that support cancellation, keep the task active while `CANCEL_REQUESTED` is pending. Show `CANCELLED_CONFIRMED` only after an authoritative acknowledgement; on lost acknowledgement show `CANCEL_OUTCOME_UNKNOWN` and reconcile without blind replay. If the owning Core commits the result before cancellation is authoritatively confirmed, `CORE_RESULT_COMMITTED` wins, cancellation becomes unavailable, and the UI records that the cancellation request did not cancel the committed result. If cancellation is confirmed first, show `CANCELLED_CONFIRMED`; if ordering is unknown, reconcile the owning Core's canonical state. Unsupported handlers must not expose a cancel action.
 
-Do not show a task as completed merely because the Agent finished local execution. A network loss while running produces an unknown/reconciliation state, not automatic replay.
+Do not show a task as completed merely because the Agent finished local execution. `OUTCOME_UNKNOWN` must be represented by the owning Core's canonical task state and reason code; a Hub-local status must not bypass that reconciliation. A network loss while running produces an unknown/reconciliation state, not automatic replay.
 
 ### 4.5 Pause, resume and owner-priority preemption
 
@@ -120,13 +120,14 @@ Do not show a task as completed merely because the Agent finished local executio
 Revoke confirmation identifies the exact Agent and states that its future authenticated operations will be rejected after the owning authority confirms the change.
 
 - Successful revoke is shown only after an authoritative acknowledgement.
+- Before revoking an Agent with an active lease, require an explicit disposition for that task (continue under a safely fenced owner, cancel with authoritative confirmation, or reconcile as unknown); revocation alone does not prove execution stopped.
 - Lost acknowledgement becomes OUTCOME_UNKNOWN; reconcile before claiming revoked or issuing new credentials.
 - Credential rotation is a separate owner-approved operation, not a side effect of reconnect.
 - Never delete the last recoverable credential before a replacement is confirmed.
 
 ### 4.7 Resource controls
 
-Show configured ceilings separately from observed usage:
+Resource-control UI is `FUTURE` until #76 supplies measured usage and enforceable limits. Show configured ceilings separately from observed usage:
 - CPU ceiling and throttling state.
 - Memory ceiling.
 - Maximum concurrent tasks.
@@ -148,7 +149,7 @@ Every enrollment attempt is bound to one invitation nonce, one authenticated Age
 
 | Scenario | Initial state | Owner action | Expected UI state | Result / retry behavior | Consent and security result |
 |---|---|---|---|---|---|
-| First-time enrollment | No enrollment record; one trusted, unexpired invitation is available | Review the authenticated Agent identity, fingerprint, Hub identity, requested scopes and resource limits; explicitly approve or deny | `AWAITING_OWNER_REVIEW`, then `ENROLLMENT_COMMITTING`; show success only after authoritative acknowledgement | `ENROLLED` after proof verification and one committed approval; `DENIED` after rejection. A lost acknowledgement is `OUTCOME_UNKNOWN`; reconcile the same attempt before retrying | Approval is explicit and bound to the displayed identity and exact scope set; denial grants nothing |
+| First-time enrollment | No enrollment record; one trusted, unexpired invitation is available | Review the authenticated Agent identity, fingerprint, Hub identity, requested scopes and resource limits; explicitly approve or deny | `AWAITING_OWNER_REVIEW`, then `APPROVAL_IN_PROGRESS`; show success only after authoritative acknowledgement | `ENROLLED` after proof verification and one committed approval; `DENIED` after rejection. A lost acknowledgement is `OUTCOME_UNKNOWN`; reconcile the same attempt before retrying | Approval is explicit and bound to the displayed identity and exact scope set; denial grants nothing |
 | Invitation expired | `INVITATION_ISSUED` or `AWAITING_AGENT_PROOF`; invitation TTL has elapsed before proof and approval commit | Select **Create new invitation** after reviewing the device identity again | Show `INVITATION_EXPIRED` with the old invitation disabled; do not show an approval action for it | Old nonce is terminal and cannot be resumed. A new invitation uses a fresh nonce and restarts proof verification | No consent is consumed; expiry never creates an enrollment or grant |
 | Wrong pairing code | `AWAITING_AGENT_PROOF`; submitted code does not match the trusted invitation proof | Review the displayed device identity; do not approve; cancel and issue a fresh invitation if the attempt is locked | Show `PROOF_REJECTED` and remaining-attempt guidance without revealing the expected code; after the configured limit show `INVITATION_LOCKED` | Reject the submitted code; never retry it automatically. A locked invitation requires cancellation and a fresh nonce | No grant or consent is created from a failed proof |
 | Authenticated identity / fingerprint mismatch | `AWAITING_AGENT_PROOF`; the presented identity or fingerprint differs from the trusted invitation descriptor | Stop the attempt; inspect the device and Hub identity, then explicitly cancel and restart only after verification | Show `IDENTITY_MISMATCH` / `ENROLLMENT_BLOCKED`; keep approval disabled and identify the mismatching field without exposing secrets | No enrollment, worker or lease is created. Do not retry the same invitation with a different identity; use a fresh invitation after investigation | A device name, LAN address or user confirmation cannot override the mismatch; no consent is requested or consumed |
@@ -157,7 +158,7 @@ Every enrollment attempt is bound to one invitation nonce, one authenticated Age
 | Trusted descriptor unavailable | No trusted Hub enrollment descriptor or trust source can be verified | Restore the trusted descriptor/trust source; do not approve an endpoint manually | Show `TRUST_SOURCE_UNAVAILABLE` and `ENROLLMENT_BLOCKED`; hide/disable approval | Retry only after the trusted descriptor is restored; never fall back to an arbitrary LAN endpoint | Owner consent cannot authorize an unverified endpoint and is not requested or consumed |
 
 Additional rules:
-- A retry of an in-progress approval is idempotent only when the authenticated Agent identity, invitation nonce, request identity and exact scope payload match the original attempt. Concurrent sessions retrying one logical approval must reuse the same request identity. After approval is committed, a repeat carrying that same identity, nonce, request identity and payload returns the original committed result and opens the existing device record; it must not create another enrollment, grant or worker. A different request identity or changed payload is a distinct request and is rejected as replay/conflict.
+- A retry of an in-progress approval is idempotent only when the authenticated Agent identity, invitation nonce, request identity and exact scope payload match the original attempt. Concurrent sessions retrying one logical approval must reuse the same request identity. After approval is committed, a repeat carrying that same identity, nonce, request identity and payload returns the original committed result and opens the existing device record; it must not create another enrollment, grant or worker. Retain the durable request/result binding for the lifetime of the authoritative enrollment record; do not invent a shorter UX-only retry window. A different request identity or changed payload is a distinct request and is rejected as replay/conflict.
 - Concurrent approvals for the same invitation are serialized by the owning authority: identical payloads converge on one result; conflicting payloads are rejected and require the owner to inspect the committed device record before any fresh invitation.
 - The Hub shows success only after authoritative enrollment acknowledgement. A lost acknowledgement is `OUTCOME_UNKNOWN`; reconcile the same attempt before retrying, and never silently create a second worker.
 - Expiry, denial, lockout, replay rejection and revocation are distinct terminal states. They must not collapse into a generic red error or a green connected state.
@@ -174,14 +175,15 @@ Additional rules:
 | Proof rejected / locked (wrong code) | Submitted pairing code does not match; attempt limit may lock the invitation | Before lockout, allow another owner-mediated code attempt only while attempts remain; after lockout, issue a fresh invitation |
 | Identity mismatch / enrollment blocked | Authenticated Agent identity or fingerprint differs from the trusted invitation descriptor | Keep approval disabled; investigate and cancel the attempt, then issue a fresh invitation only after verification |
 | Replay rejected | Invitation nonce or proof is reused by a different identity or terminal attempt | No worker/lease is created; investigate or start a new owner-approved enrollment |
-| Already enrolled | Same authenticated Agent repeats an idempotent request | Open the existing device record; never create a duplicate worker |
+| Paired / approval pending | Agent pairing proof exists, but the owning authority has not confirmed owner approval and granted capabilities | Show **Ожидает одобрения**; do not show approved/connected-with-grants or permit task execution |
+| Already enrolled / approved | Same authenticated Agent repeats an idempotent request and the authoritative approval/grant record exists | Return the committed result and open the existing device record; never create a duplicate worker |
 | Approval conflict rejected | Concurrent owner sessions submit different identity/scope payloads for one invitation | Inspect the one committed result; do not create another grant or worker |
 | Enrollment blocked | Trusted enrollment descriptor or trust source is unavailable | Restore the trusted descriptor; do not fall back to an arbitrary LAN endpoint |
 | Revoked rejected | Previously revoked identity attempts to reconnect | Reject the old identity; require a fresh enrollment and owner consent |
 | Connected / idle | Authenticated heartbeat and current trust | Inspect, pause, revoke |
 | Running | Active valid lease and handler status | Inspect; pause/cancel only if supported |
 | Paused | Explicit pause acknowledgement | Resume or revoke |
-| Throttled | Configured resource cap reached | Inspect limits; resume only when safe |
+| Throttled | Configured resource cap reached | Keep the healthy connection color if authenticated; show an accessible **Ограничена нагрузка** label and inspect limits; resume only when safe |
 | Disconnected | Heartbeat expired or transport unavailable | Wait/reconnect; no success claim |
 | Error | Explicit failure response | Inspect redacted diagnostic |
 | Outcome unknown | Request may have reached Hub/Core but ACK missing | Reconcile; do not replay blindly |
@@ -214,8 +216,8 @@ Additional rules:
 
 ## 8. Dependencies and non-claims
 
-- #123 is the authoritative dependency for the Windows Hub enrollment/coordinator endpoint and Agent scheduler contract. Those route, credential, lease and scheduler semantics remain FUTURE until committed and independently accepted.
-- #76 tracks the Agent service, heartbeat, typed-handler and resource-control runtime. The implementation and physical acceptance gates remain open; this UX document does not claim those capabilities are complete.
+- #123 is OPEN and specifies the intended Windows Hub HTTPS host, signed pairing, durable leases/heartbeats/results and scheduler. The Hub contract is not yet complete; enrollment, authenticated endpoint, durable idempotency/commit ACK, lease and scheduler interactions in this UX remain `FUTURE` until implemented and independently accepted.
+- #76 is OPEN and specifies the Agent service lifecycle, heartbeat, typed handlers, resource reporting, revoke and credential rotation. These are requirements, not proof of implementation; service lifecycle and resource-control UI remain `FUTURE` until implemented and accepted.
 - Shared visual tokens #679/#684 remain provisional. This specification defines information architecture, states, copy and accessibility only; exact token values and final visual styling remain FUTURE.
 - This design does not implement or validate service lifecycle, installation, multi-node operation, network recovery, credential rotation, live two-PC enrollment or a ten-node test harness.
 - No Agent runtime source, protocol, database, permission, cryptography or scheduler changes are included.
