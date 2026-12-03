@@ -686,7 +686,7 @@ jobs:
           PY_QUERY
             cat <<'JSON'
           {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"cursor-one"},"nodes":[{"number":1,"state":"OPEN","title":"one","headRefName":"a","headRefOid":"h1","baseRefOid":"b1","isDraft":false,"url":"https://example.test/1","headRef":{"target":{"oid":"h1","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":[{"__typename":"CheckRun","name":"Android CI","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check"}]}}}}}]}}}}
-          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":2,"state":"OPEN","title":"two","headRefName":"b","headRefOid":"h2","baseRefOid":"b2","isDraft":true,"url":"https://example.test/2","statusCheckRollup":{"contexts":{"nodes":[{"name":"legacy check","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/legacy"}]}},"headRef":{"target":{"oid":"h2","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":[null]}}}}},{"number":3,"state":"OPEN","title":"head rollup null","headRefName":"c","headRefOid":"h3","baseRefOid":"b3","isDraft":false,"url":"https://example.test/3","statusCheckRollup":{"contexts":{"nodes":[{"name":"legacy head-null check","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/legacy-null"}]}},"headRef":{"target":{"oid":"h3","statusCheckRollup":null}}}]}}}}
+          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":2,"state":"OPEN","title":"two","headRefName":"b","headRefOid":"h2","baseRefOid":"b2","isDraft":true,"url":"https://example.test/2","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":[{"name":"legacy check","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/legacy"}]}},"headRef":{"target":{"oid":"h2","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":[null]}}}}},{"number":3,"state":"OPEN","title":"head rollup null","headRefName":"c","headRefOid":"h3","baseRefOid":"b3","isDraft":false,"url":"https://example.test/3","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":[{"name":"legacy head-null check","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/legacy-null"}]}},"headRef":{"target":{"oid":"h3","statusCheckRollup":null}}}]}}}}
           JSON
             exit 0
           fi
@@ -778,36 +778,36 @@ jobs:
           {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}},"errors":[{"message":"injected partial GraphQL error"}]}
           JSON
           cat > "$tmp/graphql-repeated-cursor.jsonl" <<'JSON'
-          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"cursor-one"},"nodes":[{"number":1,"state":"OPEN","headRefOid":"h1","baseRefOid":"b1","headRef":{"target":{"oid":"h1","statusCheckRollup":{"contexts":{"nodes":[]}}}}}]}}}}
-          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"cursor-one"},"nodes":[{"number":2,"state":"OPEN","headRefOid":"h2","baseRefOid":"b2","headRef":{"target":{"oid":"h2","statusCheckRollup":{"contexts":{"nodes":[]}}}}}]}}}}
-          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":3,"state":"OPEN","headRefOid":"h3","baseRefOid":"b3","headRef":{"target":{"oid":"h3","statusCheckRollup":{"contexts":{"nodes":[]}}}}}]}}}}
+          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"cursor-one"},"nodes":[{"number":1,"state":"OPEN","headRefOid":"h1","baseRefOid":"b1","headRef":{"target":{"oid":"h1","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}}]}}}}
+          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"cursor-one"},"nodes":[{"number":2,"state":"OPEN","headRefOid":"h2","baseRefOid":"b2","headRef":{"target":{"oid":"h2","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}}]}}}}
+          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":3,"state":"OPEN","headRefOid":"h3","baseRefOid":"b3","headRef":{"target":{"oid":"h3","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}}]}}}}
           JSON
           cat > "$tmp/graphql-invalid-cursor.jsonl" <<'JSON'
-          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":""},"nodes":[{"number":11,"state":"OPEN","headRefOid":"h11","baseRefOid":"b11","headRef":{"target":{"oid":"h11","statusCheckRollup":{"contexts":{"nodes":[]}}}}}]}}}}
-          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":111,"state":"OPEN","headRefOid":"h111","baseRefOid":"b111","headRef":{"target":{"oid":"h111","statusCheckRollup":{"contexts":{"nodes":[]}}}}}]}}}}
+          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":""},"nodes":[{"number":11,"state":"OPEN","headRefOid":"h11","baseRefOid":"b11","headRef":{"target":{"oid":"h11","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}}]}}}}
+          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":111,"state":"OPEN","headRefOid":"h111","baseRefOid":"b111","headRef":{"target":{"oid":"h111","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}}]}}}}
           JSON
           cat > "$tmp/graphql-mismatched-head-oid.jsonl" <<'JSON'
-          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":19,"state":"OPEN","headRefOid":"expected-head","baseRefOid":"b19","headRef":{"target":{"oid":"different-head","statusCheckRollup":{"contexts":{"nodes":[]}}}}}]}}}}
+          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":19,"state":"OPEN","headRefOid":"expected-head","baseRefOid":"b19","headRef":{"target":{"oid":"different-head","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}}]}}}}
           JSON
           cat > "$tmp/graphql-invalid-state.jsonl" <<'JSON'
-          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":12,"state":"CLOSED","headRefOid":"h12","baseRefOid":"b12","headRef":{"target":{"oid":"h12","statusCheckRollup":{"contexts":{"nodes":[]}}}}}]}}}}
+          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":12,"state":"CLOSED","headRefOid":"h12","baseRefOid":"b12","headRef":{"target":{"oid":"h12","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}}]}}}}
           JSON
           cat > "$tmp/graphql-missing-head-identity.jsonl" <<'JSON'
-          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":13,"state":"OPEN","baseRefOid":"b13","headRef":{"target":{"oid":"h13","statusCheckRollup":{"contexts":{"nodes":[]}}}}}]}}}}
+          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":13,"state":"OPEN","baseRefOid":"b13","headRef":{"target":{"oid":"h13","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}}]}}}}
           JSON
           cat > "$tmp/graphql-missing-base-identity.jsonl" <<'JSON'
-          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":14,"state":"OPEN","headRefOid":"h14","baseRefOid":"","headRef":{"target":{"oid":"h14","statusCheckRollup":{"contexts":{"nodes":[]}}}}}]}}}}
+          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":14,"state":"OPEN","headRefOid":"h14","baseRefOid":"","headRef":{"target":{"oid":"h14","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}}]}}}}
           JSON
           cat > "$tmp/graphql-empty-intermediate-page.jsonl" <<'JSON'
           {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"cursor-empty"},"nodes":[]}}}}
           {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}}
           JSON
           cat > "$tmp/graphql-truncated-nonfinal.jsonl" <<'JSON'
-          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"cursor-truncated"},"nodes":[{"number":15,"state":"OPEN","headRefOid":"h15","baseRefOid":"b15","headRef":{"target":{"oid":"h15","statusCheckRollup":{"contexts":{"nodes":[]}}}}}]}}}}
+          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"cursor-truncated"},"nodes":[{"number":15,"state":"OPEN","headRefOid":"h15","baseRefOid":"b15","headRef":{"target":{"oid":"h15","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}}]}}}}
           JSON
           cat > "$tmp/graphql-duplicate-pr-number.jsonl" <<'JSON'
-          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"cursor-duplicate"},"nodes":[{"number":16,"state":"OPEN","headRefOid":"h16a","baseRefOid":"b16","headRef":{"target":{"oid":"h16a","statusCheckRollup":{"contexts":{"nodes":[]}}}}}]}}}}
-          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":16,"state":"OPEN","headRefOid":"h16b","baseRefOid":"b16","headRef":{"target":{"oid":"h16b","statusCheckRollup":{"contexts":{"nodes":[]}}}}}]}}}}
+          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"cursor-duplicate"},"nodes":[{"number":16,"state":"OPEN","headRefOid":"h16a","baseRefOid":"b16","headRef":{"target":{"oid":"h16a","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}}]}}}}
+          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":16,"state":"OPEN","headRefOid":"h16b","baseRefOid":"b16","headRef":{"target":{"oid":"h16b","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}}]}}}}
           JSON
           for invalid_graphql in empty missing-page-info partial-error repeated-cursor invalid-cursor mismatched-head-oid invalid-state missing-head-identity missing-base-identity empty-intermediate-page truncated-nonfinal duplicate-pr-number; do
             if output="$(GRAPHQL_FIXTURE="$tmp/graphql-$invalid_graphql.jsonl" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub 2>"$tmp/graphql-$invalid_graphql.err")"; then
@@ -829,11 +829,11 @@ jobs:
             [[ "$*" == *"pageInfo"* && "$*" == *"endCursor"* && "$*" == *'after: $endCursor'* ]]
             echo graphql >> "$CALL_LOG"
             cat <<'JSON'
-          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"cursor-one"},"nodes":[{"number":1,"state":"OPEN","title":"partial","headRefName":"a","headRefOid":"h1","baseRefOid":"b1","isDraft":false,"url":"https://example.test/1","headRef":{"target":{"oid":"h1","statusCheckRollup":{"contexts":{"nodes":[]}}}}}]}}}}
+          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"cursor-one"},"nodes":[{"number":1,"state":"OPEN","title":"partial","headRefName":"a","headRefOid":"h1","baseRefOid":"b1","isDraft":false,"url":"https://example.test/1","headRef":{"target":{"oid":"h1","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}}]}}}}
           JSON
             classic_token="$(printf '%s' 'ghp_' '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ')"
             fine_grained_token="$(printf '%s' 'github_pat_' '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-' '0123456789')"
-            printf 'injected GraphQL page two failure (%s %s); bearer credential: Bearer   synthetic-bearer-token-0123456789),\n' "$classic_token" "$fine_grained_token" >&2
+            printf 'injected GraphQL page two failure (%s %s); bearer credential: Bearer   [fixture-marker]),\n' "$classic_token" "$fine_grained_token" >&2
             exit 23
           fi
           echo unexpected-rest >> "$CALL_LOG"
@@ -851,7 +851,7 @@ jobs:
           grep -Fq "exit 23" "$tmp/graphql-outage.err"
           grep -Fq "[REDACTED]" "$tmp/graphql-outage.err"
           grep -Fq "[REDACTED])," "$tmp/graphql-outage.err"
-          if grep -Fq "synthetic-bearer-token" "$tmp/graphql-outage.err"; then
+          if grep -Fq "[fixture-marker]" "$tmp/graphql-outage.err"; then
             echo "raw bearer credential reached the sanitized diagnostic" >&2; exit 1
           fi
           if grep -Eq 'ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_-]{20,}' "$tmp/graphql-outage.err"; then
