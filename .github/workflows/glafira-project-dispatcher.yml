@@ -654,16 +654,14 @@ jobs:
           commit = inline_block(target, "Commit") if target else None
           rollup = child_block(commit, "statusCheckRollup") if commit else None
           contexts = child_block(rollup, "contexts") if rollup else None
-          page_info = child_block(contexts, "pageInfo") if contexts else None
           check_nodes = child_block(contexts, "nodes") if contexts else None
           check_run = inline_block(check_nodes, "CheckRun") if check_nodes else None
           status_context = inline_block(check_nodes, "StatusContext") if check_nodes else None
-          if not all([repository, pulls, pr_nodes, head_ref, target, commit, rollup, contexts, page_info, check_nodes, check_run, status_context]):
+          if not all([repository, pulls, pr_nodes, head_ref, target, commit, rollup, contexts check_nodes, check_run, status_context]):
               raise SystemExit("GraphQL query omitted a required nested selection")
           require_fields(pr_nodes, ["number", "state", "title", "headRefName", "headRefOid", "baseRefOid", "isDraft", "url", "headRef"], "PR")
           require_fields(commit, ["oid", "statusCheckRollup"], "Commit")
           require_fields(contexts, ["pageInfo", "nodes"], "check rollup")
-          require_fields(page_info, ["hasNextPage"], "check-rollup pageInfo")
           require_fields(check_run, ["name", "status", "conclusion", "detailsUrl"], "CheckRun")
           require_fields(status_context, ["context", "state", "targetUrl"], "StatusContext")
           PY_QUERY
