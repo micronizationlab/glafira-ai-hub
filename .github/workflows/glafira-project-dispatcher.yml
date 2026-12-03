@@ -696,6 +696,27 @@ jobs:
           grep -Fq 'run/99' "$tmp/renderer-null-output.md"
           if grep -Fq 'HEAD-ONLY' "$tmp/renderer-null-output.md"; then echo "literal null rollup suppressed the exact Actions fallback" >&2; exit 1; fi
 
+          # A truncated nested check-rollup connection must fail closed rather than publish partial status.
+          cat > "$tmp/graphql-rollup-overflow.json" <<'JSON'
+          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":44,"state":"OPEN","title":"truncated rollup","headRefName":"overflow","headRefOid":"h44","baseRefOid":"b44","isDraft":false,"url":"https://example.test/44","headRef":{"target":{"oid":"h44","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":true},"nodes":[]}}}}}]}}}}
+          JSON
+          cat > "$tmp/fake-bin/gh" <<'GH_ROLLUP_OVERFLOW'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          if [[ "$1" == "api" && "$2" == "graphql" ]]; then cat "$GRAPHQL_FIXTURE"; exit 0; fi
+          exit 2
+          GH_ROLLUP_OVERFLOW
+          chmod +x "$tmp/fake-bin/gh"
+          mkdir -p "$tmp/run-rollup-overflow"
+          set +e
+          overflow_output="$(GRAPHQL_FIXTURE="$tmp/graphql-rollup-overflow.json" RUNNER_TEMP="$tmp/run-rollup-overflow" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub 2>"$tmp/rollup-overflow.err")"
+          overflow_status=$?
+          set -e
+          [[ "$overflow_status" -ne 0 ]]
+          [[ -z "$overflow_output" ]]
+          grep -Fq "UNKNOWN: GraphQL response validation failed" "$tmp/rollup-overflow.err"
+          echo "Truncated nested check-rollup connection fails closed: PASS"
+
           # A failed first cleanup must not prevent later temporary files from being attempted.
           cat > "$tmp/fake-bin/gh" <<'GH_CLEANUP'
           #!/usr/bin/env bash
