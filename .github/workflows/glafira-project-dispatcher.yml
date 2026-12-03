@@ -1604,7 +1604,7 @@ jobs:
           output="$(bash "$renderer" "$tmp/prs.json" "$tmp/runs.json")"
           # A control byte in an API URL must not be lost by Bash command substitution
           # or suppress otherwise valid PR rows.
-          jq '.[0].url = ("https://example.test/" + "\\u0000" + "pr")' "$tmp/prs.json" > "$tmp/nul-prs.json"
+          jq '.[0].url = ("https://example.test/" + "\u0000" + "pr")' "$tmp/prs.json" > "$tmp/nul-prs.json"
           bash "$renderer" "$tmp/nul-prs.json" "$tmp/runs.json" > "$tmp/nul-rendered.md"
           grep -Fq '[#553]' "$tmp/nul-rendered.md"
           if od -An -v -t x1 "$tmp/nul-rendered.md" | tr ' ' '\n' | grep -Fxq '00'; then
