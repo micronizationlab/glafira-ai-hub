@@ -3149,9 +3149,12 @@ jobs:
           else
             [[ "$?" -eq 1 ]]
           fi
-          grep -Fq 'UNKNOWN / ACTIONS API UNAVAILABLE' "$tmp/rollup-only-report.md"
-          grep -Fq 'one or more open PRs lack exact PR/head/base validation evidence' "$tmp/rollup-only-report.md"
+          grep -Fq 'Actions run inventory fetch failed for PRs without usable check rollups' "$tmp/rollup-only-report.md"
+          grep -Fq 'Current identity is UNKNOWN' "$tmp/rollup-only-report.md"
           [[ "$(cat "$tmp/rollup-history-calls.log")" == "history" ]]
+          if grep -Fq '| PR |' "$tmp/rollup-only-report.md"; then
+            echo "PR table was published after required Actions history failure" >&2; exit 1
+          fi
           if grep -Fq 'HEAD-ONLY / BASE NOT VERIFIED: Android CI: COMPLETED/SUCCESS' "$tmp/rollup-only-report.md"; then
             echo "unrequested GraphQL rollup was published as validation evidence" >&2; exit 1
           fi
