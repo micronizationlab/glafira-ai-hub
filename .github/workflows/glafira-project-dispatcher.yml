@@ -1675,7 +1675,7 @@ jobs:
             echo "renderer accepted a failed read after partial row delivery" >&2; exit 1
           fi
           [[ ! -s "$tmp/renderer-read-failure.out" ]]
-          grep -Fq "pull request rows could not be read or formatted completely; refusing partial rendering (exit 23)" "$tmp/renderer-read-failure.err"
+          grep -Fq "pull request inventory copy failed (exit 23); refusing partial rendering" "$tmp/renderer-read-failure.err"
           echo "renderer fails closed on a late staged-row read error: PASS"
           mkdir -p "$tmp/short-renderer-cat-bin"
           cat > "$tmp/short-renderer-cat-bin/cat" <<'CAT'
