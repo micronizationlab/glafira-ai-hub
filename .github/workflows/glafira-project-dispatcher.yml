@@ -316,7 +316,7 @@ jobs:
                         else
                           aggregation_status=$?
                           aggregation_detail="$(redacted_detail "$aggregation_error")"
-                          printf "UNKNOWN: could not append a validated check-rollup page (jq exit %s). %s\\n" "$aggregation_status" "${aggregation_detail:-No jq diagnostic was captured.}" >&2
+                          printf "UNKNOWN: could not append a validated check-rollup page (jq exit %s). %s\n" "$aggregation_status" "${aggregation_detail:-No jq diagnostic was captured.}" >&2
                           exit 1
                         fi
                         has_next="$(jq -r '.data.repository.object.statusCheckRollup.contexts.pageInfo.hasNextPage' "$context_page_file")"
@@ -855,7 +855,7 @@ jobs:
           #!/usr/bin/env bash
           set -euo pipefail
           if [[ "$1" == "api" && "$2" == "graphql" ]]; then
-            if [[ "$*" == *"object(expression: $expression)"* ]]; then
+            if [[ "$*" == *'object(expression: $expression)'* ]]; then
               [[ "$*" == *"after=check-cursor-one"* ]] || { echo "unexpected nested cursor" >&2; exit 91; }
               cat <<'JSON'
           {"data":{"repository":{"object":{"oid":"h50","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"__typename":"CheckRun","name":"check-100","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":null}]}}}}}}
@@ -888,7 +888,7 @@ jobs:
           cat > "$tmp/renderer-mixed-rollup-prs.json" <<'JSON'
           [{"number":100,"title":"mixed null and valid checks","headRefName":"fixture/mixed","headRefOid":"mixed-head","baseRefOid":"mixed-base","isDraft":false,"url":"https://example.test/100","statusCheckRollup":[null,{"name":"VALID MIXED CHECK","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check/100"}]}]
           JSON
-          printf '%s\\n' '[]' > "$tmp/renderer-mixed-rollup-runs.json"
+          printf '%s\n' '[]' > "$tmp/renderer-mixed-rollup-runs.json"
           bash "$RUNNER_TEMP/render-dispatcher-status.sh" "$tmp/renderer-mixed-rollup-prs.json" "$tmp/renderer-mixed-rollup-runs.json" > "$tmp/renderer-mixed-rollup-output.md"
           grep -Fq 'VALID MIXED CHECK' "$tmp/renderer-mixed-rollup-output.md"
           if grep -Fq 'unknown/pending' "$tmp/renderer-mixed-rollup-output.md"; then echo "mixed null rollup produced a synthetic check" >&2; exit 1; fi
