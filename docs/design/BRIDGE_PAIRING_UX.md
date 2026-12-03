@@ -105,6 +105,8 @@ Each entry shows:
 - Last authenticated contact.
 - Current state: connected, offline, pending approval, revoked or error.
 
+Empty state: when no paired devices exist, show **Нет подключённых устройств** with the next action **Подключить устройство**. Creating an invitation remains an explicit owner action; the empty state must not auto-create or expose a reusable proof.
+
 Actions:
 - **Подробнее**
 - **Отозвать**
@@ -193,6 +195,8 @@ The Bridge UI may group presentation, but it must retain the exact Agent state, 
 - **Результат операции неизвестен.** Не повторяйте действие автоматически. Сначала обновите состояние с доверенной стороны.
 - **Сертификат или ключ изменился.** Подключение остановлено. Требуется проверка владельца.
 - **Устройство отозвано.** Старые полномочия больше не действуют.
+
+For endpoint rejections, display only the response status/code and the generic message supported by the current endpoint contract. Do not infer a detailed rejection reason from an HTTP status, missing field or client-side guess; richer reason-specific copy remains `FUTURE` until the endpoint returns a documented reason code.
 
 ## 6. Accessibility and responsive behavior
 
