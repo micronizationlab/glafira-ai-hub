@@ -184,7 +184,7 @@ jobs:
             def matching_status($matching; $history_available; $is_draft):
               if ($matching | length) == 0 and $is_draft then "DRAFT / NOT READY — targeted Actions lookup deferred until Ready; exact PR/head/base evidence required before merge"
               elif ($history_available | not) then "UNKNOWN / ACTIONS API UNAVAILABLE"
-              elif ($matching | length) == 0 then "NO EXACT PR/HEAD/BASE CI EVIDENCE — NO EXACT PR/HEAD/BASE MATCH IN AVAILABLE ACTIONS HISTORY"
+              elif ($matching | length) == 0 then "NO ELIGIBLE EXACT PR/HEAD/BASE VALIDATION EVIDENCE IN AVAILABLE ACTIONS HISTORY"
               else ($matching | map("<code>" + ((.workflowName // .name // "workflow") | clean_workflow_name) + "</code>: " + run_status + " ([run](\(.url // "")))") | join("<br>")) end;
             . as $prs
             | (if (($runs | length) == 1 and ($runs[0] | type) == "array") then $runs[0] else null end) as $valid_runs
@@ -262,7 +262,16 @@ jobs:
               exit 2
             fi
           fi
-          cat "$rendered_readback_file"
+          # Buffer the final read and publish only after read status and byte count pass.
+          if rendered_payload="$(cat "$rendered_readback_file" && printf '\\001')"; then :; else
+            echo "rendered PR rows could not be read completely; refusing partial output" >&2; exit 2
+          fi
+          rendered_payload="${rendered_payload%$'\\001'}"
+          published_bytes="$(printf '%s' "$rendered_payload" | wc -c | tr -d '[:space:]')"
+          if [[ ! "$published_bytes" =~ ^[0-9]+$ || "$published_bytes" -ne "$expected_rendered_bytes" ]]; then
+            echo "rendered PR rows changed before publication; refusing partial output" >&2; exit 2
+          fi
+          printf '%s' "$rendered_payload"
           SCRIPT
 
           cat > "$RUNNER_TEMP/publish-dispatcher-status.sh" <<'PUBLISH'
@@ -612,10 +621,11 @@ jobs:
             exit 2
           fi
           echo "WARN: GraphQL PR inventory unavailable or incomplete; using validated REST fallback." >&2
-          rest_page_count="$(jq -r 'if type == "array" and length > 0 and all(.[]; type == "array") then length else 0 end' <<< "$rest_pages")"
-          if [[ "$rest_page_count" -lt 1 ]]; then
-            echo "ERROR: REST pagination did not return a non-empty array of page arrays." >&2
-            exit 2
+          if ! rest_page_count="$(jq -r 'if type == "array" and length > 0 and all(.[]; type == "array") then length else 0 end' <<< "$rest_pages" 2>/dev/null)"; then
+            echo "ERROR: REST PR inventory response is malformed; refusing to publish an inventory." >&2; exit 2
+          fi
+          if [[ ! "$rest_page_count" =~ ^[0-9]+$ ]] || (( rest_page_count < 1 )); then
+            echo "ERROR: REST pagination did not return a non-empty array of page arrays." >&2; exit 2
           fi
           # Multi-page REST is a candidate snapshot, not proof by itself. The caller's
           # reconciliation loop must obtain an identical complete snapshot before publishing it.
@@ -711,11 +721,14 @@ jobs:
           set -euo pipefail
           repo="$1"
           prs_file="$2"
+          tmp=""
+          fetch_error=""
+          retry_budget_file=""
+          trap '[[ -z "$tmp" ]] || rm -f "$tmp" "$fetch_error" "$tmp.api-request-error" "$tmp.api-retry-budget" "$tmp.coverage-error" "$tmp.missing-prs" "$tmp.missing-groups"' EXIT
           tmp="$(mktemp)"
           fetch_error="$tmp.fetch-error"
           retry_budget_file="$tmp.api-retry-budget"
           printf '0' > "$retry_budget_file"
-          trap 'rm -f "$tmp" "$fetch_error" "$tmp.api-request-error" "$tmp.api-retry-budget" "$tmp.coverage-error" "$tmp.missing-prs" "$tmp.missing-groups"' EXIT
           : > "$tmp"
           if ! jq -e 'type == "array" and all(.[]; type == "object" and (.isDraft | type) == "boolean")' "$prs_file" >/dev/null 2>&1; then
             echo "UNKNOWN: open PR inventory must contain Boolean isDraft values before Actions-history filtering." >&2
@@ -987,7 +1000,7 @@ jobs:
               if ! jq -s -e --argjson number "$number" --arg head "$head_sha" --arg base "$base_sha" '
                 any(.[]; .headSha == $head and any(.pullRequests[]?; .number == $number and .base.sha == $base))
               ' "$tmp" >/dev/null; then
-                : # No exact run is valid evidence of no CI; the renderer will show NO MATCHING RUN.
+: # No eligible exact run is available for this PR identity in the searched history.
               fi
             done < <(jq -c '.prs[]' <<< "$head_group")
           done < "$missing_groups"
@@ -1300,8 +1313,11 @@ jobs:
             echo "ERROR: UNKNOWN — could not open staged Dispatcher rows; no PR status was published." >&2
             exit 1
           fi
-          expected_bytes_file="$RUNNER_TEMP/stable-report-expected-bytes.$$"
-          rm -f -- "$expected_bytes_file"
+          expected_bytes_file="$(mktemp "$RUNNER_TEMP/stable-report-expected-bytes.XXXXXX")" || {
+            echo "ERROR: cannot allocate expected-byte-count file; current status is UNKNOWN." >> "$summary_file"; exit 1
+          }
+          report_staging=""
+          trap 'rm -f -- "$expected_bytes_file" ${report_staging:+"$report_staging"}' EXIT
           if ! GLAFIRA_RENDERED_EXPECTED_BYTES_FILE="$expected_bytes_file" bash "$RUNNER_TEMP/render-dispatcher-status.sh" "$prs_file" "$runs_file" > "$rows_file"; then
             rm -f -- "$expected_bytes_file" || true
             echo "ERROR: Dispatcher rows could not be rendered; current status is UNKNOWN." >> "$summary_file"
@@ -1317,8 +1333,10 @@ jobs:
             exit 1
           fi
           # Build the complete report privately; publish it only after validation succeeds.
-          report_staging="$(mktemp "$RUNNER_TEMP/dispatcher-report.XXXXXX")"
-          trap 'rm -f "$report_staging"' EXIT
+          report_staging="$(mktemp "$RUNNER_TEMP/dispatcher-report.XXXXXX")" || {
+            echo "ERROR: cannot allocate stable report staging file." >> "$summary_file"; exit 1
+          }
+          trap 'rm -f -- "$expected_bytes_file" "$report_staging"' EXIT
           {
             echo "# GLAFIRA Project Dispatcher"
             echo ""
@@ -1372,7 +1390,7 @@ jobs:
           STABLE_REPORT
           cat > "$RUNNER_TEMP/build-dispatcher-status-report.sh" <<'BUILD_REPORT'
           set -euo pipefail
-          report_file="$RUNNER_TEMP/glafira-project-dispatcher-report.md"
+          report_file="${GLAFIRA_DISPATCHER_REPORT_FILE:-${GITHUB_STEP_SUMMARY}.dispatcher-report}"
           : > "$report_file"
           publish_dispatcher_summary() {
             [[ -f "$report_file" ]] || return 0
@@ -1709,6 +1727,7 @@ jobs:
           RUNNER_TEMP="$RUNNER_TEMP" bash "$RUNNER_TEMP/render-stable-report.sh" "$tmp/stacked-only.json" "$tmp/no-runs.json" "$tmp/stacked-summary.md"
           grep -q 'STACKED / WAITING FOR BASE MERGE' "$tmp/stacked-summary.md"
           grep -Fq '`feature/root_branch`' "$tmp/stacked-summary.md"
+          grep -Fq 'NO ELIGIBLE EXACT PR/HEAD/BASE VALIDATION EVIDENCE IN AVAILABLE ACTIONS HISTORY' "$tmp/stacked-summary.md"
           printf '%s\n' 'PR inventory reconciliation result: CHANGED' > "$tmp/reconciliation-prefix.md"
           : > "$tmp/reconciliation-note-summary.md"
           RUNNER_TEMP="$RUNNER_TEMP" bash "$RUNNER_TEMP/render-stable-report.sh" "$tmp/stacked-only.json" "$tmp/no-runs.json" "$tmp/reconciliation-note-summary.md" "$tmp/reconciliation-prefix.md"
@@ -3980,16 +3999,16 @@ jobs:
               [[ "$forced_status" -eq 37 ]]
             fi
             if [[ "$failure_hook" == "ERR_TRAP" ]]; then
-              grep -Fq "Dispatcher fixture failed (exit 37)" "$failure_log"
+              if ! grep -Fxq "Dispatcher fixture failed (exit 37): bash -c 'exit 37'" "$failure_log"; then tail -n 20 "$failure_log" >&2 || true; exit 1; fi
             else
-              grep -Fq "Probe injected top-level failure" "$failure_log"
-              grep -Fq "Probe injected top-level failure (exit 37)" "$failure_log"
+              if ! grep -Fxq "Probe injected top-level failure (exit 37)" "$failure_log"; then tail -n 20 "$failure_log" >&2 || true; exit 1; fi
             fi
           done
       - name: Build cross-workstream status report
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          GLAFIRA_DISPATCHER_REPORT_FILE: ${{ runner.temp }}/glafira-project-dispatcher-report.md
         shell: bash
         run: |
           bash "$RUNNER_TEMP/build-dispatcher-status-report.sh"
