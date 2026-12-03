@@ -1606,7 +1606,7 @@ jobs:
           set -euo pipefail
           for argument in "$@"; do
             case "$argument" in
-              *dispatcher-verified-prs.*)
+              */prs.json)
                 /usr/bin/head -n 1 "$argument"
                 exit 23
                 ;;
