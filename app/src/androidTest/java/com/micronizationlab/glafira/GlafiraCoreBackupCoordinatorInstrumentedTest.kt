@@ -472,6 +472,11 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         require(alias == expected || alias == expected + "_second" || alias == expected + "_third") {
             "Only this run's uniquely scoped fixture aliases may be registered."
         }
+        // A directory/root marker is not proof that this alias was created by this run.
+        // Refuse to claim or later delete any Keystore key that predates this fixture.
+        check(!GlafiraRollbackSnapshotCipher(alias).keyExists()) {
+            "Refusing to claim a pre-existing fixture Keystore alias."
+        }
         val marker = fixtureKeyOwnerMarker(alias, runId)
         check(!marker.exists()) { "Fixture key ownership marker already exists." }
         val temporary = File(
@@ -1641,6 +1646,30 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 } catch (cleanup: Throwable) {
                     if (primaryFailure != null) primaryFailure!!.addSuppressed(cleanup) else throw cleanup
                 }
+            }
+        }
+    }
+
+    @Test
+    fun fixtureAliasRegistrationRejectsOccupiedKeystoreKeyWithoutClaimingIt() = runBlocking {
+        withFixtureLocks {
+            val alias = "glafira_test_rollback_" + testRunId.replace("-", "") + "_second"
+            val existingKey = GlafiraRollbackSnapshotCipher(alias)
+            val source = File(context.cacheDir, "occupied-alias-source.db")
+            val encrypted = File(context.cacheDir, "occupied-alias-source.enc")
+            try {
+                source.writeText("pre-existing fixture alias must survive")
+                existingKey.encrypt(source, encrypted)
+                assertTrue(existingKey.keyExists())
+
+                val failure = runCatching { registerFixtureKeyAlias(alias, testRunId) }.exceptionOrNull()
+                assertTrue("An occupied alias must be rejected before ownership is published", failure is IllegalStateException)
+                assertTrue("Rejecting registration must preserve the pre-existing key", existingKey.keyExists())
+                assertFalse("No ownership marker may be published for an unclaimed key", fixtureKeyOwnerMarker(alias, testRunId).exists())
+            } finally {
+                source.delete()
+                encrypted.delete()
+                existingKey.deleteKey()
             }
         }
     }
