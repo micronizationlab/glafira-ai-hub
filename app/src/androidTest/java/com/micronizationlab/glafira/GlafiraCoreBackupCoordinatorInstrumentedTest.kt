@@ -872,6 +872,29 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                     check(staleTempAttributes.isRegularFile && !staleTempAttributes.isSymbolicLink) {
                                         "Refusing to remove a linked or non-file interrupted cleanup-plan temporary."
                                     }
+                                    val preflightOwnerName = dataRoot.fileSystem.getPath("test-owner")
+                                    val preflightOwnerAttributes = journalDirectory.getFileAttributeView(
+                                        preflightOwnerName, BasicFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS
+                                    )?.readAttributes() ?: throw IOException(
+                                        "Cannot remove an interrupted cleanup-plan temporary without in-journal owner proof."
+                                    )
+                                    check(preflightOwnerAttributes.isRegularFile && !preflightOwnerAttributes.isSymbolicLink) {
+                                        "Refusing to remove a cleanup-plan temporary from a journal with an invalid owner marker."
+                                    }
+                                    val preflightOwnerChannel = journalDirectory.newByteChannel(
+                                        preflightOwnerName, setOf<OpenOption>(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
+                                    )
+                                    val preflightOwnerRecord = Channels.newInputStream(preflightOwnerChannel)
+                                        .bufferedReader(Charsets.UTF_8).use { it.readText() }
+                                    check(preflightOwnerRecord == runId) {
+                                        "Refusing to remove a cleanup-plan temporary from another test run."
+                                    }
+                                    val currentTempAttributes = journalDirectory.getFileAttributeView(
+                                        cleanupPlanTempName, BasicFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS
+                                    )?.readAttributes() ?: throw IOException("Cleanup-plan temporary disappeared before removal.")
+                                    check(currentTempAttributes.isRegularFile && !currentTempAttributes.isSymbolicLink &&
+                                        currentTempAttributes.fileKey() == staleTempAttributes.fileKey()
+                                    ) { "Cleanup-plan temporary was replaced after owner validation; preserving it." }
                                     journalDirectory.deleteFile(cleanupPlanTempName)
                                     Os.fsync(journalDirectoryFd)
                                 }
@@ -1244,8 +1267,15 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             checkDirectoryDescriptorIdentity(expectedJournal, journalDirectoryFd, expectedJournalKey, expectedJournalStat.st_dev, expectedJournalStat.st_ino)
             Os.fsync(journalDirectoryFd)
             checkDirectoryDescriptorIdentity(expectedJournal, journalDirectoryFd, expectedJournalKey, expectedJournalStat.st_dev, expectedJournalStat.st_ino)
-            check(!journalDirectory.iterator().hasNext()) {
-                "Rollback journal is not empty after durable cleanup manifest removal."
+            noBackup.newDirectoryStream(expectedJournal.fileName, LinkOption.NOFOLLOW_LINKS).use { finalJournalDirectory ->
+                val finalJournalKey = finalJournalDirectory.getFileAttributeView(BasicFileAttributeView::class.java)
+                    ?.readAttributes()?.fileKey() ?: throw IOException("Final rollback journal identity is unavailable.")
+                check(finalJournalKey == expectedJournalKey) {
+                    "Rollback journal was replaced before the final emptiness scan."
+                }
+                check(!finalJournalDirectory.iterator().hasNext()) {
+                    "Rollback journal is not empty after durable cleanup manifest removal."
+                }
             }
         }
         openSecureDirectory(expectedNoBackupRoot).use { parent ->
@@ -1434,6 +1464,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             if (Files.isSymbolicLink(root.toPath())) return@forEach
             if (root.exists()) {
                 if (!Files.isDirectory(root.toPath(), LinkOption.NOFOLLOW_LINKS)) return@forEach
+                val displacedNoBackup = File(root, "no-backup-original-$runId")
+                if (!Files.notExists(displacedNoBackup.toPath(), LinkOption.NOFOLLOW_LINKS)) return@forEach
                 val rootOwner = fixtureRootOwnerMarker(root)
                 // The root owner always records the primary alias, even while
                 // secondary alias markers are being reclaimed.
@@ -1493,6 +1525,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             val parsed = try { UUID.fromString(runId) } catch (_: IllegalArgumentException) { null }
             if (parsed == null || parsed.toString() != runId) return@forEach
             if (::testRunId.isInitialized && runId == testRunId) return@forEach
+            val displacedNoBackup = File(root, "no-backup-original-$runId")
+            if (!Files.notExists(displacedNoBackup.toPath(), LinkOption.NOFOLLOW_LINKS)) return@forEach
             val owner = fixtureRootOwnerMarker(root)
             val alias = "glafira_test_rollback_" + runId.replace("-", "")
             if (!owner.isFile || Files.isSymbolicLink(owner.toPath()) ||
@@ -1788,8 +1822,9 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             assertTrue("Rollback key remains available after the failed deletion", rollbackKeyExists())
             assertTrue("External owner proof remains available for retry", rollbackOwnerMarker().isFile)
 
-            withOwnedRollbackKey(deleteKey = ::deleteFixtureRollbackKey) { }
+            retryOwnedRollbackCleanup()
 
+            assertFalse("Retry removes the rollback journal", journal.exists())
             assertFalse("Retry removes the rollback key", rollbackKeyExists())
             assertFalse("Owner proof is cleared only after successful key deletion", rollbackOwnerMarker().exists())
         } finally {
@@ -1898,7 +1933,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         }
     }
 
-    private fun retryOwnedRollbackCleanup() {
+    private suspend fun retryOwnedRollbackCleanup() {
         assertNoActiveCoreWork()
         val runId = testRunId
         withFixtureLocks {
@@ -2131,7 +2166,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         val source = File(context.cacheDir, "rollback-manifest-retry-source-$testRunId").apply { writeText("manifest-retry") }
         val encrypted = File(context.cacheDir, "rollback-manifest-retry-encrypted-$testRunId")
         try {
-            val failure = assertThrows(IllegalStateException::class.java) {
+            val failure = assertThrows(IOException::class.java) {
                 runBlocking {
                     withOwnedRollbackKey(
                         afterJournalEntryQuarantineMove = {
@@ -2145,8 +2180,8 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                     }
                 }
             }
-            assertTrue("The injected interruption is retained as cleanup evidence",
-                failure.message.orEmpty().contains("Preserving fixture root, journal and fixture key"))
+            assertEquals("The injected interruption is propagated unchanged",
+                "simulated interruption after durable quarantine move", failure.message)
             assertTrue("The pre-move identity manifest survives interruption", File(journal, "cleanup-plan").isFile)
             val quarantine = File(journal, ".cleanup-" + testRunId + "-restore.pending")
             assertTrue("The moved entry remains available for identity validation", quarantine.isFile)
@@ -2154,10 +2189,10 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
 
             // A replacement at the deterministic quarantine name must not inherit the
             // deleted entry's authorization merely by reusing its filename.
-            val originalQuarantine = File(journal, ".preserved-" + testRunId + "-restore.pending")
+            val originalQuarantine = File(journal.parentFile, ".preserved-" + testRunId + "-restore.pending")
             assertTrue(quarantine.renameTo(originalQuarantine))
             quarantine.writeText("replacement-must-not-be-deleted")
-            val rejectedReplacement = assertThrows(IOException::class.java) {
+            val rejectedReplacement = assertThrows(IllegalStateException::class.java) {
                 retryOwnedRollbackCleanup()
             }
             assertTrue(
@@ -2232,7 +2267,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
             val replacement = Files.createTempDirectory(appContext.cacheDir.toPath(), "rollback-fsync-replacement-$testRunId")
             try {
                 val expectedKey = Files.readAttributes(
-                    validated, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS
+                    replacement, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS
                 ).fileKey() ?: throw IOException("Test filesystem did not expose directory identity.")
                 val expectedStat = Os.lstat(validated.toString())
                 val descriptor = Os.open(
@@ -2244,7 +2279,7 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                 try {
                     val failure = assertThrows(IOException::class.java) {
                         checkDirectoryDescriptorIdentity(
-                            validated, descriptor, expectedKey, expectedStat.st_dev, expectedStat.st_ino
+                            replacement, descriptor, expectedKey, expectedStat.st_dev, expectedStat.st_ino
                         )
                     }
                     assertTrue(failure.message.orEmpty().contains("originally validated directory inode"))
