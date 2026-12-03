@@ -2333,6 +2333,34 @@ jobs:
           [[ ! -s "$tmp/unreadable-validation.stdout" ]]
           grep -Fq "validation diagnostic file allocation failed" "$tmp/unreadable-validation.err"
 
+          # Malformed REST JSON must use the inventory error contract, not leak jq stderr.
+          mkdir -p "$tmp/malformed-rest-bin"
+          cat > "$tmp/malformed-rest-bin/gh" <<'GH_MALFORMED_REST'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          if [[ "$1" == "api" && "$2" == "graphql" ]]; then
+            echo "injected GraphQL transport failure" >&2
+            exit 1
+          fi
+          if [[ "$1" == "api" && "$2" == "--paginate" && "$3" == "--slurp" ]]; then
+            printf '%s' '{malformed-rest-json'
+            exit 0
+          fi
+          echo "unexpected request: $*" >&2
+          exit 99
+          GH_MALFORMED_REST
+          chmod +x "$tmp/malformed-rest-bin/gh"
+          if PATH="$tmp/malformed-rest-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub > "$tmp/malformed-rest.stdout" 2> "$tmp/malformed-rest.stderr"; then
+            echo "malformed REST JSON was accepted" >&2; exit 1
+          else
+            [[ "$?" -eq 2 ]]
+          fi
+          grep -Fxq 'ERROR: REST PR inventory response is malformed; refusing to publish an inventory.' "$tmp/malformed-rest.stderr"
+          if grep -Fq 'parse error' "$tmp/malformed-rest.stderr"; then
+            echo "raw jq parser diagnostic escaped the inventory error handler" >&2; exit 1
+          fi
+          [[ ! -s "$tmp/malformed-rest.stdout" ]]
+
           # GraphQL transport failure must fall back to validated REST inventory.
           cat > "$tmp/fake-bin/gh" <<'GH'
           #!/usr/bin/env bash
