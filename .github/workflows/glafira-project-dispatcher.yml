@@ -1272,6 +1272,52 @@ jobs:
             fi
           }
 
+          run_probe() {
+            local label="$1" probe_command="$2"
+            bash -Eeuo pipefail -c '
+              label=$1
+              probe_command=$2
+              shopt -s inherit_errexit
+              probe_error() {
+                local status=$?
+                printf "Probe %s\\n" "$label" >&2
+                printf "Probe command failed (exit %s): %s\\n" "$status" "$BASH_COMMAND" >&2
+                exit "$status"
+              }
+              probe_exit() {
+                local status=$?
+                if [[ "$status" -ne 0 ]]; then
+                  printf "Probe %s (exit %s) returned exit %s\\n" "$label" "$status" "$status" >&2
+                fi
+              }
+              trap probe_error ERR
+              trap probe_exit EXIT
+              eval "$probe_command"
+            ' _ "$label" "$probe_command"
+          }
+          print_probe_diagnostic() {
+            local diagnostic_file="$1"
+            if [[ -r "$diagnostic_file" ]]; then
+              tail -n 20 "$diagnostic_file" | cut -c1-400 >&2 || true
+            else
+              echo "probe diagnostic file is missing or unreadable: $diagnostic_file" >&2
+            fi
+          }
+          assert_probe_diagnostic() {
+            local diagnostic_file="$1" expected="$2" status
+            if grep -Fq -- "$expected" "$diagnostic_file"; then
+              return 0
+            else
+              status=$?
+              print_probe_diagnostic "$diagnostic_file"
+              if [[ "$status" -eq 1 ]]; then
+                printf "missing probe diagnostic: %s\\n" "$expected" >&2
+                return 1
+              fi
+              printf "could not read probe diagnostic (grep exit %s): %s\\n" "$status" "$diagnostic_file" >&2
+              return "$status"
+            fi
+          }
           force_probe_failure() {
             run_probe "injected top-level failure" 'exit 37'
           }
