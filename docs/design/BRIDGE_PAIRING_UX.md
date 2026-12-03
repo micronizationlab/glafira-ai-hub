@@ -72,10 +72,10 @@ If the current contract cannot prove one-time use, expiry or recipient binding, 
 
 ### 3.4 Identity and SAS comparison
 
-Before approval, both devices display the same short authentication string / fingerprint only when the protocol provides a canonical value bound to the invitation and peer identities.
+Before approval, both devices display the same short authentication string (SAS) derived from the negotiated handshake transcript and bound to the invitation and peer identities. A static identity fingerprint may be shown as supplementary device identification only; it is not an equivalent SAS and must never replace the transcript-derived comparison.
 
 The owner must compare both devices out-of-band:
-- **Совпадает** continues to the approval summary.
+- **Совпадает** continues to the approval summary only after the owner confirms the transcript-derived SAS matches on both trusted channels.
 - **Не совпадает** aborts and invalidates the invitation.
 - **Не могу проверить** cancels without establishing trust.
 
@@ -93,7 +93,7 @@ The approval summary displays:
 
 Default is deny. Empty or unknown scope sets do not become broad access. A Hub Agent enrollment is not a Core peer enrollment and must not inherit Core project/conversation/provider grants.
 
-Approval authority is role-specific: Core-peer enrollment requires an explicit decision from the authenticated owning Core; Windows Agent enrollment is approved by the owner in the authenticated Desktop Hub through its Agent-enrollment authority and local Agent store. The transport host must never approve a Core peer on behalf of its owning Core, and the Agent flow must not claim that a Core approval occurred when it did not. If the required authority for that role is unavailable, keep the request pending or show a specific unavailable state; never silently approve locally.
+Approval authority and terminal acknowledgement are role-specific: Core-peer enrollment requires an explicit decision and acknowledgement from the authenticated owning Core; Windows Agent enrollment requires the owner's explicit decision and authenticated terminal acknowledgement from the Desktop Hub's Agent-enrollment authority/local Agent store. The transport host must never approve a Core peer on behalf of its owning Core, and the Agent flow must not wait for or claim a Core approval that did not occur. If the authority is unavailable or its acknowledgement is lost, keep the operation pending/`OUTCOME_UNKNOWN` and reconcile the same operation identity; never silently approve or report denial.
 
 ### 3.6 Paired-device inventory
 
@@ -107,10 +107,10 @@ Each entry shows:
 
 Empty state: when no paired devices exist, show **Нет подключённых устройств** with the next action **Подключить устройство**. Creating an invitation remains an explicit owner action; the empty state must not auto-create or expose a reusable proof.
 
-Actions:
+Actions (all **FUTURE / NOT IMPLEMENTED** until the role-specific contract is implemented and accepted):
 - **Подробнее**
-- **Отозвать**
-- **Обновить ключ** only if the current protocol explicitly supports owner-approved rotation.
+- **Отозвать** — requires an authenticated acknowledgement from the authority that owns this enrollment type.
+- **Обновить ключ** — only if the current role-specific protocol explicitly supports owner-approved rotation.
 
 No device is marked connected solely because its process is running.
 
@@ -171,7 +171,7 @@ The Windows Agent UX (#872 / W09) is more granular than this shared Bridge surfa
 | `INVITATION_ISSUED` / `WAITING_FOR_AGENT` | `INVITATION_PENDING` | No worker, lease or grant exists yet |
 | `AWAITING_AGENT_PROOF` | `PROOF_REQUIRED` | Proof is bound to the same invitation nonce and authenticated identity |
 | `AWAITING_OWNER_REVIEW` / `APPROVAL_IN_PROGRESS` | `OWNER_APPROVAL_PENDING` | Consent is scoped and serialized by the owning Core |
-| `ENROLLED` | `PAIRED_CONNECTED` or `PAIRED_OFFLINE` | Select only from authenticated heartbeat/reachability, never process presence |
+| `ENROLLED` (ticket redeemed, owner approval not yet confirmed) | `OWNER_APPROVAL_PENDING` | Pairing-ticket redemption alone does not grant capabilities or mark the Agent as paired. Move to `PAIRED_CONNECTED` / `PAIRED_OFFLINE` only after authenticated Desktop Hub owner-approval acknowledgement, then derive reachability from authenticated heartbeat |
 | `ALREADY_ENROLLED` | Existing paired state | Return/open the existing device record; never create a second worker or lease |
 | `DENIED` | `DENIED` | No grant is created or inherited |
 | `INVITATION_EXPIRED` | `EXPIRED` | Old nonce is terminal; a new invitation is required |
@@ -191,12 +191,13 @@ The Bridge UI may group presentation, but it must retain the exact Agent state, 
 
 - **Отпечатки не совпали.** Подключение отменено. Проверьте устройство и создайте новое приглашение.
 - **Приглашение истекло.** Старый код больше не принимается. Создайте новое приглашение.
-- **Нет подтверждения владельца.** Устройство не получило доступ. Повторите проверку связи с GLAFIRA Core.
+- **Ожидает подтверждения владельца.** Результат ещё не подтверждён доверенной стороной; не повторяйте действие автоматически.
+- **Доступ отклонён владельцем.** Устройство не получило доступ. Это сообщение показывается только после явного подтверждения отказа от authority, владеющей данным типом подключения.
 - **Результат операции неизвестен.** Не повторяйте действие автоматически. Сначала обновите состояние с доверенной стороны.
 - **Сертификат или ключ изменился.** Подключение остановлено. Требуется проверка владельца.
 - **Устройство отозвано.** Старые полномочия больше не действуют.
 
-For endpoint rejections, display only the response status/code and the generic message supported by the current endpoint contract. Do not infer a detailed rejection reason from an HTTP status, missing field or client-side guess; richer reason-specific copy remains `FUTURE` until the endpoint returns a documented reason code.
+For endpoint rejections, display only the generic `PAIRING_REJECTED` state/message supported by the current endpoint contract for denied, expired, replayed and already-enrolled cases. Do not infer or persist an exact Agent rejection reason from an HTTP status, missing field or client-side guess. Preserve a more specific reason/operation identity only when it is returned by an authenticated, privacy-safe owner-authority source; otherwise retain the generic rejection in UI, diagnostics and audit. Richer reason-specific copy remains `FUTURE` until that source is implemented and accepted.
 
 ## 6. Accessibility and responsive behavior
 
