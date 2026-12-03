@@ -91,7 +91,7 @@ jobs:
                   number state title headRefName headRefOid baseRefOid isDraft url
                   headRef { target { ... on Commit {
                     oid
-                    statusCheckRollup { contexts(first: 100) { nodes {
+                    statusCheckRollup { contexts(first: 100) { pageInfo { hasNextPage } nodes {
                       __typename
                       ... on CheckRun { name status conclusion detailsUrl }
                       ... on StatusContext { context state targetUrl }
@@ -162,7 +162,11 @@ jobs:
                       (.headRef.target.oid | type) == "string"
                       and .headRef.target.oid == .headRefOid
                       and (.headRef.target.statusCheckRollup == null
-                        or (.headRef.target.statusCheckRollup.contexts.nodes | type) == "array")
+                        or (
+                          (.headRef.target.statusCheckRollup.contexts.nodes | type) == "array"
+                          and (.headRef.target.statusCheckRollup.contexts.pageInfo.hasNextPage | type) == "boolean"
+                          and .headRef.target.statusCheckRollup.contexts.pageInfo.hasNextPage == false
+                        )
                     )
                   )
                 )
@@ -654,20 +658,22 @@ jobs:
           commit = inline_block(target, "Commit") if target else None
           rollup = child_block(commit, "statusCheckRollup") if commit else None
           contexts = child_block(rollup, "contexts") if rollup else None
+          page_info = child_block(contexts, "pageInfo") if contexts else None
           check_nodes = child_block(contexts, "nodes") if contexts else None
           check_run = inline_block(check_nodes, "CheckRun") if check_nodes else None
           status_context = inline_block(check_nodes, "StatusContext") if check_nodes else None
-          if not all([repository, pulls, pr_nodes, head_ref, target, commit, rollup, contexts check_nodes, check_run, status_context]):
+          if not all([repository, pulls, pr_nodes, head_ref, target, commit, rollup, contexts, page_info, check_nodes, check_run, status_context]):
               raise SystemExit("GraphQL query omitted a required nested selection")
           require_fields(pr_nodes, ["number", "state", "title", "headRefName", "headRefOid", "baseRefOid", "isDraft", "url", "headRef"], "PR")
           require_fields(commit, ["oid", "statusCheckRollup"], "Commit")
           require_fields(contexts, ["pageInfo", "nodes"], "check rollup")
+          require_fields(page_info, ["hasNextPage"], "check-rollup pageInfo")
           require_fields(check_run, ["name", "status", "conclusion", "detailsUrl"], "CheckRun")
           require_fields(status_context, ["context", "state", "targetUrl"], "StatusContext")
           PY_QUERY
             cat <<'JSON'
-          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"cursor-one"},"nodes":[{"number":1,"state":"OPEN","title":"one","headRefName":"a","headRefOid":"h1","baseRefOid":"b1","isDraft":false,"url":"https://example.test/1","headRef":{"target":{"oid":"h1","statusCheckRollup":{"contexts":{"nodes":[{"__typename":"CheckRun","name":"Android CI","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check"}]}}}}}]}}}}
-          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":2,"state":"OPEN","title":"two","headRefName":"b","headRefOid":"h2","baseRefOid":"b2","isDraft":true,"url":"https://example.test/2","statusCheckRollup":{"contexts":{"nodes":[{"name":"legacy check","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/legacy"}]}},"headRef":{"target":{"oid":"h2","statusCheckRollup":{"contexts":{"nodes":[null]}}}}},{"number":3,"state":"OPEN","title":"head rollup null","headRefName":"c","headRefOid":"h3","baseRefOid":"b3","isDraft":false,"url":"https://example.test/3","statusCheckRollup":{"contexts":{"nodes":[{"name":"legacy head-null check","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/legacy-null"}]}},"headRef":{"target":{"oid":"h3","statusCheckRollup":null}}}]}}}}
+          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"cursor-one"},"nodes":[{"number":1,"state":"OPEN","title":"one","headRefName":"a","headRefOid":"h1","baseRefOid":"b1","isDraft":false,"url":"https://example.test/1","headRef":{"target":{"oid":"h1","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":[{"__typename":"CheckRun","name":"Android CI","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check"}]}}}}}]}}}}
+          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":2,"state":"OPEN","title":"two","headRefName":"b","headRefOid":"h2","baseRefOid":"b2","isDraft":true,"url":"https://example.test/2","statusCheckRollup":{"contexts":{"nodes":[{"name":"legacy check","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/legacy"}]}},"headRef":{"target":{"oid":"h2","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":[null]}}}}},{"number":3,"state":"OPEN","title":"head rollup null","headRefName":"c","headRefOid":"h3","baseRefOid":"b3","isDraft":false,"url":"https://example.test/3","statusCheckRollup":{"contexts":{"nodes":[{"name":"legacy head-null check","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/legacy-null"}]}},"headRef":{"target":{"oid":"h3","statusCheckRollup":null}}}]}}}}
           JSON
             exit 0
           fi
