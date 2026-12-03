@@ -143,6 +143,8 @@ jobs:
               | safe_gsub("https?://[^ )]+"; "")
               | safe_gsub("[|]"; "/")
               | safe_gsub("[^[:alnum:] _,:;!?/-]"; " ");
+            def clean_url:
+              (. // "") | tostring | safe_gsub("[[:cntrl:]]"; "");
             def safe_gsub($pattern; $replacement): try gsub($pattern; $replacement) catch "";
           def workflow_key:
               ((.workflowPath // "") | tostring | split("@") | .[0] // "" | safe_gsub("^[[:space:]]+|[[:space:]]+$"; "")) as $path
@@ -159,7 +161,7 @@ jobs:
               if ($matching | length) == 0 and $is_draft then "DRAFT / NOT READY — targeted Actions lookup deferred until Ready; exact PR/head/base evidence required before merge"
               elif ($history_available | not) then "UNKNOWN / ACTIONS API UNAVAILABLE"
               elif ($matching | length) == 0 then "NO ELIGIBLE EXACT PR/HEAD/BASE VALIDATION EVIDENCE IN AVAILABLE ACTIONS HISTORY"
-              else ($matching | map("<code>" + ((.workflowName // .name // "workflow") | clean_workflow_name) + "</code>: " + run_status + " ([run](\(.url // "")))") | join("<br>")) end;
+              else ($matching | map("<code>" + ((.workflowName // .name // "workflow") | clean_workflow_name) + "</code>: " + run_status + " ([run](\(.url | clean_url)))") | join("<br>")) end;
             . as $prs
             | (if (($runs | length) == 1 and ($runs[0] | type) == "array") then $runs[0] else null end) as $valid_runs
             | ($valid_runs // [] | [
@@ -180,22 +182,22 @@ jobs:
                 | ([$pr.statusCheckRollup[]? | select(((.name // .context // "") | contains("PR metadata edit")) | not)]) as $checks
                 | ( $run_index[([$pr.number, ($pr.headRefOid // ""), ($pr.baseRefOid // "")] | tojson)] // [] ) as $matching
                 | if (($pr.headRefName // "") | startswith("wbs/")) then
-                    "| [#\($pr.number)](\($pr.url // "")) \($pr | clean_title) | <code>\($pr | clean_branch)</code> | <code>\(($pr.headRefOid // "")[0:12])</code> | RESERVATION / OWNER REVIEW REQUIRED — \(matching_status($matching; ($valid_runs != null); ($pr.isDraft == true))) | \($pr.isDraft // false) |"
+                    "| [#\($pr.number)](\($pr.url | clean_url)) \($pr | clean_title) | <code>\($pr | clean_branch)</code> | <code>\(($pr.headRefOid // "")[0:12])</code> | RESERVATION / OWNER REVIEW REQUIRED — \(matching_status($matching; ($valid_runs != null); ($pr.isDraft == true))) | \($pr.isDraft // false) |"
                   elif ($pr.baseRefName != "main") then
-                    "| [#\($pr.number)](\($pr.url // "")) \($pr | clean_title) | <code>\($pr | clean_branch)</code> | <code>\(($pr.headRefOid // "")[0:12])</code> | STACKED / WAITING FOR BASE MERGE: `\($pr | clean_base)` — \(matching_status($matching; ($valid_runs != null); ($pr.isDraft == true))) | \($pr.isDraft // false) |"
+                    "| [#\($pr.number)](\($pr.url | clean_url)) \($pr | clean_title) | <code>\($pr | clean_branch)</code> | <code>\(($pr.headRefOid // "")[0:12])</code> | STACKED / WAITING FOR BASE MERGE: `\($pr | clean_base)` — \(matching_status($matching; ($valid_runs != null); ($pr.isDraft == true))) | \($pr.isDraft // false) |"
                   elif ($checks | length) > 0 then
-                    "| [#\($pr.number)](\($pr.url // "")) \($pr | clean_title) | <code>\($pr | clean_branch)</code> | <code>\(($pr.headRefOid // "")[0:12])</code> | HEAD-ONLY / BASE NOT VERIFIED: \($checks | map("\(.name // .context // "check"): \(.status // .state // "unknown")/\(.conclusion // "pending") ([check](\(.detailsUrl // .targetUrl // "")))") | join("<br>")) | \($pr.isDraft // false) |"
+                    "| [#\($pr.number)](\($pr.url | clean_url)) \($pr | clean_title) | <code>\($pr | clean_branch)</code> | <code>\(($pr.headRefOid // "")[0:12])</code> | HEAD-ONLY / BASE NOT VERIFIED: \($checks | map("\(.name // .context // "check"): \(.status // .state // "unknown")/\(.conclusion // "pending") ([check](\(.detailsUrl // .targetUrl // "")))") | join("<br>")) | \($pr.isDraft // false) |"
                   elif $pr.isDraft == true and ($matching | length) == 0 then
-                    "| [#\($pr.number)](\($pr.url // "")) \($pr | clean_title) | <code>\($pr | clean_branch)</code> | <code>\(($pr.headRefOid // "")[0:12])</code> | DRAFT / NOT READY — targeted Actions lookup deferred until Ready; exact PR/head/base evidence required before merge | true |"
+                    "| [#\($pr.number)](\($pr.url | clean_url)) \($pr | clean_title) | <code>\($pr | clean_branch)</code> | <code>\(($pr.headRefOid // "")[0:12])</code> | DRAFT / NOT READY — targeted Actions lookup deferred until Ready; exact PR/head/base evidence required before merge | true |"
                   elif $valid_runs == null then
-                    "| [#\($pr.number)](\($pr.url // "")) \($pr | clean_title) | <code>\($pr | clean_branch)</code> | <code>\(($pr.headRefOid // "")[0:12])</code> | UNKNOWN / ACTIONS API UNAVAILABLE | \($pr.isDraft // false) |"
+                    "| [#\($pr.number)](\($pr.url | clean_url)) \($pr | clean_title) | <code>\($pr | clean_branch)</code> | <code>\(($pr.headRefOid // "")[0:12])</code> | UNKNOWN / ACTIONS API UNAVAILABLE | \($pr.isDraft // false) |"
                   else
                     if ($matching | length) == 0 and ($pr.isDraft == true) then
-                        "| [#\($pr.number)](\($pr.url // "")) \($pr | clean_title) | <code>\($pr | clean_branch)</code> | <code>\(($pr.headRefOid // "")[0:12])</code> | DRAFT / NOT READY — targeted Actions lookup deferred until Ready; exact PR/head/base evidence required before merge | true |"
+                        "| [#\($pr.number)](\($pr.url | clean_url)) \($pr | clean_title) | <code>\($pr | clean_branch)</code> | <code>\(($pr.headRefOid // "")[0:12])</code> | DRAFT / NOT READY — targeted Actions lookup deferred until Ready; exact PR/head/base evidence required before merge | true |"
                       elif ($matching | length) == 0 then
-                        "| [#\($pr.number)](\($pr.url // "")) \($pr | clean_title) | <code>\($pr | clean_branch)</code> | <code>\(($pr.headRefOid // "")[0:12])</code> | NO ELIGIBLE EXACT PR/HEAD/BASE VALIDATION EVIDENCE IN AVAILABLE ACTIONS HISTORY | false |"
+                        "| [#\($pr.number)](\($pr.url | clean_url)) \($pr | clean_title) | <code>\($pr | clean_branch)</code> | <code>\(($pr.headRefOid // "")[0:12])</code> | NO ELIGIBLE EXACT PR/HEAD/BASE VALIDATION EVIDENCE IN AVAILABLE ACTIONS HISTORY | false |"
                       else
-                        "| [#\($pr.number)](\($pr.url // "")) \($pr | clean_title) | <code>\($pr | clean_branch)</code> | <code>\(($pr.headRefOid // "")[0:12])</code> | \($matching | map(((.workflowName // .name // "workflow") | clean_workflow_name) + ": " + run_status + " ([run](\(.url // "")))") | join("<br>")) | \($pr.isDraft // false) |"
+                        "| [#\($pr.number)](\($pr.url | clean_url)) \($pr | clean_title) | <code>\($pr | clean_branch)</code> | <code>\(($pr.headRefOid // "")[0:12])</code> | \($matching | map(((.workflowName // .name // "workflow") | clean_workflow_name) + ": " + run_status + " ([run](\(.url | clean_url)))") | join("<br>")) | \($pr.isDraft // false) |"
                       end
                   end
               ]
@@ -1600,6 +1602,14 @@ jobs:
           ]
           JSON
           output="$(bash "$renderer" "$tmp/prs.json" "$tmp/runs.json")"
+          # A control byte in an API URL must not be lost by Bash command substitution
+          # or suppress otherwise valid PR rows.
+          jq '.[0].url = ("https://example.test/" + "\\u0000" + "pr")' "$tmp/prs.json" > "$tmp/nul-prs.json"
+          bash "$renderer" "$tmp/nul-prs.json" "$tmp/runs.json" > "$tmp/nul-rendered.md"
+          grep -Fq '[#553]' "$tmp/nul-rendered.md"
+          if od -An -v -t x1 "$tmp/nul-rendered.md" | tr ' ' '\n' | grep -Fxq '00'; then
+            echo "renderer emitted a NUL byte in a PR URL" >&2; exit 1
+          fi
           mkdir -p "$tmp/failing-cat-bin"
           cat > "$tmp/failing-cat-bin/cat" <<'CAT'
           #!/usr/bin/env bash
