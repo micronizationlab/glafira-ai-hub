@@ -206,7 +206,7 @@ class GlafiraTaskStore(context: Context, private val ownerCoreId: String? = null
         db.execSQL(
             "UPDATE $TABLE_TASKS SET state = ?, updated_at = ?, last_error = COALESCE(last_error, ?) " +
                 "WHERE state NOT IN ('succeeded', 'failed', 'cancelled', ?)",
-            arrayOf(
+            arrayOf<Any?>(
                 GlafiraTaskState.WAITING_FOR_OWNER.databaseValue,
                 System.currentTimeMillis(),
                 "LEGACY_TASK_OWNER_REVIEW_REQUIRED",
