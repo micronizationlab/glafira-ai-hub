@@ -95,9 +95,11 @@ object TtsHelper {
     @Synchronized
     fun stop() {
         pendingText = null
+        val canceledCallbacks = (callbacks.values.toList() + listOfNotNull(pendingCallback)).distinct()
         pendingCallback = null
         callbacks.clear()
         tts?.stop()
+        canceledCallbacks.forEach { it.invoke() }
     }
 
     @Synchronized
