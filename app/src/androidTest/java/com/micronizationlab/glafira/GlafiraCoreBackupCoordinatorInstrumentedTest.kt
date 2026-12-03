@@ -488,16 +488,16 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
         expectedDevice: Long,
         expectedInode: Long
     ) {
+        val descriptorStat = Os.fstat(descriptor)
+        if (descriptorStat.st_dev != expectedDevice || descriptorStat.st_ino != expectedInode) {
+            throw IOException("Fsync descriptor does not refer to the originally validated directory inode.")
+        }
         val pathKey = Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS).fileKey()
             ?: throw IOException("Directory identity is unavailable while validating its fsync descriptor.")
         if (pathKey != expectedKey) throw IOException("Directory path identity changed while validating its fsync descriptor.")
         val pathStat = Os.lstat(path.toString())
-        val descriptorStat = Os.fstat(descriptor)
         if (pathStat.st_dev != descriptorStat.st_dev || pathStat.st_ino != descriptorStat.st_ino) {
             throw IOException("Directory path and fsync descriptor refer to different device/inode identities.")
-        }
-        if (descriptorStat.st_dev != expectedDevice || descriptorStat.st_ino != expectedInode) {
-            throw IOException("Fsync descriptor does not refer to the originally validated directory inode.")
         }
     }
 
@@ -672,12 +672,12 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                     markerName,
                     setOf<OpenOption>(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)
                 )
-                val fileChannel = channel as? FileChannel
-                    ?: throw IOException("Secure owner-marker channel does not support durable file sync.")
-                fileChannel.use {
+                channel.use { openedChannel ->
+                    val fileChannel = openedChannel as? FileChannel
+                        ?: throw IOException("Secure owner-marker channel does not support durable file sync.")
                     val bytes = ByteBuffer.wrap(runId.toByteArray(Charsets.UTF_8))
-                    while (bytes.hasRemaining()) it.write(bytes)
-                    it.force(true)
+                    while (bytes.hasRemaining()) fileChannel.write(bytes)
+                    fileChannel.force(true)
                 }
             }
         }
@@ -966,12 +966,12 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                     cleanupPlanTempName,
                                     setOf<OpenOption>(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)
                                 )
-                                val planFileChannel = planChannel as? FileChannel
-                                    ?: throw IOException("Rollback cleanup manifest channel does not support durable sync.")
-                                planFileChannel.use {
+                                planChannel.use { openedChannel ->
+                                    val planFileChannel = openedChannel as? FileChannel
+                                        ?: throw IOException("Rollback cleanup manifest channel does not support durable sync.")
                                     val bytes = ByteBuffer.wrap(planContents.toByteArray(Charsets.UTF_8))
-                                    while (bytes.hasRemaining()) it.write(bytes)
-                                    it.force(true)
+                                    while (bytes.hasRemaining()) planFileChannel.write(bytes)
+                                    planFileChannel.force(true)
                                 }
                                 journalDirectory.move(cleanupPlanTempName, journalDirectory, cleanupPlanName)
                                 Os.fsync(journalDirectoryFd)
@@ -990,9 +990,12 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                                 val planChannel = journalDirectory.newByteChannel(
                                     cleanupPlanName, setOf<OpenOption>(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
                                 )
-                                val planSize = planChannel.size()
-                                val planLines = Channels.newInputStream(planChannel)
-                                    .bufferedReader(Charsets.UTF_8).use { it.readLines() }
+                                val (planSize, planLines) = planChannel.use { openedChannel ->
+                                    val size = openedChannel.size()
+                                    val lines = Channels.newInputStream(openedChannel)
+                                        .bufferedReader(Charsets.UTF_8).use { it.readLines() }
+                                    size to lines
+                                }
                                 val planContents = planLines.joinToString(separator = "\n", postfix = "\n")
                                 check(planContents.toByteArray(Charsets.UTF_8).size.toLong() == planSize) {
                                     "Rollback cleanup manifest does not use canonical newline termination."
@@ -1137,7 +1140,14 @@ class GlafiraCoreBackupCoordinatorInstrumentedTest {
                             // Re-enumerate through the still-open secure handle before the
                             // key can be deleted; directory identity alone does not prove
                             // that no late journal entry appeared after the initial drain.
-                            val remainingNames = journalDirectory.toList().map { it.fileName.toString() }
+                            val remainingNames = noBackup.newDirectoryStream(journalName, LinkOption.NOFOLLOW_LINKS).use { rescannedJournal ->
+                                val rescannedKey = rescannedJournal.getFileAttributeView(BasicFileAttributeView::class.java)
+                                    ?.readAttributes()?.fileKey() ?: throw IOException("Rollback journal identity is unavailable during the pre-key rescan.")
+                                check(rescannedKey == journalKey) {
+                                    "Rollback journal was replaced before the pre-key rescan."
+                                }
+                                rescannedJournal.toList().map { it.fileName.toString() }
+                            }
                             val expectedRemainingNames = if (expectedJournalOwnerKey == null) {
                                 setOf("cleanup-plan")
                             } else {
