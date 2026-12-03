@@ -12,7 +12,7 @@ class VoiceAssistantTest {
     private class FakeVoicePlugin(
         override val descriptor: VoicePluginDescriptor,
         private val state: VoicePluginAvailability = VoicePluginAvailability.AVAILABLE
-    ) : VoicePlugin {
+    ) : VoiceAssistantProvider {
         var calls = 0
         override fun availability() = state
         override fun transcribe(audio: ByteArray, mimeType: String): String {
