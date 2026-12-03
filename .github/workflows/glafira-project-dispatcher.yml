@@ -1668,6 +1668,28 @@ jobs:
           [[ ! -s "$tmp/renderer-shortened-read.out" ]]
           grep -Fq "rendered PR rows were shortened during staging" "$tmp/renderer-shortened-read.err"
           echo "renderer rejects shortened rendered Markdown before stdout: PASS"
+          mkdir -p "$tmp/failing-final-read-cat-bin"
+          cat > "$tmp/failing-final-read-cat-bin/cat" <<'CAT_FINAL_READ'
+          #!/usr/bin/env bash
+          for argument in "$@"; do
+            case "$argument" in
+              *dispatcher-rendered-readback.*)
+                /usr/bin/head -c 1 "$argument"
+                exit 23
+                ;;
+            esac
+          done
+          exec /bin/cat "$@"
+          CAT_FINAL_READ
+          chmod +x "$tmp/failing-final-read-cat-bin/cat"
+          if PATH="$tmp/failing-final-read-cat-bin:$PATH" bash "$renderer" "$tmp/prs.json" "$tmp/runs.json" >"$tmp/renderer-final-read.out" 2>"$tmp/renderer-final-read.err"; then
+            echo "renderer published output after a failed final read" >&2; exit 1
+          else
+            [[ "$?" -eq 2 ]]
+          fi
+          [[ ! -s "$tmp/renderer-final-read.out" ]]
+          grep -Fq "rendered PR rows could not be read completely; refusing partial output" "$tmp/renderer-final-read.err"
+          echo "renderer buffers and rejects a failed final read before stdout: PASS"
           mkdir -p "$tmp/failing-render-jq"
           cat > "$tmp/failing-render-jq/jq" <<'JQ'
           #!/usr/bin/env bash
@@ -3630,6 +3652,34 @@ jobs:
           fi
           [[ ! -s "$tmp/partial-copy-summary.md" ]]
           echo "dispatcher row-copy failure publishes no partial report: PASS"
+
+          # A failed expected-byte-count read must still remove its allocated file.
+          mkdir -p "$tmp/failing-expected-byte-cat-bin"
+          cat > "$tmp/failing-expected-byte-cat-bin/cat" <<'CAT_EXPECTED_BYTES'
+          #!/usr/bin/env bash
+          for argument in "$@"; do
+            case "$argument" in
+              *stable-report-expected-bytes.*)
+                printf '%s\\n' "$argument" > "$EXPECTED_BYTES_PATH_FILE"
+                printf '1'
+                exit 23
+                ;;
+            esac
+          done
+          exec /bin/cat "$@"
+          CAT_EXPECTED_BYTES
+          chmod +x "$tmp/failing-expected-byte-cat-bin/cat"
+          : > "$tmp/expected-byte-failure-summary.md"
+          : > "$tmp/expected-byte-path.txt"
+          if EXPECTED_BYTES_PATH_FILE="$tmp/expected-byte-path.txt" PATH="$tmp/failing-expected-byte-cat-bin:$PATH" RUNNER_TEMP="$RUNNER_TEMP" bash "$RUNNER_TEMP/render-stable-report.sh" "$tmp/stacked-only.json" "$tmp/no-runs.json" "$tmp/expected-byte-failure-summary.md"; then
+            echo "stable renderer accepted a failed expected-byte-count read" >&2; exit 1
+          else
+            [[ "$?" -ne 0 ]]
+          fi
+          expected_bytes_path="$(cat "$tmp/expected-byte-path.txt")"
+          [[ -n "$expected_bytes_path" && ! -e "$expected_bytes_path" ]]
+          [[ ! -s "$tmp/expected-byte-failure-summary.md" ]]
+          echo "stable renderer removes expected-byte temp file after a failed read: PASS"
 
           # The exact initial-inventory count helper must report UNKNOWN on a malformed snapshot.
           printf '{' > "$tmp/initial-malformed.json"
