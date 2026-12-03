@@ -4065,7 +4065,7 @@ jobs:
             if [[ "$failure_hook" == "ERR_TRAP" ]]; then
               if ! grep -Fxq "Dispatcher fixture failed (exit 37): bash -c 'exit 37'" "$failure_log"; then tail -n 20 "$failure_log" >&2 || true; exit 1; fi
             else
-              if ! grep -Fxq "Probe injected top-level failure (exit 37)" "$failure_log"; then tail -n 20 "$failure_log" >&2 || true; exit 1; fi
+              if ! grep -Fxq "Probe injected top-level failure (exit 37) returned exit 37" "$failure_log"; then tail -n 20 "$failure_log" >&2 || true; exit 1; fi
             fi
           done
       - name: Build cross-workstream status report
