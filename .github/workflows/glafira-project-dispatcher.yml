@@ -100,7 +100,7 @@ jobs:
             echo "cannot allocate verified rendered rows file" >&2
             exit 2
           }
-          trap 'rm -f -- "$prs_rows_file" "$prs_rows_copy_file" "$rendered_rows_file" "$processed_rows_file" "$rendered_bytes_file" "$rendered_readback_file"' EXIT
+          trap 'rm -f -- "$prs_rows_file" "$prs_rows_copy_file" "$rendered_rows_file" "$processed_rows_file" "$rendered_bytes_file" "$rendered_readback_file" 2>/dev/null || true' EXIT
           if ! jq -c '.[]' <<< "$prs" > "$prs_rows_file"; then
             echo "pull request inventory iterator failed; refusing partial rendering" >&2
             exit 2
@@ -399,7 +399,7 @@ jobs:
             write_error "Staged step summary byte count could not be read."
             exit 1
           }
-          if [[ ! "$summary_candidate_bytes" =~ ^[0-9]+$ ]] || (( summary_candidate_bytes - summary_bytes_before != report_bytes )); then
+          if [[ ! "$summary_candidate_bytes" =~ ^[0-9]+$ ]] || (( summary_candidate_bytes - summary_bytes_before != expected_report_bytes )); then
             write_error "Staged step summary was shortened; original summary remains intact."
             exit 1
           fi
@@ -3620,10 +3620,13 @@ jobs:
             fi
           }
 
+          # Keep fixture logs in one private directory and remove them on every exit.
+          failure_logs_dir="$(mktemp -d "$RUNNER_TEMP/dispatcher-failure-logs.XXXXXX")" || { echo "cannot create private fixture log directory" >&2; exit 1; }
+          trap 'rm -rf -- "$failure_logs_dir" 2>/dev/null || true' EXIT
           # Exercise both fixture-level injected failure paths and require the
           # exact child exit status plus its matching diagnostic from each one.
           for failure_flag in GLAFIRA_FIXTURE_FORCE_ERR_TRAP GLAFIRA_FIXTURE_FORCE_PROBE_FAILURE; do
-            failure_log="$RUNNER_TEMP/${failure_flag}.log"
+            failure_log="$failure_logs_dir/${failure_flag}.log"
             failure_status=0
             if env "${failure_flag}=1" bash "$RUNNER_TEMP/test-renderer.sh" >"$failure_log" 2>&1; then
               echo "Dispatcher fixture unexpectedly accepted ${failure_flag}." >&2
