@@ -3175,7 +3175,7 @@ jobs:
           else
             [[ "$?" -eq 1 ]]
           fi
-          grep -Fq "destination already exists" "$tmp/fifo-destination.err"
+          grep -Fq "cannot create second PR snapshot: latest destination must be a regular file path" "$tmp/fifo-destination.err"
           [[ ! -s "$tmp/fifo-destination-fetch.log" ]]
           [[ -p "$tmp/latest-fifo" ]]
 
