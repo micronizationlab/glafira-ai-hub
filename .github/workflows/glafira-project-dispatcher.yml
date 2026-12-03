@@ -520,8 +520,8 @@ jobs:
             ' >/dev/null 2>"$validation_stderr"
           }
           valid_graphql_incomplete_page() {
-            if ! : > "$validation_stderr"; then
-              echo "cannot initialize incomplete-page validation diagnostic file" >&2
+            if ! : >> "$validation_stderr"; then
+              echo "cannot append incomplete-page validation diagnostic file" >&2
               return 2
             fi
             jq -s -e '
@@ -547,7 +547,7 @@ jobs:
                 [.[0].data.repository.pullRequests.nodes[].number] as $numbers
                 | ($numbers | length) == ($numbers | unique | length)
               )
-            ' >/dev/null 2>"$validation_stderr"
+            ' >/dev/null 2>>"$validation_stderr"
           }
           graphql_status=0
           pages="$(gh_api_with_rate_limit_retry "$graphql_stderr" --graphql graphql -f query="$query")" || graphql_status=$?
