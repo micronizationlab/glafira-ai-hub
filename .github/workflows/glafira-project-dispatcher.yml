@@ -779,6 +779,30 @@ jobs:
           grep -Fq "glafira-open-prs-graphql-validation-error.log" "$tmp/cleanup-rm-calls.log"
           grep -Fq "glafira-open-prs-graphql-aggregation-error.log" "$tmp/cleanup-rm-calls.log"
 
+          # The exit trap must already own the first allocation if the second mktemp fails.
+          cat > "$tmp/cleanup-bin/mktemp" <<'MKTEMP_SECOND_FAILURE'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          count=0
+          [[ ! -f "$MKTEMP_CALL_LOG" ]] || count="$(cat "$MKTEMP_CALL_LOG")"
+          count=$((count + 1))
+          printf '%s' "$count" > "$MKTEMP_CALL_LOG"
+          if [[ "$count" -eq 2 ]]; then exit 73; fi
+          exec /usr/bin/mktemp "$@"
+          MKTEMP_SECOND_FAILURE
+          chmod +x "$tmp/cleanup-bin/mktemp"
+          : > "$tmp/cleanup-rm-second-allocation.log"
+          : > "$tmp/mktemp-second-allocation-count"
+          set +e
+          RUNNER_TEMP="$tmp/cleanup-runner-temp" MKTEMP_CALL_LOG="$tmp/mktemp-second-allocation-count" RM_CALL_LOG="$tmp/cleanup-rm-second-allocation.log" GLAFIRA_GH_BIN="$tmp/fake-bin/gh" PATH="$tmp/cleanup-bin:$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/cleanup-second-allocation.out" 2>"$tmp/cleanup-second-allocation.err"
+          second_allocation_status=$?
+          set -e
+          [[ "$second_allocation_status" -ne 0 ]]
+          [[ "$(cat "$tmp/mktemp-second-allocation-count")" -eq 2 ]]
+          grep -Fq "glafira-open-prs-pages." "$tmp/cleanup-rm-second-allocation.log"
+          [[ "$(wc -l < "$tmp/cleanup-rm-second-allocation.log")" -eq 4 ]]
+          echo "Dispatcher installs cleanup trap before the second temporary allocation: PASS"
+
           # Empty, partial, and GraphQL-error responses must never become a confirmed empty inventory.
           cat > "$tmp/fake-bin/gh" <<'GH'
           #!/usr/bin/env bash
