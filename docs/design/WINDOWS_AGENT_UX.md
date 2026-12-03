@@ -57,6 +57,8 @@ Each Agent row displays:
 
 Actions: **Открыть**, **Приостановить / Возобновить** where supported, **Отозвать доступ**, **Диагностика**.
 
+All owner-visible labels and explanatory messages use Russian as the source locale. English identifiers in this specification (for example, `INVITATION_EXPIRED`) are protocol/state names, not literal UI copy; implementations localize them to Russian.
+
 Do not expose secrets, private keys, bearer credentials, raw task payloads or sensitive file paths.
 
 ### 4.2 Enrollment and owner consent
@@ -97,6 +99,11 @@ Distinguish these states:
 - CORE_RESULT_COMMITTED (only when the owning Core confirms)
 - FAILED
 - OUTCOME_UNKNOWN
+- CANCEL_REQUESTED (owner cancellation requested; awaiting handler/Hub acknowledgement)
+- CANCELLED_CONFIRMED (authoritative cancellation acknowledgement received)
+- CANCEL_OUTCOME_UNKNOWN (request may have reached the Agent/Hub but acknowledgement is missing)
+
+For handlers that support cancellation, keep the task active while `CANCEL_REQUESTED` is pending. Show `CANCELLED_CONFIRMED` only after an authoritative acknowledgement; on lost acknowledgement show `CANCEL_OUTCOME_UNKNOWN` and reconcile without blind replay. Unsupported handlers must not expose a cancel action.
 
 Do not show a task as completed merely because the Agent finished local execution. A network loss while running produces an unknown/reconciliation state, not automatic replay.
 
@@ -150,7 +157,7 @@ Every enrollment attempt is bound to one invitation nonce, one authenticated Age
 | Trusted descriptor unavailable | No trusted Hub enrollment descriptor or trust source can be verified | Restore the trusted descriptor/trust source; do not approve an endpoint manually | Show `TRUST_SOURCE_UNAVAILABLE` and `ENROLLMENT_BLOCKED`; hide/disable approval | Retry only after the trusted descriptor is restored; never fall back to an arbitrary LAN endpoint | Owner consent cannot authorize an unverified endpoint and is not requested or consumed |
 
 Additional rules:
-- A repeated request is idempotent only when the authenticated Agent identity, invitation nonce and request identity all match the still-live attempt. Any mismatch is a replay rejection, not a second enrollment.
+- A repeated request is idempotent only when the authenticated Agent identity, invitation nonce and request identity all match the still-live attempt. Concurrent sessions retrying one logical approval must reuse the same request identity; a different request identity is a distinct request and is rejected as replay/conflict, not treated as an identical duplicate.
 - Concurrent approvals for the same invitation are serialized by the owning authority: identical payloads converge on one result; conflicting payloads are rejected and require the owner to inspect the committed device record before any fresh invitation.
 - The Hub shows success only after authoritative enrollment acknowledgement. A lost acknowledgement is `OUTCOME_UNKNOWN`; reconcile the same attempt before retrying, and never silently create a second worker.
 - Expiry, denial, lockout, replay rejection and revocation are distinct terminal states. They must not collapse into a generic red error or a green connected state.
@@ -164,7 +171,7 @@ Additional rules:
 | Enrollment pending | Signed invitation/proof awaits approval | Review identity/scopes or cancel |
 | Owner consent denied | Owner explicitly rejects the displayed identity/scopes | No grant; issue a new invitation only after a new owner decision |
 | Invitation expired | Invitation TTL elapsed before authenticated proof | Start a new invitation with a fresh nonce |
-| Proof rejected / locked | Pairing code or fingerprint does not match; attempt limit may lock the invitation | Do not retry the same code; owner must issue a fresh invitation |
+| Proof rejected / locked | Pairing code or fingerprint does not match; attempt limit may lock the invitation | Before lockout, allow another owner-mediated attempt only while attempts remain; after lockout, issue a fresh invitation |
 | Replay rejected | Invitation nonce or proof is reused by a different identity or terminal attempt | No worker/lease is created; investigate or start a new owner-approved enrollment |
 | Already enrolled | Same authenticated Agent repeats an idempotent request | Open the existing device record; never create a duplicate worker |
 | Approval conflict rejected | Concurrent owner sessions submit different identity/scope payloads for one invitation | Inspect the one committed result; do not create another grant or worker |
