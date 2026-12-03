@@ -23,6 +23,7 @@
 | Android tests | AndroidX Test Ext JUnit | 1.2.1 | PENDING | Verify license and transitive dependencies. |
 | Android tests | UI Automator | 2.3.0 | PENDING | Verify license and transitive dependencies. |
 | Desktop Bridge / `desktop-bridge/build.gradle.kts` | Gson | 2.11.0 | PENDING | Verify license and transitive dependencies. |
+| Desktop Bridge / `desktop-bridge/build.gradle.kts` | org.json:json | 20240303 | PENDING | Production implementation dependency; verify license and transitive dependencies. |
 | Windows Hub / `GLAFIRA.Desktop.Hub.Core.csproj` | Microsoft.Data.Sqlite | 8.0.12 | PENDING | Resolve NuGet graph, bundled SQLite/native components. |
 | Windows Hub / Core csproj | System.Security.Cryptography.ProtectedData | 8.0.0 | PENDING | Verify license and platform-specific behavior. |
 | Windows tests / Hub + Agent test csproj | Microsoft.NET.Test.Sdk | 17.12.0 | PENDING | Test-only scope, license and transitive graph. |
