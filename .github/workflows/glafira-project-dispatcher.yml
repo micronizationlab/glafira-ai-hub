@@ -1277,11 +1277,29 @@ jobs:
           fi
           count="$(jq 'length' "$prs_file")"
           if [[ "$count" -eq 0 ]]; then
-            {
+            report_staging="$(mktemp "$RUNNER_TEMP/stable-report-empty.XXXXXX")" || {
+              echo "ERROR: cannot allocate empty Dispatcher report staging file." >> "$summary_file"
+              exit 1
+            }
+            if ! {
               echo "# GLAFIRA Project Dispatcher"
               echo ""
               echo "No open pull requests (confirmed by two identical complete snapshots)."
-            } >> "$summary_file"
+              if [[ -n "$prefix_file" && -s "$prefix_file" ]]; then
+                echo ""
+                echo "Reconciliation evidence:"
+                cat "$prefix_file"
+              fi
+            } > "$report_staging"; then
+              rm -f -- "$report_staging"
+              echo "ERROR: empty Dispatcher report could not be rendered completely." >> "$summary_file"
+              exit 1
+            fi
+            if ! mv -f -- "$report_staging" "$summary_file"; then
+              rm -f -- "$report_staging"
+              echo "ERROR: empty Dispatcher report could not be published atomically." >> "$summary_file"
+              exit 1
+            fi
             exit 0
           fi
           rows_file="$RUNNER_TEMP/stable-report-rows.md"
@@ -3523,8 +3541,11 @@ jobs:
           jq -e 'length == 5001 and .[-1].number == 5001' "$tmp/empty-pr.latest.json" >/dev/null
           : > "$tmp/empty-report.md"
           printf '[]\n' > "$tmp/no-runs.json"
-          RUNNER_TEMP="$RUNNER_TEMP" bash "$RUNNER_TEMP/render-stable-report.sh" "$tmp/empty-empty.latest.json" "$tmp/no-runs.json" "$tmp/empty-report.md"
+          printf 'Two identical snapshots confirmed zero active PRs.\n' > "$tmp/empty-reconciliation-notes.md"
+          RUNNER_TEMP="$RUNNER_TEMP" bash "$RUNNER_TEMP/render-stable-report.sh" "$tmp/empty-empty.latest.json" "$tmp/no-runs.json" "$tmp/empty-report.md" "$tmp/empty-reconciliation-notes.md"
           grep -Fq 'No open pull requests (confirmed by two identical complete snapshots).' "$tmp/empty-report.md"
+          grep -Fq 'Reconciliation evidence:' "$tmp/empty-report.md"
+          grep -Fq 'Two identical snapshots confirmed zero active PRs.' "$tmp/empty-report.md"
           jq 'map(select(.number == 5001)) + [{number:5002,title:"second opened PR",headRefName:"feature/5002",headRefOid:"head-c",baseRefName:"main",baseRefOid:"base-c",isDraft:false,url:"https://example.test/5002",statusCheckRollup:[]}]' "$tmp/empty-pr.latest.json" > "$tmp/small-open-prs.json"
           jq -n '[
             {headSha:"head-b",workflowName:"GLAFIRA CI",status:"completed",conclusion:"success",createdAt:"2026-11-27T00:00:00Z",url:"https://example.test/run/5001",pullRequests:[{number:5001,base:{sha:"base"}}]},
