@@ -1005,7 +1005,7 @@ jobs:
               if ! jq -s -e --argjson number "$number" --arg head "$head_sha" --arg base "$base_sha" '
                 any(.[]; .headSha == $head and any(.pullRequests[]?; .number == $number and .base.sha == $base))
               ' "$tmp" >/dev/null; then
-: # No eligible exact run is available for this PR identity in the searched history.
+                : # No eligible exact run is available for this PR identity in the searched history.
               fi
             done < <(jq -c '.prs[]' <<< "$head_group")
           done < "$missing_groups"
