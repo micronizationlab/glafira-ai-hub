@@ -444,11 +444,11 @@ jobs:
           projection_stdout=""
           projection_stderr=""
           trap 'rm -f -- "$graphql_stderr" "$rest_stderr" "$validation_stderr" "$projection_stdout" "$projection_stderr"' EXIT
-          if ! graphql_stderr="$(mktemp)"; then echo "ERROR: cannot allocate GraphQL diagnostic file." >&2; exit 2; fi
-          if ! rest_stderr="$(mktemp)"; then echo "ERROR: cannot allocate REST diagnostic file." >&2; exit 2; fi
-          if ! validation_stderr="$(mktemp)"; then echo "ERROR: cannot allocate validation diagnostic file." >&2; exit 2; fi
-          if ! projection_stdout="$(mktemp)"; then echo "ERROR: cannot allocate GraphQL projection output file." >&2; exit 2; fi
-          if ! projection_stderr="$(mktemp)"; then echo "ERROR: cannot allocate GraphQL projection diagnostic file." >&2; exit 2; fi
+          if ! graphql_stderr="$(mktemp 2>/dev/null)"; then echo "ERROR: cannot allocate GraphQL diagnostic file." >&2; exit 2; fi
+          if ! rest_stderr="$(mktemp 2>/dev/null)"; then echo "ERROR: cannot allocate REST diagnostic file." >&2; exit 2; fi
+          if ! validation_stderr="$(mktemp 2>/dev/null)"; then echo "ERROR: cannot allocate validation diagnostic file." >&2; exit 2; fi
+          if ! projection_stdout="$(mktemp 2>/dev/null)"; then echo "ERROR: cannot allocate GraphQL projection output file." >&2; exit 2; fi
+          if ! projection_stderr="$(mktemp 2>/dev/null)"; then echo "ERROR: cannot allocate GraphQL projection diagnostic file." >&2; exit 2; fi
           gh_api_with_rate_limit_retry() {
             local error_file="$1"
             shift
@@ -2347,7 +2347,7 @@ jobs:
           fi
           [[ ! -s "$tmp/unreadable-transport.stdout" ]]
           [[ ! -s "$tmp/unreadable-transport.calls" ]]
-          grep -Fq "mktemp" "$tmp/unreadable-transport.err"
+          grep -Fxq "ERROR: cannot allocate GraphQL diagnostic file." "$tmp/unreadable-transport.err"
 
           # Failure to allocate the validation diagnostic file also prevents requests.
           mkdir -p "$tmp/unreadable-validation-tmpdir" "$tmp/failing-mktemp-bin"
@@ -2380,7 +2380,10 @@ jobs:
           done < "$tmp/validation-mktemp-allocated.paths"
           [[ ! -s "$tmp/validation-mktemp-gh.calls" ]]
           [[ ! -s "$tmp/unreadable-validation.stdout" ]]
-          grep -Fq "validation diagnostic file allocation failed" "$tmp/unreadable-validation.err"
+          grep -Fxq "ERROR: cannot allocate validation diagnostic file." "$tmp/unreadable-validation.err"
+          if grep -Fq "validation diagnostic file allocation failed" "$tmp/unreadable-validation.err"; then
+            echo "raw mktemp shim diagnostic escaped the helper contract" >&2; exit 1
+          fi
 
           # Malformed REST JSON must use the inventory error contract, not leak jq stderr.
           mkdir -p "$tmp/malformed-rest-bin"
