@@ -1704,8 +1704,8 @@ jobs:
           grep -q 'GLAFIRA Java Format Check: COMPLETED/success' <<< "$row562"
           grep -q 'Security Scan: COMPLETED/success' <<< "$row562"
           if grep -q 'metadata-skipped' <<< "$row562"; then echo "metadata-skipped leaked into the rendered row" >&2; exit 1; fi
-          grep -q 'NO EXACT PR/HEAD/BASE CI EVIDENCE — NO EXACT PR/HEAD/BASE MATCH IN AVAILABLE ACTIONS HISTORY' <<< "$(grep -F '| [#563]' <<< "$output")"
-          grep -q 'NO EXACT PR/HEAD/BASE CI EVIDENCE — NO EXACT PR/HEAD/BASE MATCH IN AVAILABLE ACTIONS HISTORY' <<< "$(grep -F '| [#564]' <<< "$output")"
+          grep -q 'NO ELIGIBLE EXACT PR/HEAD/BASE VALIDATION EVIDENCE IN AVAILABLE ACTIONS HISTORY' <<< "$(grep -F '| [#563]' <<< "$output")"
+          grep -q 'NO ELIGIBLE EXACT PR/HEAD/BASE VALIDATION EVIDENCE IN AVAILABLE ACTIONS HISTORY' <<< "$(grep -F '| [#564]' <<< "$output")"
           jq -n '[{number:572,title:"malformed draft string",headRefName:"feature/draft-string",headRefOid:"draft-string-head",baseRefName:"main",baseRefOid:"draft-string-base",isDraft:"false",url:"https://example.test/572"}]' > "$tmp/string-draft.json"
            if bash "$renderer" "$tmp/string-draft.json" "$tmp/no-runs.json"; then
              echo "renderer accepted non-Boolean isDraft" >&2; exit 1
@@ -3174,7 +3174,7 @@ jobs:
           [[ "$(cat "$tmp/report-stale-scan-count")" -eq 4 ]]
           grep -Fq "PR inventory changed during reconciliation; rendering the latest stable snapshot" "$tmp/report-stale-snapshot.md"
           grep -Fq "new-head-000" "$tmp/report-stale-snapshot.md"
-          grep -Fq "NO EXACT PR/HEAD/BASE CI EVIDENCE — NO EXACT PR/HEAD/BASE MATCH IN AVAILABLE ACTIONS HISTORY" "$tmp/report-stale-snapshot.md"
+          grep -Fq "NO ELIGIBLE EXACT PR/HEAD/BASE VALIDATION EVIDENCE IN AVAILABLE ACTIONS HISTORY" "$tmp/report-stale-snapshot.md"
           grep -Fq "one or more open PRs lack exact PR/head/base validation evidence" "$tmp/report-stale-snapshot.md"
           if grep -Fq "old-head-success" "$tmp/report-stale-snapshot.md"; then
             echo "stale Actions success was published after PR identity changed" >&2; exit 1
@@ -3483,7 +3483,7 @@ jobs:
            jq -n '[{number:5552,title:"metadata-only evidence",headRefName:"feature/metadata-only",headRefOid:"metadata-only-head",baseRefName:"main",baseRefOid:"metadata-only-base",isDraft:false,url:"https://example.test/5552"}]' > "$tmp/metadata-only-pr.json"
            jq -n '[{headSha:"metadata-only-head",workflowName:"GLAFIRA Java Format Check",displayTitle:"METADATA_ONLY - PR metadata edit",status:"completed",conclusion:"success",createdAt:"2026-11-30T00:00:00Z",url:"https://example.test/run/metadata-only",pullRequests:[{number:5552,base:{sha:"metadata-only-base"}}]}]' > "$tmp/metadata-only-runs.json"
            metadata_only_render="$(bash "$renderer" "$tmp/metadata-only-pr.json" "$tmp/metadata-only-runs.json")"
-           grep -Fq 'NO EXACT PR/HEAD/BASE CI EVIDENCE — NO EXACT PR/HEAD/BASE MATCH IN AVAILABLE ACTIONS HISTORY' <<< "$metadata_only_render"
+           grep -Fq 'NO ELIGIBLE EXACT PR/HEAD/BASE VALIDATION EVIDENCE IN AVAILABLE ACTIONS HISTORY' <<< "$metadata_only_render"
            : > "$tmp/metadata-only-summary.md"
            if RUNNER_TEMP="$RUNNER_TEMP" bash "$RUNNER_TEMP/render-stable-report.sh" "$tmp/metadata-only-pr.json" "$tmp/metadata-only-runs.json" "$tmp/metadata-only-summary.md"; then
              echo "metadata-only Java format run incorrectly satisfied the gate" >&2; exit 1
@@ -3540,7 +3540,7 @@ jobs:
           jq -n '[{number:5004,title:"workflow identity gate",headRefName:"feature/identity",headRefOid:"identity-head",baseRefName:"main",baseRefOid:"identity-base",isDraft:false,url:"https://example.test/5004",statusCheckRollup:[]}]' > "$tmp/workflow-identity-pr.json"
           jq -n '[{headSha:"identity-head",workflowName:"Renamed workflow",workflowPath:".github/workflows/glafira-project-dispatcher.yml@refs/heads/main",displayTitle:"VALIDATION - Java format",status:"completed",conclusion:"success",createdAt:"2026-11-30T00:00:00Z",url:"https://example.test/run/renamed-dispatcher",pullRequests:[{number:5004,base:{sha:"identity-base"}}]}]' > "$tmp/workflow-identity-runs.json"
           workflow_identity_render="$(bash "$renderer" "$tmp/workflow-identity-pr.json" "$tmp/workflow-identity-runs.json")"
-          grep -Fq 'NO EXACT PR/HEAD/BASE CI EVIDENCE — NO EXACT PR/HEAD/BASE MATCH IN AVAILABLE ACTIONS HISTORY' <<< "$workflow_identity_render"
+          grep -Fq 'NO ELIGIBLE EXACT PR/HEAD/BASE VALIDATION EVIDENCE IN AVAILABLE ACTIONS HISTORY' <<< "$workflow_identity_render"
           echo "dispatcher production report: []→[] confirmed empty; []→[PR]→[PR] includes exact matching Actions status; renamed workflow identity excluded: PASS"
 
           # The original snapshot remains byte-for-byte unchanged even after a valid delta.
