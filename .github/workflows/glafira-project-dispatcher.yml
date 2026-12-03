@@ -137,6 +137,11 @@ jobs:
 
           if gh api graphql --paginate -f query="$query" >"$pages_file" 2>"$graphql_error"; then
             if jq -s -e '
+              def no_duplicates:
+                reduce .[] as $item ({seen: {}, duplicate: false};
+                  ($item | tostring) as $key |
+                  if .seen[$key] == true then .duplicate = true else .seen[$key] = true end
+                ) | .duplicate == false;
               length > 0
               and all(.[];
                 (.errors // []) == []
@@ -189,13 +194,11 @@ jobs:
                 and (.data.repository.pullRequests.nodes | length) > 0
               )
               and (
-                ([.[].data.repository.pullRequests.pageInfo | select(.hasNextPage == true) | .endCursor] | length) ==
-                ([.[].data.repository.pullRequests.pageInfo | select(.hasNextPage == true) | .endCursor] | unique | length)
+                ([.[].data.repository.pullRequests.pageInfo | select(.hasNextPage == true) | .endCursor] | no_duplicates)
               )
               and .[-1].data.repository.pullRequests.pageInfo.hasNextPage == false
               and (
-                ([.[].data.repository.pullRequests.nodes[].number] | length) ==
-                ([.[].data.repository.pullRequests.nodes[].number] | unique | length)
+                ([.[].data.repository.pullRequests.nodes[].number] | no_duplicates)
               )
             ' "$pages_file" >/dev/null 2>"$validation_error"; then
               if jq -s '[
@@ -273,14 +276,19 @@ jobs:
           # Keep inventories in files: a full JSON snapshot must never be passed in argv.
           set +e
           comparison_result="$(jq -r -s --slurpfile latest "$latest_file" '
+            def no_duplicates:
+              reduce .[] as $item ({seen: {}, duplicate: false};
+                ($item | tostring) as $key |
+                if .seen[$key] == true then .duplicate = true else .seen[$key] = true end
+              ) | .duplicate == false;
             if length != 1 or (.[0] | type) != "array" or ($latest | length) != 1 or ($latest[0] | type) != "array" then
               error("each PR inventory must contain exactly one JSON array")
             else
               .[0] as $previous
               | $latest[0] as $current
               | if (
-                  ([$previous[].number] | unique | length) != ($previous | length)
-                  or ([$current[].number] | unique | length) != ($current | length)
+                  ([$previous[].number] | no_duplicates | not)
+                  or ([$current[].number] | no_duplicates | not)
                   or any($previous[]; (.number | type) != "number" or .number < 1 or .number != (.number | floor) or (.headRefOid | type) != "string" or .headRefOid == "" or (.baseRefOid | type) != "string" or .baseRefOid == "")
                   or any($current[]; (.number | type) != "number" or .number < 1 or .number != (.number | floor) or (.headRefOid | type) != "string" or .headRefOid == "" or (.baseRefOid | type) != "string" or .baseRefOid == "")
                 ) then
@@ -809,7 +817,11 @@ jobs:
           {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"cursor-duplicate"},"nodes":[{"number":16,"state":"OPEN","headRefOid":"h16a","baseRefOid":"b16","headRef":{"target":{"oid":"h16a","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}}]}}}}
           {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":16,"state":"OPEN","headRefOid":"h16b","baseRefOid":"b16","headRef":{"target":{"oid":"h16b","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}}]}}}}
           JSON
-          for invalid_graphql in empty missing-page-info partial-error repeated-cursor invalid-cursor mismatched-head-oid invalid-state missing-head-identity missing-base-identity empty-intermediate-page truncated-nonfinal duplicate-pr-number; do
+          cat > "$tmp/graphql-pages-after-terminal.jsonl" <<'JSON'
+          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":17,"state":"OPEN","headRefOid":"h17","baseRefOid":"b17","headRef":{"target":{"oid":"h17","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}}]}}}}
+          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":18,"state":"OPEN","headRefOid":"h18","baseRefOid":"b18","headRef":{"target":{"oid":"h18","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}}]}}}}
+          JSON
+          for invalid_graphql in pages-after-terminal empty missing-page-info partial-error repeated-cursor invalid-cursor mismatched-head-oid invalid-state missing-head-identity missing-base-identity empty-intermediate-page truncated-nonfinal duplicate-pr-number; do
             if output="$(GRAPHQL_FIXTURE="$tmp/graphql-$invalid_graphql.jsonl" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub 2>"$tmp/graphql-$invalid_graphql.err")"; then
               echo "invalid GraphQL response '$invalid_graphql' was incorrectly accepted" >&2; exit 1
             else
