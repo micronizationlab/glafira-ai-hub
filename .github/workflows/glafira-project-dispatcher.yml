@@ -574,17 +574,99 @@ jobs:
           if [[ "$1" == "api" && "$2" == "graphql" ]]; then
             query_arg=""
             for argument in "$@"; do
-              case "$argument" in query=*) query_arg="${argument#query=}" ;; esac
+              case "$argument" in query=*) query_arg="$(printf '%s' "$argument" | sed 's/^query=//')" ;; esac
             done
-            normalized_query="$(printf '%s' "$query_arg" | tr '\n' ' ' | tr -s '[:space:]' ' ')"
-            [[ -n "$query_arg" \
-              && "$normalized_query" == *"nodes { number state title"* \
-              && "$normalized_query" == *"headRef { target { ... on Commit { oid statusCheckRollup { contexts"* \
-              && "$normalized_query" == *"... on CheckRun { name status conclusion detailsUrl }"* \
-              && "$normalized_query" == *"... on StatusContext { context state targetUrl }"* ]] || {
-              echo "GraphQL PR selection omitted a direct PR field or nested head Commit status field" >&2
-              exit 90
-            }
+            QUERY_ARG="$query_arg" python3 - <<'PY_QUERY'
+          import os, re, sys
+          tokens = re.findall(r'\.\.\.|[A-Za-z_][A-Za-z0-9_]*|[{}():\[\]$!]', os.environ["QUERY_ARG"])
+
+          def matching(open_index, left, right):
+              depth = 0
+              for index in range(open_index, len(tokens)):
+                  if tokens[index] == left:
+                      depth += 1
+                  elif tokens[index] == right:
+                      depth -= 1
+                      if depth == 0:
+                          return index
+              raise SystemExit("unbalanced GraphQL selection")
+
+          def child_block(parent, field):
+              opening, closing = parent
+              index = opening + 1
+              while index < closing:
+                  if tokens[index] == "(":
+                      index = matching(index, "(", ")") + 1
+                      continue
+                  if tokens[index] == "{":
+                      index = matching(index, "{", "}") + 1
+                      continue
+                  if tokens[index] == field:
+                      next_index = index + 1
+                      if next_index < closing and tokens[next_index] == "(":
+                          next_index = matching(next_index, "(", ")") + 1
+                      if next_index < closing and tokens[next_index] == "{":
+                          return (next_index, matching(next_index, "{", "}"))
+                  index += 1
+              return None
+
+          def has_direct(parent, field):
+              opening, closing = parent
+              index = opening + 1
+              while index < closing:
+                  if tokens[index] == "(":
+                      index = matching(index, "(", ")") + 1
+                      continue
+                  if tokens[index] == "{":
+                      index = matching(index, "{", "}") + 1
+                      continue
+                  if tokens[index] == field:
+                      return True
+                  index += 1
+              return False
+
+          def inline_block(parent, typename):
+              opening, closing = parent
+              index = opening + 1
+              while index + 3 < closing:
+                  if tokens[index:index + 3] == ["...", "on", typename] and tokens[index + 3] == "{":
+                      return (index + 3, matching(index + 3, "{", "}"))
+                  if tokens[index] == "(":
+                      index = matching(index, "(", ")") + 1
+                  elif tokens[index] == "{":
+                      index = matching(index, "{", "}") + 1
+                  else:
+                      index += 1
+              return None
+
+          def require_fields(block, fields, label):
+              missing = [field for field in fields if not has_direct(block, field)]
+              if missing:
+                  raise SystemExit(f"{label} selection missing direct fields: {','.join(missing)}")
+
+          root_open = tokens.index("{")
+          root = (root_open, matching(root_open, "{", "}"))
+          repository = child_block(root, "repository")
+          pulls = child_block(repository, "pullRequests") if repository else None
+          pr_nodes = child_block(pulls, "nodes") if pulls else None
+          head_ref = child_block(pr_nodes, "headRef") if pr_nodes else None
+          target = child_block(head_ref, "target") if head_ref else None
+          commit = inline_block(target, "Commit") if target else None
+          rollup = child_block(commit, "statusCheckRollup") if commit else None
+          contexts = child_block(rollup, "contexts") if rollup else None
+          page_info = child_block(contexts, "pageInfo") if contexts else None
+          check_nodes = child_block(contexts, "nodes") if contexts else None
+          check_run = inline_block(check_nodes, "CheckRun") if check_nodes else None
+          status_context = inline_block(check_nodes, "StatusContext") if check_nodes else None
+          if not all([repository, pulls, pr_nodes, head_ref, target, commit, rollup, contexts, page_info, check_nodes, check_run, status_context]):
+              raise SystemExit("GraphQL query omitted a required nested selection")
+          require_fields(pr_nodes, ["number", "state", "title", "headRefName", "headRefOid", "baseRefOid", "isDraft", "url", "headRef"], "PR")
+          require_fields(commit, ["oid", "statusCheckRollup"], "Commit")
+          require_fields(contexts, ["pageInfo", "nodes"], "check rollup")
+          require_fields(page_info, ["hasNextPage"], "check-rollup pageInfo")
+          require_fields(check_run, ["name", "status", "conclusion", "detailsUrl"], "CheckRun")
+          require_fields(status_context, ["context", "state", "targetUrl"], "StatusContext")
+          PY_QUERY
             cat <<'JSON'
           {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"cursor-one"},"nodes":[{"number":1,"state":"OPEN","title":"one","headRefName":"a","headRefOid":"h1","baseRefOid":"b1","isDraft":false,"url":"https://example.test/1","headRef":{"target":{"oid":"h1","statusCheckRollup":{"contexts":{"nodes":[{"__typename":"CheckRun","name":"Android CI","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check"}]}}}}}]}}}}
           {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":2,"state":"OPEN","title":"two","headRefName":"b","headRefOid":"h2","baseRefOid":"b2","isDraft":true,"url":"https://example.test/2","statusCheckRollup":{"contexts":{"nodes":[{"name":"legacy check","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/legacy"}]}},"headRef":{"target":{"oid":"h2","statusCheckRollup":{"contexts":{"nodes":[null]}}}}}]}}}}
