@@ -168,14 +168,32 @@ jobs:
                   and (.headRef.target | has("oid") and has("statusCheckRollup"))
                   and (.headRef.target.oid | type) == "string"
                   and .headRef.target.oid == .headRefOid
-                  and (.headRef.target.statusCheckRollup | type) == "object"
-                  and (.headRef.target.statusCheckRollup | has("contexts"))
-                  and (.headRef.target.statusCheckRollup.contexts | type) == "object"
-                  and (.headRef.target.statusCheckRollup.contexts | has("nodes") and has("pageInfo"))
-                  and (.headRef.target.statusCheckRollup.contexts.nodes | type) == "array"
-                  and (.headRef.target.statusCheckRollup.contexts.pageInfo | type) == "object"
-                  and (.headRef.target.statusCheckRollup.contexts.pageInfo.hasNextPage | type) == "boolean"
-                  and .headRef.target.statusCheckRollup.contexts.pageInfo.hasNextPage == false
+                  and (
+                    if .headRef.target.statusCheckRollup == null then
+                      true
+                    else
+                      (.headRef.target.statusCheckRollup | type) == "object"
+                      and (.headRef.target.statusCheckRollup | has("contexts"))
+                      and (.headRef.target.statusCheckRollup.contexts | type) == "object"
+                      and (.headRef.target.statusCheckRollup.contexts | has("nodes") and has("pageInfo"))
+                      and (.headRef.target.statusCheckRollup.contexts.nodes | type) == "array"
+                      and all(.headRef.target.statusCheckRollup.contexts.nodes[];
+                        type == "object"
+                        and (
+                          (.__typename == "CheckRun"
+                            and (.name | type) == "string" and .name != ""
+                            and (.status | type) == "string" and .status != "")
+                          or
+                          (.__typename == "StatusContext"
+                            and (.context | type) == "string" and .context != ""
+                            and (.state | type) == "string" and .state != "")
+                        )
+                      )
+                      and (.headRef.target.statusCheckRollup.contexts.pageInfo | type) == "object"
+                      and (.headRef.target.statusCheckRollup.contexts.pageInfo.hasNextPage | type) == "boolean"
+                      and .headRef.target.statusCheckRollup.contexts.pageInfo.hasNextPage == false
+                    end
+                  )
                 )
               )
               and all(.[0:-1][];
