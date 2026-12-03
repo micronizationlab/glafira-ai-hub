@@ -103,7 +103,7 @@ A physical-device, two-PC, cloud-provider or owner-approval requirement cannot b
 
 ## 9. Priority and sequencing
 
-Respect current owner priorities: P1 Core; P2 Backup & Recovery; P3 Bridge and Windows Desktop. Android and Desktop are the main runtime surfaces. iOS and specialist-agent feature work follow the foundation. All eleven streams remain active for non-conflicting analysis and documentation, but no stream may bypass dependency order or claim shared file ownership.
+Respect the current owner-approved sprint order in issue #634: P1 Core; P2 Android–Windows pairing; P3 Backup & Recovery; P4 Desktop Bridge/Windows Desktop. This sprint order supersedes any older priority shorthand in this control document. Android and Desktop are the main runtime surfaces. iOS and specialist-agent feature work follow the foundation. All eleven streams remain active for non-conflicting analysis and documentation, but no stream may bypass dependency order or claim shared file ownership.
 
 ## 10. Current baseline and reconciliation
 
