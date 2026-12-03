@@ -669,7 +669,7 @@ jobs:
           PY_QUERY
             cat <<'JSON'
           {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"cursor-one"},"nodes":[{"number":1,"state":"OPEN","title":"one","headRefName":"a","headRefOid":"h1","baseRefOid":"b1","isDraft":false,"url":"https://example.test/1","headRef":{"target":{"oid":"h1","statusCheckRollup":{"contexts":{"nodes":[{"__typename":"CheckRun","name":"Android CI","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check"}]}}}}}]}}}}
-          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":2,"state":"OPEN","title":"two","headRefName":"b","headRefOid":"h2","baseRefOid":"b2","isDraft":true,"url":"https://example.test/2","statusCheckRollup":{"contexts":{"nodes":[{"name":"legacy check","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/legacy"}]}},"headRef":{"target":{"oid":"h2","statusCheckRollup":{"contexts":{"nodes":[null]}}}}}]}}}}
+          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":2,"state":"OPEN","title":"two","headRefName":"b","headRefOid":"h2","baseRefOid":"b2","isDraft":true,"url":"https://example.test/2","statusCheckRollup":{"contexts":{"nodes":[{"name":"legacy check","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/legacy"}]}},"headRef":{"target":{"oid":"h2","statusCheckRollup":{"contexts":{"nodes":[null]}}}}},{"number":3,"state":"OPEN","title":"head rollup null","headRefName":"c","headRefOid":"h3","baseRefOid":"b3","isDraft":false,"url":"https://example.test/3","statusCheckRollup":{"contexts":{"nodes":[{"name":"legacy head-null check","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/legacy-null"}]}},"headRef":{"target":{"oid":"h3","statusCheckRollup":null}}}]}}}}
           JSON
             exit 0
           fi
@@ -677,11 +677,20 @@ jobs:
           GH
           chmod +x "$tmp/fake-bin/gh"
           gql_prs="$(PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub)"
-          jq -e 'length == 2 and .[0].baseRefOid == "b1" and .[0].statusCheckRollup[0].name == "Android CI" and .[0].statusCheckRollup[0].status == "COMPLETED" and .[0].statusCheckRollup[0].conclusion == "SUCCESS" and .[0].statusCheckRollup[0].detailsUrl == "https://example.test/check" and .[1].number == 2 and .[1].statusCheckRollup == []' <<< "$gql_prs" >/dev/null
-          jq -n '[{headSha:"h2",workflowName:"GLAFIRA CI",displayTitle:"current head run",status:"completed",conclusion:"success",createdAt:"2026-12-03T00:00:00Z",url:"https://example.test/run/2",pullRequests:[{number:2,base:{sha:"b2"}}]}]' > "$tmp/null-commit-runs.json"
+          jq -e 'length == 3 and .[0].baseRefOid == "b1" and .[0].statusCheckRollup[0].name == "Android CI" and .[0].statusCheckRollup[0].status == "COMPLETED" and .[0].statusCheckRollup[0].conclusion == "SUCCESS" and .[0].statusCheckRollup[0].detailsUrl == "https://example.test/check" and .[1].number == 2 and .[1].statusCheckRollup == [] and .[2].number == 3 and .[2].statusCheckRollup == []' <<< "$gql_prs" >/dev/null
+          jq -n '[{headSha:"h2",workflowName:"GLAFIRA CI",displayTitle:"current head run",status:"completed",conclusion:"success",createdAt:"2026-12-03T00:00:00Z",url:"https://example.test/run/2",pullRequests:[{number:2,base:{sha:"b2"}}]},{headSha:"h3",workflowName:"GLAFIRA CI",displayTitle:"head-null current run",status:"completed",conclusion:"success",createdAt:"2026-12-03T00:01:00Z",url:"https://example.test/run/3",pullRequests:[{number:3,base:{sha:"b3"}}]}]' > "$tmp/null-commit-runs.json"
           bash "$RUNNER_TEMP/render-dispatcher-status.sh" <(printf '%s' "$gql_prs") "$tmp/null-commit-runs.json" > "$tmp/null-commit-rendered.md"
           grep -Fq 'COMPLETED/success' "$tmp/null-commit-rendered.md"
-          if grep -Fq 'legacy check' "$tmp/null-commit-rendered.md"; then echo "unverified PR-level legacy check leaked into current-head status" >&2; exit 1; fi
+          if grep -Fq 'legacy check' "$tmp/null-commit-rendered.md" || grep -Fq 'legacy head-null check' "$tmp/null-commit-rendered.md"; then echo "unverified PR-level legacy check leaked into current-head status" >&2; exit 1; fi
+          grep -Fq 'run/3' "$tmp/null-commit-rendered.md"
+          cat > "$tmp/renderer-null-prs.json" <<'JSON'
+          [{"number":99,"title":"literal null check","headRefName":"fixture/null","headRefOid":"null-head","baseRefOid":"null-base","isDraft":false,"url":"https://example.test/99","statusCheckRollup":[null]}]
+          JSON
+          jq -n '[{headSha:"null-head",workflowName:"GLAFIRA CI",displayTitle:"null filter fallback",status:"completed",conclusion:"success",createdAt:"2026-12-03T00:02:00Z",url:"https://example.test/run/99",pullRequests:[{number:99,base:{sha:"null-base"}}]}]' > "$tmp/renderer-null-runs.json"
+          bash "$RUNNER_TEMP/render-dispatcher-status.sh" "$tmp/renderer-null-prs.json" "$tmp/renderer-null-runs.json" > "$tmp/renderer-null-output.md"
+          grep -Fq 'COMPLETED/success' "$tmp/renderer-null-output.md"
+          grep -Fq 'run/99' "$tmp/renderer-null-output.md"
+          if grep -Fq 'HEAD-ONLY' "$tmp/renderer-null-output.md"; then echo "literal null rollup suppressed the exact Actions fallback" >&2; exit 1; fi
 
           # A failed first cleanup must not prevent later temporary files from being attempted.
           cat > "$tmp/fake-bin/gh" <<'GH_CLEANUP'
