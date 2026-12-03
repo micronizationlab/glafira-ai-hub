@@ -219,7 +219,7 @@ jobs:
                     if ($matching | length) == 0 and ($pr.isDraft == true) then
                         "| [#\($pr.number)](\($pr.url // "")) \($pr | clean_title) | <code>\($pr | clean_branch)</code> | <code>\(($pr.headRefOid // "")[0:12])</code> | DRAFT / NOT READY — targeted Actions lookup deferred until Ready; exact PR/head/base evidence required before merge | true |"
                       elif ($matching | length) == 0 then
-                        "| [#\($pr.number)](\($pr.url // "")) \($pr | clean_title) | <code>\($pr | clean_branch)</code> | <code>\(($pr.headRefOid // "")[0:12])</code> | NO EXACT PR/HEAD/BASE CI EVIDENCE — NO EXACT PR/HEAD/BASE MATCH IN AVAILABLE ACTIONS HISTORY | false |"
+                        "| [#\($pr.number)](\($pr.url // "")) \($pr | clean_title) | <code>\($pr | clean_branch)</code> | <code>\(($pr.headRefOid // "")[0:12])</code> | NO ELIGIBLE EXACT PR/HEAD/BASE VALIDATION EVIDENCE IN AVAILABLE ACTIONS HISTORY | false |"
                       else
                         "| [#\($pr.number)](\($pr.url // "")) \($pr | clean_title) | <code>\($pr | clean_branch)</code> | <code>\(($pr.headRefOid // "")[0:12])</code> | \($matching | map(((.workflowName // .name // "workflow") | clean_workflow_name) + ": " + run_status + " ([run](\(.url // "")))") | join("<br>")) | \($pr.isDraft // false) |"
                       end
@@ -263,10 +263,10 @@ jobs:
             fi
           fi
           # Buffer the final read and publish only after read status and byte count pass.
-          if rendered_payload="$(cat "$rendered_readback_file" && printf '\\001')"; then :; else
+          if rendered_payload="$(cat "$rendered_readback_file" && printf '\001')"; then :; else
             echo "rendered PR rows could not be read completely; refusing partial output" >&2; exit 2
           fi
-          rendered_payload="${rendered_payload%$'\\001'}"
+          rendered_payload="${rendered_payload%$'\001'}"
           published_bytes="$(printf '%s' "$rendered_payload" | wc -c | tr -d '[:space:]')"
           if [[ ! "$published_bytes" =~ ^[0-9]+$ || "$published_bytes" -ne "$expected_rendered_bytes" ]]; then
             echo "rendered PR rows changed before publication; refusing partial output" >&2; exit 2
@@ -2294,7 +2294,7 @@ jobs:
           if TMPDIR="$tmp/unreadable-tmpdir" CALL_LOG="$tmp/unreadable-transport.calls" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/unreadable-transport.stdout" 2>"$tmp/unreadable-transport.err"; then
             echo "unusable temporary directory was incorrectly accepted" >&2; exit 1
           else
-            [[ "$?" -eq 1 ]]
+            [[ "$?" -eq 2 ]]
           fi
           [[ ! -s "$tmp/unreadable-transport.stdout" ]]
           [[ ! -s "$tmp/unreadable-transport.calls" ]]
@@ -4027,7 +4027,7 @@ jobs:
           echo "malformed Actions history rejects partial stdout: PASS"
 
           # Keep null status and null completed conclusion as independent schema regressions.
-          printf '[]\\n' > "$tmp/null-run-prs.json"
+          printf '[]\n' > "$tmp/null-run-prs.json"
           for malformed_run in null-status null-completed-conclusion; do
             if [[ "$malformed_run" == "null-status" ]]; then
               run_payload='{"total_count":1,"workflow_runs":[{"head_sha":"h","name":"CI","status":null,"conclusion":null,"pull_requests":[] }]}'
@@ -4037,8 +4037,8 @@ jobs:
             cat > "$tmp/fake-bin/gh" <<'GH_NULL_RUN'
           #!/usr/bin/env bash
           set -euo pipefail
-          printf 'HTTP/2.0 200 OK\\r\\nContent-Type: application/json\\r\\n\\r\\n'
-          printf '%s\\n' "$DISPATCHER_NULL_RUN_PAYLOAD"
+          printf 'HTTP/2.0 200 OK\r\nContent-Type: application/json\r\n\r\n'
+          printf '%s\n' "$DISPATCHER_NULL_RUN_PAYLOAD"
           GH_NULL_RUN
             chmod +x "$tmp/fake-bin/gh"
             if DISPATCHER_NULL_RUN_PAYLOAD="$run_payload" PATH="$tmp/fake-bin:$PATH" bash "$fetch_runs" micronizationlab/glafira-ai-hub "$tmp/null-run-prs.json" > "$tmp/null-run.stdout" 2> "$tmp/null-run.stderr"; then
