@@ -33,7 +33,7 @@ Show:
 - Hub identity and endpoint as supplied by the authenticated Hub connection profile.
 - Certificate/fingerprint status only when obtained from the actual authenticated connection.
 - Last authenticated contact time, connection state and current Core owner identity/generation where the protocol provides them.
-- Actions: **Подключить устройство**, **Устройства**, **Диагностика**.
+- Actions (**FUTURE / NOT IMPLEMENTED** until the role-specific Hub/Core contracts are implemented and accepted): **Подключить устройство**, **Устройства**, **Диагностика**.
 
 Do not infer trust from an IP address, hostname, device label or a successful TCP connection.
 
@@ -47,7 +47,7 @@ States:
 
 ### 3.2 Start pairing
 
-The owner selects **Подключить устройство** and sees:
+The owner selects **Подключить устройство** (**FUTURE / NOT IMPLEMENTED**) and sees:
 - Target role: Core peer device vs Windows Agent. These are separate enrollment types and credential models.
 - Hub identity and the owner Core identity expected to authorize the relationship.
 - Requested capabilities/scopes in plain language.
@@ -57,7 +57,7 @@ The user may cancel before any trust is created. Cancellation must leave no pair
 
 ### 3.3 Invitation and one-time proof
 
-The invitation screen may display a QR code or manually entered code only if the authoritative protocol supplies a short-lived, single-use bootstrap proof.
+The invitation screen and its QR/manual-code generation are **FUTURE / NOT IMPLEMENTED**; they may display a QR code or manually entered code only if the authoritative protocol supplies a short-lived, single-use bootstrap proof.
 
 Required UI properties:
 - Explicit expiry countdown derived from the server-provided expiry.
@@ -74,7 +74,7 @@ If the current contract cannot prove one-time use, expiry or recipient binding, 
 
 Before approval, both devices display the same short authentication string (SAS) derived from the negotiated handshake transcript and bound to the invitation and peer identities. A static identity fingerprint may be shown as supplementary device identification only; it is not an equivalent SAS and must never replace the transcript-derived comparison.
 
-The owner must compare both devices out-of-band:
+The owner must compare both devices out-of-band (**FUTURE / NOT IMPLEMENTED** until transcript-derived SAS is supplied by the accepted handshake contract):
 - **Совпадает** continues to the approval summary only after the owner confirms the transcript-derived SAS matches on both trusted channels.
 - **Не совпадает** aborts and invalidates the invitation.
 - **Не могу проверить** cancels without establishing trust.
@@ -83,7 +83,7 @@ Never auto-approve because device names match. Never accept a caller-supplied pu
 
 ### 3.5 Scope and owner approval
 
-The approval summary displays:
+The approval summary and its **Разрешить / Отклонить** actions are **FUTURE / NOT IMPLEMENTED** until the role-specific owner-authority contract is implemented and accepted. The summary displays:
 - Peer identity and role.
 - Authenticated Hub identity.
 - Requested scopes and the reason each is needed.
@@ -109,7 +109,7 @@ Empty state: when no paired devices exist, show **Нет подключённы�
 
 Actions (all **FUTURE / NOT IMPLEMENTED** until the role-specific contract is implemented and accepted):
 - **Подробнее**
-- **Отозвать** — requires an authenticated acknowledgement from the authority that owns this enrollment type.
+- **Отозвать** (**FUTURE / NOT IMPLEMENTED**) — requires an authenticated acknowledgement from the authority that owns this enrollment type.
 - **Обновить ключ** — only if the current role-specific protocol explicitly supports owner-approved rotation.
 
 No device is marked connected solely because its process is running.
@@ -128,7 +128,7 @@ Rotation is a separate owner-approved operation. The UI must show old/new epoch 
 
 ### 3.8 Reconnect and recovery
 
-On reconnect:
+Reconnect/recovery actions are **FUTURE / NOT IMPLEMENTED** until the role-specific Hub/Core contract is implemented and accepted. On reconnect:
 1. Authenticate the Hub endpoint using the configured trust anchor.
 2. Revalidate peer identity and current key epoch.
 3. Ask the owning Core to confirm current owner generation and grants.
