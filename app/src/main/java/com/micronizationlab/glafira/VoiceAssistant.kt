@@ -4,27 +4,10 @@ package com.micronizationlab.glafira
  * Optional speech layer. It never owns task routing, tools or permissions; GLAFIRA Core does.
  * No plugin is activated by default and microphone capture is only started by an explicit UI action.
  */
-enum class VoiceCapability {
-    SPEECH_INPUT,
-    SPEECH_OUTPUT
-}
-
 enum class VoicePluginAvailability {
     AVAILABLE,
     NEEDS_CONFIGURATION,
     UNAVAILABLE
-}
-
-data class VoicePluginDescriptor(
-    val id: String,
-    val displayName: String,
-    val capabilities: Set<VoiceCapability>
-) {
-    init {
-        require(id.isNotBlank()) { "Идентификатор голосового модуля не может быть пустым." }
-        require(displayName.isNotBlank()) { "Название голосового модуля не может быть пустым." }
-        require(capabilities.isNotEmpty()) { "Голосовой модуль должен объявить хотя бы одну возможность." }
-    }
 }
 
 enum class VoiceStyleProfile {
@@ -66,7 +49,7 @@ class VoiceAudio(
  * Provider adapter contract. Implementations must not log/store raw audio or credentials.
  * Provider secrets are resolved outside this interface by the secure credential broker.
  */
-interface VoicePlugin {
+interface VoiceAssistantProvider {
     val descriptor: VoicePluginDescriptor
     fun availability(): VoicePluginAvailability
     fun transcribe(audio: ByteArray, mimeType: String): String
@@ -78,8 +61,8 @@ data class VoiceAssistantSettings(
     val selectedPluginId: String? = null
 )
 
-class VoicePluginRegistry(plugins: List<VoicePlugin>) {
-    private val byId: Map<String, VoicePlugin>
+class VoicePluginRegistry(plugins: List<VoiceAssistantProvider>) {
+    private val byId: Map<String, VoiceAssistantProvider>
 
     init {
         val entries = plugins.map { it.descriptor.id to it }
@@ -89,8 +72,8 @@ class VoicePluginRegistry(plugins: List<VoicePlugin>) {
         byId = entries.toMap()
     }
 
-    fun find(pluginId: String?): VoicePlugin? = pluginId?.let(byId::get)
-    fun all(): List<VoicePlugin> = byId.values.sortedBy { it.descriptor.displayName }
+    fun find(pluginId: String?): VoiceAssistantProvider? = pluginId?.let(byId::get)
+    fun all(): List<VoiceAssistantProvider> = byId.values.sortedBy { it.descriptor.displayName }
 }
 
 /**
@@ -121,7 +104,7 @@ class VoiceAssistantRuntime(
         settings = settings.copy(selectedPluginId = pluginId)
     }
 
-    fun activePlugin(): VoicePlugin? {
+    fun activePlugin(): VoiceAssistantProvider? {
         if (!settings.enabled) return null
         return registry.find(settings.selectedPluginId)
             ?.takeIf { it.availability() == VoicePluginAvailability.AVAILABLE }
