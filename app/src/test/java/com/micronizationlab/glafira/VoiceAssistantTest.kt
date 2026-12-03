@@ -106,4 +106,38 @@ class VoiceAssistantTest {
         }
     }
 
+    @Test
+    fun runtimeRejectsOperationsNotDeclaredByPlugin() {
+        val outputOnly = FakeVoicePlugin(
+            VoicePluginDescriptor("output-only", "Output only", setOf(VoiceCapability.SPEECH_OUTPUT))
+        )
+        val runtime = VoiceAssistantRuntime(VoicePluginRegistry(listOf(outputOnly)))
+        runtime.enable("output-only")
+
+        assertThrows(IllegalArgumentException::class.java) {
+            runtime.transcribe(byteArrayOf(1), "audio/mpeg")
+        }
+        assertEquals(0, outputOnly.calls)
+    }
+
+    @Test
+    fun runtimeBoundsInputAndSynthesisPayloadsBeforeProviderCalls() {
+        val plugin = FakeVoicePlugin(
+            VoicePluginDescriptor("both", "Both", setOf(VoiceCapability.SPEECH_INPUT, VoiceCapability.SPEECH_OUTPUT))
+        )
+        val runtime = VoiceAssistantRuntime(VoicePluginRegistry(listOf(plugin)))
+        runtime.enable("both")
+
+        assertThrows(IllegalArgumentException::class.java) {
+            runtime.transcribe(ByteArray(VoiceAudio.MAX_AUDIO_BYTES + 1), "audio/mpeg")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            runtime.transcribe(byteArrayOf(1), "application/octet-stream")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            runtime.synthesize("x".repeat(VoiceAssistantRuntime.MAX_SYNTHESIS_CHARS + 1))
+        }
+        assertEquals(0, plugin.calls)
+    }
+
 }
