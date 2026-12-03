@@ -839,7 +839,13 @@ jobs:
           cat > "$tmp/graphql-null-status-rollup.jsonl" <<'JSON'
           {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":20,"state":"OPEN","headRefOid":"h20","baseRefOid":"b20","headRef":{"target":{"oid":"h20","statusCheckRollup":null}}}]}}}}
           JSON
-          for invalid_graphql in pages-after-terminal null-head-ref null-status-rollup empty missing-page-info partial-error repeated-cursor invalid-cursor mismatched-head-oid invalid-state missing-head-identity missing-base-identity empty-intermediate-page truncated-nonfinal duplicate-pr-number; do
+          cat > "$tmp/graphql-malformed-check-run.jsonl" <<'JSON'
+          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":21,"state":"OPEN","headRefOid":"h21","baseRefOid":"b21","headRef":{"target":{"oid":"h21","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":[{"__typename":"CheckRun","name":"missing-status"}]}}}}}]}}}}
+          JSON
+          cat > "$tmp/graphql-malformed-status-context.jsonl" <<'JSON'
+          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":22,"state":"OPEN","headRefOid":"h22","baseRefOid":"b22","headRef":{"target":{"oid":"h22","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":[{"__typename":"StatusContext","context":"missing-state"}]}}}}}]}}}}
+          JSON
+          for invalid_graphql in pages-after-terminal null-head-ref malformed-check-run malformed-status-context empty missing-page-info partial-error repeated-cursor invalid-cursor mismatched-head-oid invalid-state missing-head-identity missing-base-identity empty-intermediate-page truncated-nonfinal duplicate-pr-number; do
             if output="$(GRAPHQL_FIXTURE="$tmp/graphql-$invalid_graphql.jsonl" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub 2>"$tmp/graphql-$invalid_graphql.err")"; then
               echo "invalid GraphQL response '$invalid_graphql' was incorrectly accepted" >&2; exit 1
             else
@@ -848,6 +854,10 @@ jobs:
             [[ -z "$output" ]]
             grep -Fq "GraphQL response validation failed" "$tmp/graphql-$invalid_graphql.err"
           done
+          null_rollup_output="$(GRAPHQL_FIXTURE="$tmp/graphql-null-status-rollup.jsonl" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub)"
+          jq -e 'length == 1 and .[0].number == 20 and (. [0].statusCheckRollup | length) == 0' <<< "$null_rollup_output" >/dev/null
+          echo "GraphQL null check rollup is accepted only with matching head OID and yields no fabricated checks: PASS"
+          echo "GraphQL malformed CheckRun/StatusContext nodes fail closed: PASS"
           echo "GraphQL empty/partial pages, cursor, PR identity/state, termination and duplicate-number guards fail closed: PASS"
 
           # A later-page GraphQL failure must discard partial stdout and never call REST.
