@@ -87,18 +87,44 @@ jobs:
           else
             cp "$runs_file" "$normalized_runs"
           fi
-          # Render directly from the validated inventory snapshot. Do not copy rows
-          # into staging files that the formatter never consumes.
+          # Copy the complete validated inventory once, verify the exact bytes,
+          # and make the formatter consume this verified snapshot.
+          verified_prs_file="$(mktemp "$RUNNER_TEMP/dispatcher-verified-prs.XXXXXX")" || {
+            echo "cannot allocate verified PR inventory snapshot" >&2
+            exit 2
+          }
+          expected_prs_bytes="$(wc -c < "$prs_file" | tr -d '[:space:]')" || {
+            echo "pull request inventory byte count could not be read" >&2
+            exit 2
+          }
+          if [[ ! "$expected_prs_bytes" =~ ^[0-9]+$ ]]; then
+            echo "pull request inventory byte count is invalid" >&2
+            exit 2
+          fi
+          if ! cat "$prs_file" > "$verified_prs_file"; then
+            echo "pull request rows could not be read or formatted completely; refusing partial rendering (exit 23)" >&2
+            exit 23
+          fi
+          actual_prs_bytes="$(wc -c < "$verified_prs_file" | tr -d '[:space:]')" || {
+            echo "verified PR inventory byte count could not be read" >&2
+            exit 2
+          }
+          if [[ ! "$actual_prs_bytes" =~ ^[0-9]+$ || "$actual_prs_bytes" -ne "$expected_prs_bytes" ]] || ! cmp -s "$prs_file" "$verified_prs_file"; then
+            echo "verified PR inventory snapshot was shortened or changed; refusing partial rendering" >&2
+            exit 2
+          fi
+          prs_file="$verified_prs_file"
           rendered_rows_file="$(mktemp "$RUNNER_TEMP/dispatcher-rendered-rows.XXXXXX")" || {
+            rm -f -- "$verified_prs_file" || true
             echo "cannot allocate rendered rows file" >&2
             exit 2
           }
           rendered_readback_file="$(mktemp "$RUNNER_TEMP/dispatcher-rendered-readback.XXXXXX")" || {
-            rm -f -- "$rendered_rows_file" || true
+            rm -f -- "$verified_prs_file" "$rendered_rows_file" || true
             echo "cannot allocate verified rendered rows file" >&2
             exit 2
           }
-          trap 'rm -f -- "$rendered_rows_file" "$rendered_readback_file"' EXIT
+          trap 'rm -f -- "$verified_prs_file" "$rendered_rows_file" "$rendered_readback_file"' EXIT
           # Build the exact PR/head/base run index once, then render all PR rows in
           # one jq pass. This avoids rescanning the 1,000-run history for every PR.
           if jq -r -L "$RUNNER_TEMP" --slurpfile runs "$normalized_runs" '
@@ -1580,7 +1606,7 @@ jobs:
           set -euo pipefail
           for argument in "$@"; do
             case "$argument" in
-              *dispatcher-pr-rows-copy.*)
+              *dispatcher-verified-prs.*)
                 /usr/bin/head -n 1 "$argument"
                 exit 23
                 ;;
