@@ -429,6 +429,8 @@ This checkpoint updates the live integration state after the previous Outbox/res
 
 ## ADR-0001 mainline and contract deprecation reconciliation — 2026-11-25
 
+- **Work Item:** `GLAFIRA-S018-W03`; **WBS:** `1.1.5`, `1.3.1`, `1.7.5`; **tracker:** #640 under sprint #634.
 - ADR-0001 itself was committed to Main at `ea2647ff99512702f6f584171d8e6159b6ac14b1` as a documentation-only change. This is the only direct Main file-write in this sequence; the contract-status changes and ledger reconciliation are now isolated on this PR branch.
 - The earlier GitHub election/CAS proposals are marked superseded/inactive, and project-coordinator schema docs now explicitly state they are historical compatibility shapes, not a runtime contract.
 - No runtime code, queue, schema file or user data was changed. Full runtime call-site audit remains open in #640.
+- **Reconciliation validation:** require exact-head `Contract Conformance`, the change-aware platform CI lanes selected for the contract/README paths, `Docs CI`, and `GLAFIRA Project Dispatcher`. Link run IDs and results for this exact PR head when GitHub returns them; a missing run is `NOT OBSERVED`, never a pass. At this ledger edit, no exact-head result is yet recorded.
