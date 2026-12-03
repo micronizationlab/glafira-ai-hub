@@ -76,7 +76,7 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: "8.9"
+          gradle-version: "8.14.8"
       - name: Compile generated Kotlin models
         run: gradle -p contracts/v1/verification/kotlin test --no-daemon --stacktrace
 
