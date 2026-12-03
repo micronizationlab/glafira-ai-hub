@@ -25,7 +25,7 @@ object IncomingFileHelper {
             val displayName = queryName(context, uri)
                 .ifBlank { "received_file" }
                 .substringAfterLast('/')
-                .substringAfterLast('\\\\')
+                .substringAfterLast('\\')
                 .replace(Regex("[\\p{Cc}/\\\\]"), "_")
                 .take(120)
                 .ifBlank { "received_file" }
@@ -43,12 +43,13 @@ object IncomingFileHelper {
                 throw IllegalArgumentException("Attachment exceeds the 50 MiB limit")
             }
 
-            destination = File(directory, "${UUID.randomUUID()}_${safeName}")
+            val outputFile = File(directory, "${UUID.randomUUID()}_${safeName}")
+            destination = outputFile
             val input = context.contentResolver.openInputStream(uri)
                 ?: throw IllegalArgumentException("Unable to open shared attachment")
             var copied = 0L
             input.use { source ->
-                destination.outputStream().buffered().use { output ->
+                outputFile.outputStream().buffered().use { output ->
                     val buffer = ByteArray(COPY_BUFFER_BYTES)
                     while (true) {
                         val count = source.read(buffer)
@@ -66,7 +67,7 @@ object IncomingFileHelper {
                 text = "Получен файл",
                 isUser = true,
                 time = "",
-                attachmentPath = destination.absolutePath,
+                attachmentPath = outputFile.absolutePath,
                 attachmentName = displayName,
                 attachmentMime = mime,
                 attachmentSize = copied
