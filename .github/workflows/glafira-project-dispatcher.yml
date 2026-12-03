@@ -1712,7 +1712,7 @@ jobs:
           printf '%s\n' 'PR inventory reconciliation result: CHANGED' > "$tmp/reconciliation-prefix.md"
           : > "$tmp/reconciliation-note-summary.md"
           RUNNER_TEMP="$RUNNER_TEMP" bash "$RUNNER_TEMP/render-stable-report.sh" "$tmp/stacked-only.json" "$tmp/no-runs.json" "$tmp/reconciliation-note-summary.md" "$tmp/reconciliation-prefix.md"
-          [[ "$(grep -Fc '^Reconciliation evidence:$' "$tmp/reconciliation-note-summary.md")" -eq 1 ]]
+          [[ "$(grep -Fxc 'Reconciliation evidence:' "$tmp/reconciliation-note-summary.md")" -eq 1 ]]
           last_pr_line="$(grep -n '^| \[#' "$tmp/reconciliation-note-summary.md" | tail -n 1 | cut -d: -f1)"
           note_line="$(grep -n '^Reconciliation evidence:$' "$tmp/reconciliation-note-summary.md" | cut -d: -f1)"
           policy_line="$(grep -n '^Policy:' "$tmp/reconciliation-note-summary.md" | cut -d: -f1)"
