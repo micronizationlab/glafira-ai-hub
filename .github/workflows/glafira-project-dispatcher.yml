@@ -1122,24 +1122,26 @@ jobs:
           echo "production report publisher render/read failure atomicity, null-rollup Actions fallback and temp cleanup: PASS"
           TEST
           bash "$RUNNER_TEMP/test-renderer.sh"
-          if GLAFIRA_FIXTURE_FORCE_ERR_TRAP=1 bash "$RUNNER_TEMP/test-renderer.sh" >"$RUNNER_TEMP/dispatcher-forced-err.out" 2>"$RUNNER_TEMP/dispatcher-forced-err.log"; then
+          forced_fixture_dir="$(mktemp -d "$RUNNER_TEMP/dispatcher-forced.XXXXXX")"
+          trap 'rm -rf -- "$forced_fixture_dir"' EXIT
+          if GLAFIRA_FIXTURE_FORCE_ERR_TRAP=1 bash "$RUNNER_TEMP/test-renderer.sh" >"$forced_fixture_dir/dispatcher-forced-err.out" 2>"$forced_fixture_dir/dispatcher-forced-err.log"; then
             forced_err_status=0
           else
             forced_err_status=$?
           fi
-          if [[ "$forced_err_status" -ne 37 ]] || ! grep -Fq "Dispatcher fixture failed (exit 37)" "$RUNNER_TEMP/dispatcher-forced-err.log"; then
+          if [[ "$forced_err_status" -ne 37 ]] || ! grep -Fq "Dispatcher fixture failed (exit 37)" "$forced_fixture_dir/dispatcher-forced-err.log"; then
             echo "forced ERR-trap fixture mismatch: expected exit 37, got $forced_err_status" >&2
-            cat "$RUNNER_TEMP/dispatcher-forced-err.log" >&2 || true
+            cat "$forced_fixture_dir/dispatcher-forced-err.log" >&2 || true
             exit 1
           fi
-          if GLAFIRA_FIXTURE_FORCE_PROBE_FAILURE=1 bash "$RUNNER_TEMP/test-renderer.sh" >"$RUNNER_TEMP/dispatcher-forced-probe.out" 2>"$RUNNER_TEMP/dispatcher-forced-probe.log"; then
+          if GLAFIRA_FIXTURE_FORCE_PROBE_FAILURE=1 bash "$RUNNER_TEMP/test-renderer.sh" >"$forced_fixture_dir/dispatcher-forced-probe.out" 2>"$forced_fixture_dir/dispatcher-forced-probe.log"; then
             forced_probe_status=0
           else
             forced_probe_status=$?
           fi
-          if [[ "$forced_probe_status" -ne 37 ]] || ! grep -Eq '^Probe injected top-level failure .* returned exit 37$' "$RUNNER_TEMP/dispatcher-forced-probe.log"; then
+          if [[ "$forced_probe_status" -ne 37 ]] || ! grep -Eq '^Probe injected top-level failure .* returned exit 37$' "$forced_fixture_dir/dispatcher-forced-probe.log"; then
             echo "forced probe fixture mismatch: expected exit 37, got $forced_probe_status" >&2
-            cat "$RUNNER_TEMP/dispatcher-forced-probe.log" >&2 || true
+            cat "$forced_fixture_dir/dispatcher-forced-probe.log" >&2 || true
             exit 1
           fi
           echo "Dispatcher ERR trap and injected exit-37 probe failure are exercised by CI: PASS"
