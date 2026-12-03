@@ -111,7 +111,7 @@ jobs:
             for path in "$pages_file" "$aggregated_file" "$graphql_error" "$validation_error" "$aggregation_error"; do
               [[ -z "$path" ]] && continue
               if ! rm -f -- "$path"; then
-                printf 'WARNING: could not remove Dispatcher temporary file %s; continuing cleanup.\\n' "$path" >&2
+                printf 'WARNING: could not remove Dispatcher temporary file %s; continuing cleanup.\n' "$path" >&2
               fi
             done
           }
@@ -131,7 +131,7 @@ jobs:
             if [[ -r "$error_file" ]]; then
               detail="$(head -c 8192 "$error_file" 2>/dev/null || true)"
             fi
-            printf '%s' "$detail" | tr '\n' ' ' | sed -E 's/(gh[pousr]_[A-Za-z0-9_-]*|github_pat_[A-Za-z0-9_-]*|[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+[^[:space:]]*)/[REDACTED]/g; s/[[:space:]]+$//' | cut -c1-512 || true
+            printf '%s' "$detail" | tr '\n' ' ' | sed -E 's/(gh[pousr]_[A-Za-z0-9_-]*|github_pat_[A-Za-z0-9_-]*|[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+[A-Za-z0-9._~+/-]+=*)/[REDACTED]/g; s/[[:space:]]+$//' | cut -c1-512 || true
           }
 
           if gh api graphql --paginate -f query="$query" >"$pages_file" 2>"$graphql_error"; then
@@ -156,10 +156,15 @@ jobs:
                   and .number == (.number | floor)
                   and (.headRefOid | type) == "string" and .headRefOid != ""
                   and (.baseRefOid | type) == "string" and .baseRefOid != ""
-                  and (.headRef.target.oid | type) == "string"
-                  and .headRef.target.oid == .headRefOid
-                  and (.headRef.target.statusCheckRollup == null
-                    or (.headRef.target.statusCheckRollup.contexts.nodes | type) == "array")
+                  and (
+                    .headRef == null
+                    or (
+                      (.headRef.target.oid | type) == "string"
+                      and .headRef.target.oid == .headRefOid
+                      and (.headRef.target.statusCheckRollup == null
+                        or (.headRef.target.statusCheckRollup.contexts.nodes | type) == "array")
+                    )
+                  )
                 )
               )
               and all(.[0:-1][];
@@ -387,6 +392,8 @@ jobs:
               return 1
             fi
           }
+          tmp="$(mktemp -d)" || { echo "Cannot allocate Dispatcher fixture workspace." >&2; exit 1; }
+          trap 'rm -rf "$tmp"' EXIT
           printf 'DISTINCT_REPLAY_SENTINEL\\n' > "$tmp/dispatcher-replay-input.log"
           if assert_probe_log_contains "$tmp/dispatcher-replay-input.log" "MISSING_EXPECTED_MARKER" 2>"$tmp/dispatcher-replay-output.log"; then
             echo "probe assertion accepted an absent diagnostic marker" >&2; exit 1
@@ -397,9 +404,6 @@ jobs:
           renderer="$RUNNER_TEMP/render-dispatcher-status.sh"
           fetch_prs="$RUNNER_TEMP/fetch-open-prs.sh"
           fetch_runs="$RUNNER_TEMP/fetch-workflow-runs.sh"
-          tmp="$(mktemp -d)" || { echo "Cannot allocate Dispatcher fixture workspace." >&2; exit 1; }
-          trap 'rm -rf "$tmp"' EXIT
-
           force_probe_failure() {
             run_probe "injected top-level failure" 'exit 37'
           }
@@ -541,16 +545,17 @@ jobs:
           fi
           exit 99
           GH_CLEANUP
-          cat > "$tmp/fake-bin/rm" <<'RM_CLEANUP'
+          mkdir -p "$tmp/cleanup-bin"
+          cat > "$tmp/cleanup-bin/rm" <<'RM_CLEANUP'
           #!/usr/bin/env bash
           set -euo pipefail
           printf '%s\n' "$*" >> "$RM_CALL_LOG"
           if [[ "$*" == *"glafira-open-prs-pages."* ]]; then exit 1; fi
           exec /bin/rm "$@"
           RM_CLEANUP
-          chmod +x "$tmp/fake-bin/gh" "$tmp/fake-bin/rm"
+          chmod +x "$tmp/fake-bin/gh" "$tmp/cleanup-bin/rm"
           : > "$tmp/cleanup-rm-calls.log"
-          cleanup_output="$(RM_CALL_LOG="$tmp/cleanup-rm-calls.log" GLAFIRA_GH_BIN="$tmp/fake-bin/gh" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub)"
+          cleanup_output="$(RM_CALL_LOG="$tmp/cleanup-rm-calls.log" GLAFIRA_GH_BIN="$tmp/fake-bin/gh" PATH="$tmp/cleanup-bin:$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub)"
           [[ "$cleanup_output" == "[]" ]]
           [[ "$(wc -l < "$tmp/cleanup-rm-calls.log")" -eq 5 ]]
           grep -Fq "glafira-open-prs-aggregated." "$tmp/cleanup-rm-calls.log"
