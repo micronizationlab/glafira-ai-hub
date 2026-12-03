@@ -143,7 +143,7 @@ class VoiceAssistantRuntime(
         }
     }
 
-    fun synthesize(text: String): VoiceAudio {
+    fun synthesize(text: String, isWorkConversation: Boolean? = null): VoiceAudio {
         val plugin = requireNotNull(activePlugin()) { "Голосовой модуль выключен или недоступен." }
         require(VoiceCapability.SPEECH_OUTPUT in plugin.descriptor.capabilities) {
             "Голосовой модуль не поддерживает синтез речи."
@@ -151,7 +151,7 @@ class VoiceAssistantRuntime(
         require(text.isNotBlank() && text.length <= MAX_SYNTHESIS_CHARS) {
             "Текст для синтеза должен содержать от 1 до 20 000 символов."
         }
-        return plugin.synthesize(text, styleFor(null))
+        return plugin.synthesize(text, styleFor(isWorkConversation))
     }
 
     fun styleFor(isWorkConversation: Boolean?): VoiceStyleProfile =
