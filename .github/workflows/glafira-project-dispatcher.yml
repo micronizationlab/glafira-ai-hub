@@ -422,7 +422,7 @@ jobs:
             # Read a bounded prefix, redact even truncated credential values, then cap output.
             head -c 8192 "$source" 2>/dev/null |
               tr '\n' ' ' |
-              sed -E 's/(gh[pousr]_[A-Za-z0-9_-]*|github_pat_[A-Za-z0-9_-]*|[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+[A-Za-z0-9._~+\/-]+=*)/[REDACTED]/g; s/[[:space:]]+$//' |
+              sed -E 's/(gh[pousr]_[A-Za-z0-9_-]*|github_pat_[A-Za-z0-9_-]*|[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+[^[:space:],;)]]*)/[REDACTED]/g; s/[[:space:]]+$//' |
               cut -c1-"$limit" || true
           }
           # One bounded GraphQL request only. If more than 100 open PRs exist,
@@ -2248,7 +2248,7 @@ jobs:
           set -euo pipefail
           if [[ "$1" == "api" && "$2" == "graphql" ]]; then
             printf '%s\n' graphql >> "$CALL_LOG"
-            printf '%s\n' 'synthetic GraphQL failure Bearer syntheticBearerToken123._~+/-==),' >&2
+            printf '%s\n' 'synthetic GraphQL failure Bearer syntheticBearerToken123.%noncanonical:tail),' >&2
             exit 23
           fi
           if [[ "$1" == "api" && "$2" == "--paginate" ]]; then
