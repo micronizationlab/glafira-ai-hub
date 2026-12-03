@@ -462,12 +462,17 @@ jobs:
               }
             }
           }'
-          graphql_stderr="$(mktemp)"
-          rest_stderr="$(mktemp)"
-          validation_stderr="$(mktemp)"
-          projection_stdout="$(mktemp)"
-          projection_stderr="$(mktemp)"
-          trap 'rm -f "$graphql_stderr" "$rest_stderr" "$validation_stderr" "$projection_stdout" "$projection_stderr"' EXIT
+          graphql_stderr=""
+          rest_stderr=""
+          validation_stderr=""
+          projection_stdout=""
+          projection_stderr=""
+          trap 'rm -f -- "$graphql_stderr" "$rest_stderr" "$validation_stderr" "$projection_stdout" "$projection_stderr"' EXIT
+          if ! graphql_stderr="$(mktemp)"; then echo "ERROR: cannot allocate GraphQL diagnostic file." >&2; exit 2; fi
+          if ! rest_stderr="$(mktemp)"; then echo "ERROR: cannot allocate REST diagnostic file." >&2; exit 2; fi
+          if ! validation_stderr="$(mktemp)"; then echo "ERROR: cannot allocate validation diagnostic file." >&2; exit 2; fi
+          if ! projection_stdout="$(mktemp)"; then echo "ERROR: cannot allocate GraphQL projection output file." >&2; exit 2; fi
+          if ! projection_stderr="$(mktemp)"; then echo "ERROR: cannot allocate GraphQL projection diagnostic file." >&2; exit 2; fi
           gh_api_with_rate_limit_retry() {
             local error_file="$1"
             shift
@@ -1721,6 +1726,7 @@ jobs:
           grep -q 'GLAFIRA Java Format Check: COMPLETED/failure' <<< "$row568"
           if grep -q 'bad-title' <<< "$row568"; then echo "unsafe title text leaked into the rendered row" >&2; exit 1; fi
           grep -q 'STACKED / WAITING FOR BASE MERGE' <<< "$(grep -F '| [#569]' <<< "$output")"
+          grep -Fq 'NO ELIGIBLE EXACT PR/HEAD/BASE VALIDATION EVIDENCE IN AVAILABLE ACTIONS HISTORY' <<< "$(grep -F '| [#569]' <<< "$output")"
           grep -q 'RESERVATION / OWNER REVIEW REQUIRED' <<< "$(grep -F '| [#570]' <<< "$output")"
           printf '[{"number":569,"title":"stacked gate test","headRefName":"feature/stacked","headRefOid":"stacked-head","baseRefName":"feature/root_branch","baseRefOid":"stacked-base","isDraft":false}]\n' > "$tmp/stacked-only.json"
           printf '[]\n' > "$tmp/no-runs.json"
@@ -2306,17 +2312,23 @@ jobs:
             echo "validation diagnostic file allocation failed" >&2
             exit 1
           fi
-          exec /usr/bin/mktemp "$@"
+          allocated_path="$(/usr/bin/mktemp "$@")" || exit $?
+          printf '%s\n' "$allocated_path" >> "$MKTEMP_ALLOCATED_PATHS"
+          printf '%s\n' "$allocated_path"
           MKTEMP_FAIL
           chmod +x "$tmp/failing-mktemp-bin/mktemp"
           : > "$tmp/validation-mktemp.calls"
           : > "$tmp/validation-mktemp-gh.calls"
-          if TMPDIR="$tmp/unreadable-validation-tmpdir" MKTEMP_CALLS="$tmp/validation-mktemp.calls" CALL_LOG="$tmp/validation-mktemp-gh.calls" PATH="$tmp/failing-mktemp-bin:$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/unreadable-validation.stdout" 2>"$tmp/unreadable-validation.err"; then
+          : > "$tmp/validation-mktemp-allocated.paths"
+          if TMPDIR="$tmp/unreadable-validation-tmpdir" MKTEMP_CALLS="$tmp/validation-mktemp.calls" MKTEMP_ALLOCATED_PATHS="$tmp/validation-mktemp-allocated.paths" CALL_LOG="$tmp/validation-mktemp-gh.calls" PATH="$tmp/failing-mktemp-bin:$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/unreadable-validation.stdout" 2>"$tmp/unreadable-validation.err"; then
             echo "validation diagnostic allocation failure was incorrectly accepted" >&2; exit 1
           else
-            [[ "$?" -eq 1 ]]
+            [[ "$?" -eq 2 ]]
           fi
           [[ "$(cat "$tmp/validation-mktemp.calls")" == "3" ]]
+          while IFS= read -r allocated_path; do
+            [[ ! -e "$allocated_path" ]] || { echo "temporary file leaked after allocation failure: $allocated_path" >&2; exit 1; }
+          done < "$tmp/validation-mktemp-allocated.paths"
           [[ ! -s "$tmp/validation-mktemp-gh.calls" ]]
           [[ ! -s "$tmp/unreadable-validation.stdout" ]]
           grep -Fq "validation diagnostic file allocation failed" "$tmp/unreadable-validation.err"
