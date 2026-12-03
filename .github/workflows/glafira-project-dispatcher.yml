@@ -609,9 +609,9 @@ jobs:
           GH
           chmod +x "$tmp/fake-bin/gh"
           mkdir -p "$tmp/run-success"
+          gql_prs="$(CALL_LOG="$tmp/graphql-success-calls.log" RUNNER_TEMP="$tmp/run-success" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub)"
           [[ "$(cat "$tmp/graphql-success-calls.log")" == $'graphql\ngraphql' ]]
           jq -e 'length == 2 and .[0].baseRefOid == "b1" and .[0].statusCheckRollup[0].name == "Android CI" and .[1].number == 2' <<< "$gql_prs" >/dev/null
-          [[ "$(cat "$tmp/graphql-success-calls.log")" ==           jq -e 'length == 2 and .[0].baseRefOid == "b1" and .[0].statusCheckRollup[0].name == "Android CI" and .[1].number == 2' <<< "$gql_prs" >/dev/null
 
           # The opaque cursor string "null" is valid data; it is not JSON null.
           cat > "$tmp/graphql-null-cursor-page-one.json" <<'JSON'
