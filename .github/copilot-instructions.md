@@ -1,3 +1,9 @@
+## Mandatory every-cycle startup — read AGENTS.md first
+
+At the beginning of EVERY work cycle (not only first onboarding), every Copilot agent and helper must read the complete repository-root `AGENTS.md` before any task, review, code edit, or comment. Acknowledge the file/version in the cycle record. Then read the applicable normative documents listed there. If the file cannot be read, stop and report the exact access failure. Do not assume that reading it in a previous cycle is sufficient.
+
+Follow the comment-first rule in `AGENTS.md`: inspect and process all comments/reviews/reactions across every open PR before other work; deduplicate findings, fix and verify actionable defects, respond substantively, resolve GitHub threads only after verification, and re-query GitHub to confirm closure. Do not publish speculative, duplicate, empty, cosmetic or status-only findings.
+
 ## Mandatory eleventh workstream: helper intake and PR integration
 
 At the start of every session, follow `docs/engineering/ELEVENTH_WORKSTREAM_PR_INTEGRATION.md`: inspect all helper/contributor work and all open PRs, collect completed work, review it against current main, and integrate suitable changes as soon as exact-head checks, review, dependencies, approvals and branch protection permit. PR collection and safe merging are the coordinator's primary responsibility; the other ten workstreams are prioritized around it. Never merge stale or unverified work, bypass protections, or claim skipped/cancelled checks passed.
