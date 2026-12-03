@@ -883,8 +883,8 @@ fun ChatScreen(
                     Box(Modifier.weight(1f)) {
                         Row(
                             Modifier.fillMaxWidth().padding(vertical = 5.dp)
-                                .clickable { showProjectSelector = true }
-                                .semantics { contentDescription = "Выбрать проект: ${project.name}" },
+                                .semantics { contentDescription = "Выбрать проект: ${project.name}" }
+                                .clickable { showProjectSelector = true },
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
