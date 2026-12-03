@@ -3997,6 +3997,30 @@ jobs:
           grep -Fq 'malformed Actions history page 1' "$tmp/bad-path.stderr"
           [[ ! -s "$tmp/bad-path.stdout" ]]
           echo "malformed Actions history rejects partial stdout: PASS"
+
+          # Keep null status and null completed conclusion as independent schema regressions.
+          printf '[]\\n' > "$tmp/null-run-prs.json"
+          for malformed_run in null-status null-completed-conclusion; do
+            if [[ "$malformed_run" == "null-status" ]]; then
+              run_payload='{"total_count":1,"workflow_runs":[{"head_sha":"h","name":"CI","status":null,"conclusion":null,"pull_requests":[] }]}'
+            else
+              run_payload='{"total_count":1,"workflow_runs":[{"head_sha":"h","name":"CI","status":"completed","conclusion":null,"pull_requests":[] }]}'
+            fi
+            cat > "$tmp/fake-bin/gh" <<'GH_NULL_RUN'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          printf 'HTTP/2.0 200 OK\\r\\nContent-Type: application/json\\r\\n\\r\\n'
+          printf '%s\\n' "$DISPATCHER_NULL_RUN_PAYLOAD"
+          GH_NULL_RUN
+            chmod +x "$tmp/fake-bin/gh"
+            if DISPATCHER_NULL_RUN_PAYLOAD="$run_payload" PATH="$tmp/fake-bin:$PATH" bash "$fetch_runs" micronizationlab/glafira-ai-hub "$tmp/null-run-prs.json" > "$tmp/null-run.stdout" 2> "$tmp/null-run.stderr"; then
+              echo "Actions history accepted malformed $malformed_run record" >&2; exit 1
+            else
+              [[ "$?" -eq 2 ]]
+            fi
+            grep -Fq 'malformed Actions history page 1' "$tmp/null-run.stderr"
+            [[ ! -s "$tmp/null-run.stdout" ]]
+          done
           TEST
           chmod +x "$RUNNER_TEMP/test-renderer.sh"
           bash "$RUNNER_TEMP/test-renderer.sh"
