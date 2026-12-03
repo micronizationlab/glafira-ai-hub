@@ -121,10 +121,45 @@ class VoiceAssistantRuntime(
         settings = settings.copy(selectedPluginId = pluginId)
     }
 
-    fun activePlugin(): VoicePlugin? =
-        if (settings.enabled) registry.find(settings.selectedPluginId) else null
+    fun activePlugin(): VoicePlugin? {
+        if (!settings.enabled) return null
+        return registry.find(settings.selectedPluginId)
+            ?.takeIf { it.availability() == VoicePluginAvailability.AVAILABLE }
+    }
+
+    fun transcribe(audio: ByteArray, mimeType: String): String {
+        val plugin = requireNotNull(activePlugin()) { "Голосовой модуль выключен или недоступен." }
+        require(VoiceCapability.SPEECH_INPUT in plugin.descriptor.capabilities) {
+            "Голосовой модуль не поддерживает распознавание речи."
+        }
+        require(audio.isNotEmpty() && audio.size <= VoiceAudio.MAX_AUDIO_BYTES) {
+            "Размер аудио должен быть от 1 байта до 25 МБ."
+        }
+        require(mimeType in VoiceAudio.SUPPORTED_AUDIO_MIME_TYPES) {
+            "Неподдерживаемый MIME-тип аудио."
+        }
+        return plugin.transcribe(audio.copyOf(), mimeType).also {
+            require(it.length <= MAX_TRANSCRIPT_CHARS) { "Распознанный текст превышает допустимый размер." }
+        }
+    }
+
+    fun synthesize(text: String): VoiceAudio {
+        val plugin = requireNotNull(activePlugin()) { "Голосовой модуль выключен или недоступен." }
+        require(VoiceCapability.SPEECH_OUTPUT in plugin.descriptor.capabilities) {
+            "Голосовой модуль не поддерживает синтез речи."
+        }
+        require(text.isNotBlank() && text.length <= MAX_SYNTHESIS_CHARS) {
+            "Текст для синтеза должен содержать от 1 до 20 000 символов."
+        }
+        return plugin.synthesize(text, styleFor(null))
+    }
 
     fun styleFor(isWorkConversation: Boolean?): VoiceStyleProfile =
         if (isWorkConversation == false) VoiceStyleProfile.PERSONAL_INFORMAL_ORIGINAL
         else VoiceStyleProfile.WORK_FORMAL_ORIGINAL
+
+    companion object {
+        const val MAX_TRANSCRIPT_CHARS = 20_000
+        const val MAX_SYNTHESIS_CHARS = 20_000
+    }
 }
