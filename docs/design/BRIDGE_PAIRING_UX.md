@@ -23,7 +23,7 @@ This document describes UX and state handling only. It does not implement or app
 | iOS pairing mismatch | #392 records that iOS currently calls `POST /bridge/v1/pairing`, while the Windows host maps `POST /bridge/v1/pair`; the existing Agent ticket redemption is not the iOS owner-approval flow. | Do not present iOS peer pairing as end-to-end supported. The authoritative target and common versioned contract remain an owner/engineering decision. |
 | Android transport | #137/#392 note that Android's Core gate is an authorization primitive, not an HTTPS listener. | Do not imply Android is hosting the pairing endpoint. |
 
-Every UI state that depends on an unresolved server capability is marked FUTURE / NOT IMPLEMENTED.
+Every UI state or action that depends on an unresolved server capability is marked **FUTURE / NOT IMPLEMENTED** at the point where it appears; this includes peer enrollment, approval, cancellation, revoke, credential rotation and reconnect controls until the matching role-specific runtime contract is implemented.
 
 ## 3. Entry points and screen inventory
 
@@ -64,7 +64,9 @@ Required UI properties:
 - A visible role label (Core peer or Agent).
 - A clear **Отменить приглашение** action.
 - No reusable bearer credential, private key, API key or long-lived secret in the QR payload.
-- No secret in logs, screenshots, analytics, diagnostics or persistent history.
+- No secret in logs, analytics, diagnostics or persistent history.
+- Treat QR/manual proof as a short-lived, single-use secret: show it only while the invitation is pending, hide it immediately after redemption/cancellation/expiry, and never restore it from history.
+- Apply platform capture protection while proof is visible (`FLAG_SECURE` on Android and the supported Windows display-capture exclusion where available). These are defense-in-depth only, not a guarantee against external cameras or privileged capture; recipient binding, one-time redemption and expiry remain mandatory.
 
 If the current contract cannot prove one-time use, expiry or recipient binding, the UI must show **Недоступно: безопасное приглашение не подтверждено**, not a fake QR or placeholder credential.
 
@@ -91,7 +93,7 @@ The approval summary displays:
 
 Default is deny. Empty or unknown scope sets do not become broad access. A Hub Agent enrollment is not a Core peer enrollment and must not inherit Core project/conversation/provider grants.
 
-Approval is an owning-Core decision, not a transport-host decision. If the authenticated owning Core is unavailable, the UI remains **Ожидает подтверждения** or reports a specific unavailable state; it must not silently approve locally.
+Approval authority is role-specific: Core-peer enrollment requires an explicit decision from the authenticated owning Core; Windows Agent enrollment is approved by the owner in the authenticated Desktop Hub through its Agent-enrollment authority and local Agent store. The transport host must never approve a Core peer on behalf of its owning Core, and the Agent flow must not claim that a Core approval occurred when it did not. If the required authority for that role is unavailable, keep the request pending or show a specific unavailable state; never silently approve locally.
 
 ### 3.6 Paired-device inventory
 
@@ -132,6 +134,8 @@ On reconnect:
 5. Display the resulting authenticated state.
 
 A previously paired but unreachable device is **Нет связи**, not **Отозвано**. A changed certificate/fingerprint, owner generation or revoked key epoch fails closed and requires explicit recovery/re-enrollment.
+
+Approval and cancellation for one invitation are serialized by the authority that owns that enrollment type. Exactly one terminal decision may commit. If approval wins, a later cancellation returns the committed approval result; if cancellation wins, a later approval is rejected and cannot create a grant. If the response is lost, show `OUTCOME_UNKNOWN` and reconcile the same operation identity before offering another action. The UI must never display both approval success and cancellation success.
 
 ## 4. State model
 
