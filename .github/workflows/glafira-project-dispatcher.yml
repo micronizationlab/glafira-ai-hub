@@ -2935,14 +2935,15 @@ jobs:
           fi
           grep -Fq "previous PR snapshot must be a file path" "$tmp/reconcile-dash-previous.err"
           [[ "$(wc -l < "$tmp/fetch-calls.log")" -eq "$fetch_count_before" ]]
-          if (cd "$tmp/reconcile-dash-cwd" && bash "$reconcile" "$tmp/large-prs.json" - "$tmp/fetch-same-prs.sh" "$comparator" "$tmp/large-prs.json") 2>"$tmp/reconcile-dash-latest.err"; then
+          mkdir -p "$tmp/reconcile-latest-dash-cwd"
+          if (cd "$tmp/reconcile-latest-dash-cwd" && bash "$reconcile" "$tmp/large-prs.json" - "$tmp/fetch-same-prs.sh" "$comparator" "$tmp/large-prs.json") 2>"$tmp/reconcile-dash-latest.err"; then
             echo "latest stdout marker was accepted as a snapshot destination" >&2; exit 1
           else
             [[ "$?" -eq 1 ]]
           fi
           grep -Fq "latest PR snapshot must be a file path" "$tmp/reconcile-dash-latest.err"
           [[ "$(wc -l < "$tmp/fetch-calls.log")" -eq "$fetch_count_before" ]]
-          [[ ! -e "$tmp/reconcile-dash-cwd/-" ]]
+          [[ ! -e "$tmp/reconcile-latest-dash-cwd/-" ]]
           changed_result="$(FETCH_CALL_LOG="$tmp/fetch-calls.log" bash "$reconcile" "$tmp/large-prs.json" "$tmp/reconcile-changed.json" "$tmp/fetch-same-prs.sh" "$comparator" "$tmp/large-prs-head-delta.json")"
           [[ "$changed_result" == "CHANGED" ]]
           [[ "$(wc -l < "$tmp/fetch-calls.log")" -eq $((fetch_count_before + 2)) ]]
