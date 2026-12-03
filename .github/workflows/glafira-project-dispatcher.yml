@@ -408,7 +408,7 @@ jobs:
             exit 1
           fi
           
-PUBLISH
+          PUBLISH
           chmod +x "$RUNNER_TEMP/publish-dispatcher-status.sh"
 
           cat > "$RUNNER_TEMP/fetch-open-prs.sh" <<'FETCH'
