@@ -918,6 +918,7 @@ A subsequent independent review against head `edc6edf4692eda8de2e30db40c5faad24c
 |---|---|---|---|---|---|
 | 0002 | `WBS-2026-11-27-GLAFIRA-S000-W06-READY-RESERVED-002` | READY → RESERVED | 2026-11-27T20:02:26Z | GLAFIRA | PR #788 merged; merge SHA `532c8051b87b13fc994706999d2deec8db9cd2be` |
 | 0003 | `WBS-2026-11-27-GLAFIRA-S000-W06-RESERVED-IN-PROGRESS-003` | RESERVED → IN_PROGRESS | 2026-11-27T20:12:41Z | GLAFIRA | First post-reservation implementation commit on PR #795; exact commit SHA is recorded in the PR's post-commit evidence comment |
+| 0004 | `WBS-2026-11-27-GLAFIRA-S000-W06-IMPLEMENTATION-MERGED-004` | IN_PROGRESS → IN_PROGRESS | 2026-11-27T20:35:00Z | GLAFIRA | PR #795 merged at `fa4dd61c766b57d750bc5f08a10355866a9330c6`; Main tree matches tested head; W06 continues under PR #796 and is not DONE |
 
 
 ### W06 lifecycle event — PR #797 follow-up hardening
@@ -1115,6 +1116,15 @@ W08 is separately reserved: PR #801 merged at `995c143c252fc93454c45c646af18a065
 - **Status:** `READY` (reservation PR unmerged). This reservation does not authorize implementation edits. After merge, reread Main, rescan all open PRs/branches and reserved paths, append the `READY → RESERVED` event with exact merge SHA, then start the implementation branch from that resulting Main SHA.
 - **Historical reservation cleanup:** stale reservation drafts #778 and #800 were closed unmerged by explicit owner authorization on 2026-12-02; #799 was already closed unmerged. Their PRs, comments, branches and commit histories are preserved. They are not the canonical reservation. The old #800 Work Item `GLAFIRA-S000-W07` is not reused because W07 is already registered under the Token/GCU parent; this replacement uses the unique W14 identity and a new WBS leaf. No old draft is represented as a merged reservation or completed implementation.
 
+
+### W06 lifecycle event — bounded Actions API rate-limit recovery
+
+| Sequence | Unique event ID | Transition | Timestamp | Actor | Reason / evidence |
+|---|---|---|---|---|---|
+| 0005 | `WBS-2026-12-02-GLAFIRA-S000-W06-IN_REVIEW-IN_PROGRESS-005` | IN_REVIEW → IN_PROGRESS | 2026-12-02T02:27:27.363Z | GLAFIRA | Follow-up correction after Dispatcher run `46794247748` failed closed during Actions history fetch with GitHub installation API HTTP 403 rate limit (report artifact confirms identity UNKNOWN). Add bounded exponential retry only for explicit rate-limit responses; persistent exhaustion remains UNKNOWN/non-green. Regression harness covers transient recovery with exact PR/head/base retention and persistent rate-limit failure without partial evidence. Branch `fix/dispatcher-api-rate-limit-retry-20261202` starts from Main `6e0ff8a1648cd762bdc71d66f6c68cffdb7b0361`. |
+| 0006 | `WBS-2026-12-02-GLAFIRA-S000-W06-IN_PROGRESS-IN_REVIEW-006` | IN_PROGRESS → IN_REVIEW | 2026-12-02T03:42:56Z | `micronizationlab` | PR #869 marked Ready for review; GitHub issue event #37912452640; exact head at transition `32860373f972f7bb1a55acfe5022ff78f43b8e61`. |
+| 0007 | `WBS-2026-12-02-GLAFIRA-S000-W06-IN_REVIEW-IN_PROGRESS-007` | IN_REVIEW → IN_PROGRESS | 2026-12-02T04:03:29Z | `GLAFIRA` | Review correction after secondary rate-limit finding: distinguish secondary abuse limits with positive `X-RateLimit-Remaining` from primary quota exhaustion; add a bounded 60-second retry and fixture. Evidence commit `566be8323c37d5dc3e33b2d54a9ce3a81181b7f1`. |
+| 0008 | `WBS-2026-12-02-GLAFIRA-S000-W06-IN_PROGRESS-IN_REVIEW-008` | IN_PROGRESS → IN_REVIEW | 2026-12-02T05:54:26Z | `GLAFIRA` | Reconcile the W06 status projection with PR #869's current Ready state after the rate-limit retry corrections; exact head `8c034528caceb70f45c82e310efacad6156e759c`. Exact-head Dispatcher evidence remains pending because GitHub installation API throttling exhausted the bounded retry budget; this transition does not claim merge readiness. |
 
 ## Append-only correction — Bridge / Windows Agent enrollment state crosswalk — 2026-12-02
 
