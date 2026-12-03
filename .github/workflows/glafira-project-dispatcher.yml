@@ -3060,7 +3060,7 @@ jobs:
             printf '%s\n' '{"data":{"repository":{"pullRequests":{"totalCount":1,"nodes":[{"number":1}]}}}}'
             exit 0
           elif [[ "$1" == "api" && "$2" == repos/*/actions/runs* ]]; then
-            printf '%s\n' '{"workflow_runs":[{"head_sha":"head-one","name":"Android CI","display_title":"old-head-success","status":"completed","conclusion":"success","created_at":"2026-11-28T12:00:00Z","html_url":"https://example.test/run/old","pull_requests":[{"number":1,"base":{"sha":"base-one"}}]}]}'
+            printf '%s\n' '{"total_count":1,"workflow_runs":[{"head_sha":"head-one","name":"Android CI","display_title":"old-head-success","status":"completed","conclusion":"success","created_at":"2026-11-28T12:00:00Z","html_url":"https://example.test/run/old","pull_requests":[{"number":1,"base":{"sha":"base-one"}}]}]}'
             exit 0
           fi
           exit 99
