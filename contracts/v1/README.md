@@ -1,9 +1,9 @@
 # GLAFIRA Task and Agent Contracts v1
 
-Status: cross-platform message-shape draft; project-coordinator election/claims are INACTIVE per ADR-0001 and must not be used for runtime coordination.
+Status: cross-platform message-shape draft. ADR-0001 does not authorize project-coordinator election, task claims/leases or heartbeats as runtime authority. The full runtime call-site audit remains open in #640; this status makes no claim that such call sites are absent.
 
 ## Scope
-This schema is the shared language-neutral source for task dispatch and participating-node lifecycle. Android and Windows Desktop Core installations retain independent task authority; Windows Hub may coordinate its local Agent fleet. A Windows Agent remains a subordinate worker unless explicitly provisioned as a full GLAFIRA node. The legacy project-coordinator message family is not active for runtime election, task claims or heartbeats. See ADR-0001.
+This schema is the shared language-neutral source for task dispatch and participating-node lifecycle. Android and Windows Desktop Core installations retain independent task authority; Windows Hub may coordinate its local Agent fleet. A Windows Agent remains a subordinate worker unless explicitly provisioned as a full GLAFIRA node. ADR-0001 does not authorize the legacy project-coordinator message family for runtime election, task claims or heartbeats; the full runtime call-site audit remains open in #640. This document makes no claim that those runtime call sites are absent.
 
 ## Message families
 - `TaskEnvelope`: immutable task intent, project scope, idempotency key, typed task kind, payload reference and hash, dependencies, risk/approval metadata and resource budget.
@@ -17,7 +17,7 @@ This schema is the shared language-neutral source for task dispatch and particip
 ## Security rules
 1. Never place passwords, API keys, private keys, cookies, bearer tokens or reusable credentials in these payloads.
 2. Payloads are references to separately authorized, integrity-checked data, not arbitrary executable commands.
-3. No global project coordinator is active. The Windows Desktop Hub may coordinate its local Agent transport fleet but cannot grant Core permissions or bypass owner approval.
+3. ADR-0001 does not authorize the legacy project-coordinator message family for runtime election, task claims or heartbeats. The full runtime call-site audit remains open in #640, so this contract does not claim that such runtime paths are absent. The Windows Desktop Hub may coordinate its local Agent transport fleet only within its owner-approved scope; it cannot grant Core permissions or bypass owner approval.
 4. Agent capabilities are allowlisted typed handlers; no generic shell, arbitrary code execution or unrestricted filesystem access.
 5. External side effects require Core policy admission and owner approval where applicable.
 6. Lease expiry does not prove that a side effect did not occur. Use `OUTCOME_UNKNOWN` and reconciliation; do not blindly retry.
