@@ -3660,7 +3660,7 @@ jobs:
           for argument in "$@"; do
             case "$argument" in
               *stable-report-expected-bytes.*)
-                printf '%s\\n' "$argument" > "$EXPECTED_BYTES_PATH_FILE"
+                printf '%s' "$argument" > "$EXPECTED_BYTES_PATH_FILE"
                 printf '1'
                 exit 23
                 ;;
