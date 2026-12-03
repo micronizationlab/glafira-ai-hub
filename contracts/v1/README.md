@@ -159,6 +159,6 @@ Historical note: the following schema remains for compatibility and design trace
 - `CoordinatorClaimRequest`: signed compare-and-swap claim against the generation and lease observed by the candidate.
 - `ProjectTaskClaimRecord`: task claim bound to coordinator generation, task state version, idempotency key and fencing token.
 
-The fixtures and validator preserve the historical message shape only. The prior proposal's rule that a subordinate `WORKER_AGENT` could not elect itself is not an active runtime feature; no Android, Windows, iOS or Agent installation participates in GitHub-backed global election. Per-task Core ownership and the Windows Hub's local Agent-fleet role remain separate.
+The fixtures and validator preserve the historical message shape only. ADR-0001 does not authorize the prior proposal's self-election rule or GitHub-backed global election as runtime behavior. The full runtime call-site audit remains open in #640; this compatibility section does not claim that such calls are absent. Per-task Core ownership and the Windows Hub's local Agent-fleet role remain separate.
 
 The schema describes historical message shape only. The prior GitHub ref compare-and-swap algorithm is superseded by ADR-0001. The model generator's DTOs may remain for compatibility but must not be wired to runtime coordination without a new owner-approved ADR.
