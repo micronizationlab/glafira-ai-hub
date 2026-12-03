@@ -1,9 +1,11 @@
 package com.micronizationlab.glafira
 
 import android.content.Context
+import android.util.AtomicFile
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 
 /**
  * Persistence boundary for project metadata.
@@ -17,6 +19,7 @@ interface ProjectRepository {
 
 class JsonProjectRepository(context: Context) : ProjectRepository {
     private val projectsFile = File(context.filesDir, "projects.json")
+    private val atomicProjectsFile = AtomicFile(projectsFile)
 
     override fun saveProjects(projects: List<Project>) {
         val jsonArray = JSONArray()
@@ -26,25 +29,40 @@ class JsonProjectRepository(context: Context) : ProjectRepository {
                 put("name", project.name)
             })
         }
-        projectsFile.writeText(jsonArray.toString())
+
+        val bytes = jsonArray.toString().toByteArray(Charsets.UTF_8)
+        var stream: java.io.FileOutputStream? = null
+        try {
+            stream = atomicProjectsFile.startWrite()
+            stream.write(bytes)
+            atomicProjectsFile.finishWrite(stream)
+        } catch (error: IOException) {
+            if (stream != null) atomicProjectsFile.failWrite(stream)
+            throw error
+        }
     }
 
     override fun loadProjects(): List<Project> {
         if (!projectsFile.exists()) return createDefaultProjects()
 
-        val loaded = try {
-            val jsonArray = JSONArray(projectsFile.readText())
+        return try {
+            val jsonArray = JSONArray(atomicProjectsFile.openRead().bufferedReader(Charsets.UTF_8).use { it.readText() })
             buildList {
                 for (index in 0 until jsonArray.length()) {
                     val item = jsonArray.getJSONObject(index)
-                    add(Project(item.getString("id"), item.getString("name")))
+                    val id = item.getString("id").trim()
+                    val name = item.getString("name").trim()
+                    if (id.isEmpty() || name.isEmpty()) {
+                        throw IllegalArgumentException("Project id and name must not be blank")
+                    }
+                    add(Project(id, name))
                 }
             }
         } catch (_: Exception) {
+            // Preserve unreadable/corrupt data for recovery; never overwrite it
+            // with a default project during a read operation.
             emptyList()
         }
-
-        return if (loaded.isEmpty()) createDefaultProjects() else loaded
     }
 
     private fun createDefaultProjects(): List<Project> {
