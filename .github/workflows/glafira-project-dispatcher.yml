@@ -850,6 +850,28 @@ jobs:
           chmod +x "$tmp/fake-bin/gh"
           gql_prs="$(PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub)"
           jq -e 'length == 3 and .[0].baseRefOid == "b1" and .[0].statusCheckRollup[0].name == "Android CI" and .[0].statusCheckRollup[0].status == "COMPLETED" and .[0].statusCheckRollup[0].conclusion == "SUCCESS" and .[0].statusCheckRollup[0].detailsUrl == "https://example.test/check" and .[1].number == 2 and .[1].statusCheckRollup == [] and .[2].number == 3 and .[2].statusCheckRollup == []' <<< "$gql_prs" >/dev/null
+          # A PR with more than 100 check contexts must fetch every nested page for the exact head.
+          cat > "$tmp/fake-bin/gh" <<'GH_CONTEXT_PAGES'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          if [[ "$1" == "api" && "$2" == "graphql" ]]; then
+            if [[ "$*" == *"object(expression: $expression)"* ]]; then
+              [[ "$*" == *"after=check-cursor-one"* ]] || { echo "unexpected nested cursor" >&2; exit 91; }
+              cat <<'JSON'
+          {"data":{"repository":{"object":{"oid":"h50","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"__typename":"CheckRun","name":"check-100","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":null}]}}}}}}
+          JSON
+            else
+              jq -n '{data:{repository:{pullRequests:{pageInfo:{hasNextPage:false,endCursor:null},nodes:[{number:50,state:"OPEN",title:"101 check contexts",headRefName:"many-checks",headRefOid:"h50",baseRefOid:"b50",isDraft:false,url:"https://example.test/50",headRef:{target:{oid:"h50",statusCheckRollup:{contexts:{pageInfo:{hasNextPage:true,endCursor:"check-cursor-one"},nodes:([range(0;99) as $i | {__typename:"CheckRun",name:("check-"+($i|tostring)),status:"COMPLETED",conclusion:null,detailsUrl:null}] + [{__typename:"StatusContext",context:"status-context",state:"SUCCESS",targetUrl:null}])}}}}}]}}}}'
+            fi
+            exit 0
+          fi
+          exit 99
+          GH_CONTEXT_PAGES
+          chmod +x "$tmp/fake-bin/gh"
+          many_checks="$(PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub)"
+          jq -e 'length == 1 and (.[0].statusCheckRollup | length) == 101' <<< "$many_checks" >/dev/null
+          jq -e '.[0].statusCheckRollup[0].name == "check-0" and .[0].statusCheckRollup[0].conclusion == null and .[0].statusCheckRollup[0].detailsUrl == "" and .[0].statusCheckRollup[99].name == "status-context" and .[0].statusCheckRollup[99].detailsUrl == "" and .[0].statusCheckRollup[100].name == "check-100"' <<< "$many_checks" >/dev/null
+          echo "Dispatcher paginates 101 nested CheckRun/StatusContext entries and preserves explicit nullable fields: PASS"
           jq -n '[{headSha:"h2",workflowName:"GLAFIRA CI",displayTitle:"current head run",status:"completed",conclusion:"success",createdAt:"2026-12-03T00:00:00Z",url:"https://example.test/run/2",pullRequests:[{number:2,base:{sha:"b2"}}]},{headSha:"h3",workflowName:"GLAFIRA CI",displayTitle:"head-null current run",status:"completed",conclusion:"success",createdAt:"2026-12-03T00:01:00Z",url:"https://example.test/run/3",pullRequests:[{number:3,base:{sha:"b3"}}]}]' > "$tmp/null-commit-runs.json"
           bash "$RUNNER_TEMP/render-dispatcher-status.sh" <(printf '%s' "$gql_prs") "$tmp/null-commit-runs.json" > "$tmp/null-commit-rendered.md"
           grep -Fq 'COMPLETED/success' "$tmp/null-commit-rendered.md"
@@ -863,6 +885,13 @@ jobs:
           grep -Fq 'COMPLETED/success' "$tmp/renderer-null-output.md"
           grep -Fq 'run/99' "$tmp/renderer-null-output.md"
           if grep -Fq 'HEAD-ONLY' "$tmp/renderer-null-output.md"; then echo "literal null rollup suppressed the exact Actions fallback" >&2; exit 1; fi
+          cat > "$tmp/renderer-mixed-rollup-prs.json" <<'JSON'
+          [{"number":100,"title":"mixed null and valid checks","headRefName":"fixture/mixed","headRefOid":"mixed-head","baseRefOid":"mixed-base","isDraft":false,"url":"https://example.test/100","statusCheckRollup":[null,{"name":"VALID MIXED CHECK","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://example.test/check/100"}]}]
+          JSON
+          printf '%s\\n' '[]' > "$tmp/renderer-mixed-rollup-runs.json"
+          bash "$RUNNER_TEMP/render-dispatcher-status.sh" "$tmp/renderer-mixed-rollup-prs.json" "$tmp/renderer-mixed-rollup-runs.json" > "$tmp/renderer-mixed-rollup-output.md"
+          grep -Fq 'VALID MIXED CHECK' "$tmp/renderer-mixed-rollup-output.md"
+          if grep -Fq 'unknown/pending' "$tmp/renderer-mixed-rollup-output.md"; then echo "mixed null rollup produced a synthetic check" >&2; exit 1; fi
 
           # A truncated nested check-rollup connection must fail closed rather than publish partial status.
           cat > "$tmp/graphql-rollup-overflow.json" <<'JSON'
@@ -908,8 +937,13 @@ jobs:
           mkdir -p "$tmp/cleanup-runner-temp"
           cleanup_output="$(RUNNER_TEMP="$tmp/cleanup-runner-temp" RM_CALL_LOG="$tmp/cleanup-rm-calls.log" GLAFIRA_GH_BIN="$tmp/fake-bin/gh" PATH="$tmp/cleanup-bin:$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub)"
           [[ "$cleanup_output" == "[]" ]]
-          [[ "$(wc -l < "$tmp/cleanup-rm-calls.log")" -eq 5 ]]
+          [[ "$(wc -l < "$tmp/cleanup-rm-calls.log")" -eq 10 ]]
           grep -Fq "glafira-open-prs-aggregated." "$tmp/cleanup-rm-calls.log"
+          grep -Fq "glafira-open-prs-nodes." "$tmp/cleanup-rm-calls.log"
+          grep -Fq "glafira-open-prs-check-nodes." "$tmp/cleanup-rm-calls.log"
+          grep -Fq "glafira-open-prs-check-page." "$tmp/cleanup-rm-calls.log"
+          grep -Fq "glafira-open-prs-check-error." "$tmp/cleanup-rm-calls.log"
+          grep -Fq "glafira-open-prs-check-cursors." "$tmp/cleanup-rm-calls.log"
           grep -Fq "glafira-open-prs-graphql-error.log" "$tmp/cleanup-rm-calls.log"
           grep -Fq "glafira-open-prs-graphql-validation-error.log" "$tmp/cleanup-rm-calls.log"
           grep -Fq "glafira-open-prs-graphql-aggregation-error.log" "$tmp/cleanup-rm-calls.log"
@@ -1004,14 +1038,18 @@ jobs:
           cat > "$tmp/graphql-malformed-status-context.jsonl" <<'JSON'
           {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":22,"state":"OPEN","headRefOid":"h22","baseRefOid":"b22","headRef":{"target":{"oid":"h22","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"__typename":"StatusContext","context":"missing-state"}]}}}}}]}}}}
           JSON
-          for invalid_graphql in pages-after-terminal null-head-ref malformed-check-run malformed-status-context empty missing-page-info partial-error repeated-cursor invalid-cursor mismatched-head-oid invalid-state missing-head-identity missing-base-identity empty-intermediate-page truncated-nonfinal duplicate-pr-number; do
+          cat > "$tmp/graphql-missing-check-fields.jsonl" <<'JSON'
+          {"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"number":23,"state":"OPEN","headRefOid":"h23","baseRefOid":"b23","headRef":{"target":{"oid":"h23","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"__typename":"CheckRun","name":"missing-conclusion","status":"COMPLETED","detailsUrl":null},{"__typename":"CheckRun","name":"missing-details-url","status":"COMPLETED","conclusion":null},{"__typename":"StatusContext","context":"missing-target-url","state":"SUCCESS"}]}}}}}]}}}}
+          JSON
+          for invalid_graphql in pages-after-terminal null-head-ref malformed-check-run malformed-status-context missing-check-fields empty missing-page-info partial-error repeated-cursor invalid-cursor mismatched-head-oid invalid-state missing-head-identity missing-base-identity empty-intermediate-page truncated-nonfinal duplicate-pr-number; do
             if output="$(GRAPHQL_FIXTURE="$tmp/graphql-$invalid_graphql.jsonl" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub 2>"$tmp/graphql-$invalid_graphql.err")"; then
               echo "invalid GraphQL response '$invalid_graphql' was incorrectly accepted" >&2; exit 1
             else
               [[ "$?" -eq 1 ]]
             fi
             [[ -z "$output" ]]
-            grep -Fq "GraphQL response validation failed" "$tmp/graphql-$invalid_graphql.err"
+            grep -Fq "GraphQL response validation failed (jq exit 1)" "$tmp/graphql-$invalid_graphql.err"
+            grep -Fq "jq rejected the GraphQL response without stderr" "$tmp/graphql-$invalid_graphql.err"
           done
           null_rollup_output="$(GRAPHQL_FIXTURE="$tmp/graphql-null-status-rollup.jsonl" PATH="$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub)"
           jq -e 'length == 1 and .[0].number == 20 and (.[0].statusCheckRollup | length) == 0' <<< "$null_rollup_output" >/dev/null
@@ -1225,18 +1263,30 @@ jobs:
             [[ "$?" -eq 1 ]]
           fi
           grep -Fq "Current identity is UNKNOWN" "$tmp/count-failure-summary.md"
+          grep -Eq "Final PR inventory count failed \\(jq exit [1-9][0-9]*\\)" "$tmp/count-failure-summary.md"
+          grep -Fq "parse error" "$tmp/count-failure-summary.md"
+          if find "$RUNNER_TEMP" -maxdepth 1 -name "glafira-latest-count-error.*" -print -quit | grep -q .; then echo "final count helper leaked a diagnostic capture" >&2; exit 1; fi
           if grep -Fq "PR inventory unchanged" "$tmp/count-failure-summary.md"; then echo "failed count summary incorrectly confirms identity" >&2; exit 1; fi
           if grep -Fq "| PR |" "$tmp/count-failure-summary.md"; then echo "failed count summary incorrectly publishes PR table" >&2; exit 1; fi
 
           mkdir "$tmp/unreadable-rendered-table"
-          if content="$(bash "$RUNNER_TEMP/read-dispatcher-rendered-table.sh" "$tmp/table-read-failure-summary.md" "$tmp/unreadable-rendered-table")"; then
+          mkdir -p "$tmp/failing-cat"
+          cat > "$tmp/failing-cat/cat" <<'FAIL_CAT'
+          #!/usr/bin/env bash
+          echo injected-table-read-cat-diagnostic >&2
+          exit 42
+          FAIL_CAT
+          chmod +x "$tmp/failing-cat/cat"
+          if content="$(PATH="$tmp/failing-cat:$PATH" bash "$RUNNER_TEMP/read-dispatcher-rendered-table.sh" "$tmp/table-read-failure-summary.md" "$tmp/unreadable-rendered-table")"; then
             echo "directory was incorrectly accepted as a rendered table" >&2; exit 1
           else
             [[ "$?" -eq 1 ]]
           fi
           [[ -z "$content" ]]
           grep -Fq "Staged PR status table could not be read" "$tmp/table-read-failure-summary.md"
+          grep -Fq "injected-table-read-cat-diagnostic" "$tmp/table-read-failure-summary.md"
           grep -Fq "Current identity is UNKNOWN" "$tmp/table-read-failure-summary.md"
+          if find "$RUNNER_TEMP" -maxdepth 1 -name "glafira-rendered-table-error.*" -print -quit | grep -q .; then echo "table reader leaked a diagnostic capture" >&2; exit 1; fi
           if grep -Fq "| PR |" "$tmp/table-read-failure-summary.md"; then echo "failed table-read summary incorrectly publishes PR table" >&2; exit 1; fi
           echo "dispatcher fail-closed integration: second-fetch, comparator, local-open, jq and report-summary failures return non-zero: PASS"
           echo "dispatcher exact-match, newest-run, metadata, Markdown, pagination, null-association and history-cap fixtures: PASS"
@@ -1247,11 +1297,13 @@ jobs:
           printf '%s\n' '[]' > "$tmp/publish-runs.json"
           cat > "$tmp/failing-renderer.sh" <<'FAIL_RENDER'
           #!/usr/bin/env bash
+          echo injected-partial-render-row
           echo injected-render-failure >&2
           exit 37
           FAIL_RENDER
           cat > "$tmp/failing-reader.sh" <<'FAIL_READ'
           #!/usr/bin/env bash
+          echo injected-partial-reader-row
           echo injected-table-read-failure >&2
           exit 38
           FAIL_READ
@@ -1262,17 +1314,31 @@ jobs:
           fi
           grep -Fq "PR status rendering failed" "$tmp/render-failure-summary.md"
           grep -Fq "injected-render-failure" "$tmp/render-failure-summary.md"
+          if grep -Fq "injected-partial-render-row" "$tmp/render-failure-summary.md"; then echo "partial renderer stdout leaked into failure summary" >&2; exit 1; fi
           grep -Fq "Current identity is UNKNOWN" "$tmp/render-failure-summary.md"
           if grep -Fq "# GLAFIRA Project Dispatcher" "$tmp/render-failure-summary.md" || grep -Fq "| PR |" "$tmp/render-failure-summary.md" || grep -Fq "identity re-confirmed" "$tmp/render-failure-summary.md"; then
             echo "render failure published a heading, table or identity confirmation" >&2; exit 1
           fi
           [[ -z "$(find "$tmp/publish-work" -mindepth 1 -maxdepth 1 -name 'glafira-dispatcher-publish.*' -print -quit)" ]]
           : > "$tmp/read-failure-summary.md"
+          # Successful publisher fixture uses distinct PR and Actions snapshots to catch swapped/duplicated inputs.
+          cat > "$tmp/publish-prs.json" <<'JSON'
+          [{"number":123,"title":"publisher exact input","headRefName":"feature/publisher","headRefOid":"publisher-head","baseRefOid":"publisher-base","isDraft":false,"url":"https://example.test/pull/123","statusCheckRollup":[]}]
+          JSON
+          cat > "$tmp/publish-runs.json" <<'JSON'
+          [{"headSha":"publisher-head","workflowName":"GLAFIRA CI","status":"completed","conclusion":"success","createdAt":"2026-12-03T00:00:00Z","url":"https://example.test/run/123","pullRequests":[{"number":123,"base":{"sha":"publisher-base"}}]}]
+          JSON
+          : > "$tmp/publish-success-summary.md"
+          RUNNER_TEMP="$RUNNER_TEMP" GLAFIRA_DISPATCHER_TMP_DIR="$tmp/publish-work" bash "$RUNNER_TEMP/publish-dispatcher-report.sh" "$tmp/publish-success-summary.md" "$tmp/publish-prs.json" "$tmp/publish-runs.json" "$RUNNER_TEMP/render-dispatcher-status.sh" "$RUNNER_TEMP/read-dispatcher-rendered-table.sh" UNCHANGED
+          grep -Fq '| [#123]' "$tmp/publish-success-summary.md"
+          grep -Fq 'run/123' "$tmp/publish-success-summary.md"
+          if grep -Fq 'run/999' "$tmp/publish-success-summary.md"; then echo "publisher used the wrong Actions snapshot" >&2; exit 1; fi
           if RUNNER_TEMP="$RUNNER_TEMP" GLAFIRA_DISPATCHER_TMP_DIR="$tmp/publish-work" bash "$RUNNER_TEMP/publish-dispatcher-report.sh" "$tmp/read-failure-summary.md" "$tmp/publish-prs.json" "$tmp/publish-runs.json" "$RUNNER_TEMP/render-dispatcher-status.sh" "$tmp/failing-reader.sh" UNCHANGED; then
             echo "production report publisher accepted an injected table-read failure" >&2; exit 1
           fi
           grep -Fq "Current identity is UNKNOWN" "$tmp/read-failure-summary.md"
           grep -Fq "injected-table-read-failure" "$tmp/read-failure-summary.md"
+          if grep -Fq "injected-partial-reader-row" "$tmp/read-failure-summary.md"; then echo "partial reader stdout leaked into failure summary" >&2; exit 1; fi
           if grep -Fq "# GLAFIRA Project Dispatcher" "$tmp/read-failure-summary.md" || grep -Fq "| PR |" "$tmp/read-failure-summary.md" || grep -Fq "identity re-confirmed" "$tmp/read-failure-summary.md"; then
             echo "table-read failure published a heading, table or identity confirmation" >&2; exit 1
           fi
