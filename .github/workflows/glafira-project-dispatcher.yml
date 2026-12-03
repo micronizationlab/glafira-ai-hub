@@ -3107,10 +3107,18 @@ jobs:
           GH_ROLLUP
           chmod +x "$tmp/fake-bin/gh"
           : > "$tmp/rollup-history-calls.log"
-          GH_REPO="micronizationlab/glafira-ai-hub" CALL_LOG="$tmp/rollup-history-calls.log" GITHUB_STEP_SUMMARY="$tmp/rollup-only-report.md" GLAFIRA_GH_BIN="$tmp/fake-bin/gh" env -u 'BASH_FUNC_gh%%' PATH="$tmp/fake-bin:$PATH" bash "$RUNNER_TEMP/build-dispatcher-status-report.sh"
-          grep -Fq 'HEAD-ONLY / BASE NOT VERIFIED: Android CI: COMPLETED/SUCCESS' "$tmp/rollup-only-report.md"
-          [[ ! -s "$tmp/rollup-history-calls.log" ]]
-          echo "dispatcher usable-rollup fallback suppression: PASS"
+          if GH_REPO="micronizationlab/glafira-ai-hub" CALL_LOG="$tmp/rollup-history-calls.log" GITHUB_STEP_SUMMARY="$tmp/rollup-only-report.md" GLAFIRA_GH_BIN="$tmp/fake-bin/gh" env -u 'BASH_FUNC_gh%%' PATH="$tmp/fake-bin:$PATH" bash "$RUNNER_TEMP/build-dispatcher-status-report.sh"; then
+            echo "production report trusted a GraphQL rollup field that its query does not request" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          grep -Fq 'NO EXACT PR/HEAD/BASE CI EVIDENCE' "$tmp/rollup-only-report.md"
+          grep -Fq 'one or more open PRs lack exact PR/head/base validation evidence' "$tmp/rollup-only-report.md"
+          [[ "$(cat "$tmp/rollup-history-calls.log")" == "history" ]]
+          if grep -Fq 'HEAD-ONLY / BASE NOT VERIFIED: Android CI: COMPLETED/SUCCESS' "$tmp/rollup-only-report.md"; then
+            echo "unrequested GraphQL rollup was published as validation evidence" >&2; exit 1
+          fi
+          echo "dispatcher ignores unrequested GraphQL rollup and requires exact Actions evidence: PASS"
           # A stable PR with no usable rollup must fail closed if required Actions history is unavailable.
           cat > "$tmp/fake-bin/gh" <<'GH_HISTORY_FAIL'
           #!/usr/bin/env bash
