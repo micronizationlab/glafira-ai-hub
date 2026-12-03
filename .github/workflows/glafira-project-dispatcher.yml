@@ -3070,16 +3070,16 @@ jobs:
           cp "$tmp/fake-bin/gh" "$tmp/gh-only-bin/gh"
           chmod +x "$tmp/gh-only-bin/gh"
           printf '0\n' > "$tmp/report-stale-scan-count"
-          if ! GH_REPO="micronizationlab/glafira-ai-hub" SCAN_COUNTER="$tmp/report-stale-scan-count" GITHUB_STEP_SUMMARY="$tmp/report-stale-snapshot.md" GLAFIRA_GH_BIN="$tmp/gh-only-bin/gh" env -u 'BASH_FUNC_gh%%' PATH="$tmp/gh-only-bin:$PATH" bash "$RUNNER_TEMP/build-dispatcher-status-report.sh"; then
-            echo "production report failed to reconcile a changed PR identity after Actions history retrieval" >&2
-            cat "$tmp/report-stale-snapshot.md" >&2 || true
-            exit 1
+          if GH_REPO="micronizationlab/glafira-ai-hub" SCAN_COUNTER="$tmp/report-stale-scan-count" GITHUB_STEP_SUMMARY="$tmp/report-stale-snapshot.md" GLAFIRA_GH_BIN="$tmp/gh-only-bin/gh" env -u 'BASH_FUNC_gh%%' PATH="$tmp/gh-only-bin:$PATH" bash "$RUNNER_TEMP/build-dispatcher-status-report.sh"; then
+            echo "production report accepted a changed PR identity without exact Actions evidence" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
           fi
           [[ "$(cat "$tmp/report-stale-scan-count")" -eq 4 ]]
+          grep -Fq "PR inventory changed during reconciliation; rendering the latest stable snapshot" "$tmp/report-stale-snapshot.md"
+          grep -Fq "new-head-000" "$tmp/report-stale-snapshot.md"
           grep -Fq "NO EXACT PR/HEAD/BASE CI EVIDENCE — NO EXACT PR/HEAD/BASE MATCH IN AVAILABLE ACTIONS HISTORY" "$tmp/report-stale-snapshot.md"
-          if grep -Fq "Current identity is UNKNOWN" "$tmp/report-stale-snapshot.md"; then
-            echo "stable new PR identity was incorrectly marked UNKNOWN" >&2; exit 1
-          fi
+          grep -Fq "one or more open PRs lack exact PR/head/base validation evidence" "$tmp/report-stale-snapshot.md"
           if grep -Fq "old-head-success" "$tmp/report-stale-snapshot.md"; then
             echo "stale Actions success was published after PR identity changed" >&2; exit 1
           fi
