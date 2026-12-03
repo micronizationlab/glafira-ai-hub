@@ -1258,6 +1258,20 @@ jobs:
           tmp="$(mktemp -d)"
           trap 'rm -rf "$tmp"' EXIT
 
+          assert_no_fixed_string() {
+            local needle="$1" file="$2" status
+            if grep -Fq -- "$needle" "$file"; then
+              printf 'unexpected forbidden output found: %s in %s\\n' "$needle" "$file" >&2
+              return 1
+            else
+              status=$?
+              if [[ "$status" -ne 1 ]]; then
+                printf 'could not verify forbidden output absence in %s (grep exit %s)\\n' "$file" "$status" >&2
+                return "$status"
+              fi
+            fi
+          }
+
           force_probe_failure() {
             run_probe "injected top-level failure" 'exit 37'
           }
@@ -1532,9 +1546,9 @@ jobs:
             echo "production publisher accepted renderer failure" >&2; exit 1
           fi
           grep -Fq "ERROR: Dispatcher reconciliation incomplete" "$tmp/publisher-failure.md"
-          ! grep -Fq "| PR |" "$tmp/publisher-failure.md"
-          ! grep -Fq "| [#999]" "$tmp/publisher-failure.md"
-          ! grep -Fq "# GLAFIRA Project Dispatcher" "$tmp/publisher-failure.md"
+          assert_no_fixed_string "| PR |" "$tmp/publisher-failure.md"
+          assert_no_fixed_string "| [#999]" "$tmp/publisher-failure.md"
+          assert_no_fixed_string "# GLAFIRA Project Dispatcher" "$tmp/publisher-failure.md"
 
           # A clean-EOF shortening during the publisher's second readback must be detected.
           mkdir -p "$tmp/short-publisher-cat-bin"
@@ -1558,8 +1572,8 @@ jobs:
             echo "production publisher accepted a shortened Markdown readback" >&2; exit 1
           fi
           grep -Fq "ERROR: Dispatcher reconciliation incomplete" "$tmp/publisher-shortened.md"
-          ! grep -Fq "| PR |" "$tmp/publisher-shortened.md"
-          ! grep -Fq "# GLAFIRA Project Dispatcher" "$tmp/publisher-shortened.md"
+          assert_no_fixed_string "| PR |" "$tmp/publisher-shortened.md"
+          assert_no_fixed_string "# GLAFIRA Project Dispatcher" "$tmp/publisher-shortened.md"
           echo "production publisher rejects shortened Markdown readback before publishing table: PASS"
 
           # A shortened final summary staging write must leave the existing summary
@@ -1583,8 +1597,8 @@ jobs:
           fi
           grep -Fq 'preexisting summary marker' "$atomic_summary"
           grep -Fq 'Staged step summary was shortened' "$atomic_summary"
-          ! grep -Fq '| PR |' "$atomic_summary"
-          ! grep -Fq '# GLAFIRA Project Dispatcher' "$atomic_summary"
+          assert_no_fixed_string '| PR |' "$atomic_summary"
+          assert_no_fixed_string '# GLAFIRA Project Dispatcher' "$atomic_summary"
           echo "production publisher preserves the existing summary when final staging is shortened: PASS"
 
           # A clean-EOF short read while assembling the report must not publish a
@@ -1608,8 +1622,8 @@ jobs:
           fi
           grep -Fq 'preexisting row summary marker' "$row_short_summary"
           grep -Fq 'Status report staging was shortened' "$row_short_summary"
-          ! grep -Fq '| PR |' "$row_short_summary"
-          ! grep -Fq '# GLAFIRA Project Dispatcher' "$row_short_summary"
+          assert_no_fixed_string '| PR |' "$row_short_summary"
+          assert_no_fixed_string '# GLAFIRA Project Dispatcher' "$row_short_summary"
           echo "production publisher rejects a clean-EOF short row copy: PASS"
 
           # Best-effort cleanup failure must not hide the original temporary-file
@@ -1639,7 +1653,7 @@ jobs:
           fi
           grep -Fq 'preexisting allocation summary marker' "$allocation_summary"
           grep -Fq 'Cannot allocate a verified readback file' "$allocation_summary"
-          ! grep -Fq '| PR |' "$allocation_summary"
+          assert_no_fixed_string '| PR |' "$allocation_summary"
           while IFS= read -r allocated_path; do /bin/rm -f -- "$allocated_path"; done < "$tmp/mktemp-allocated-paths"
           echo "publisher reports allocation failure even when best-effort cleanup fails: PASS"
 
@@ -2383,7 +2397,7 @@ jobs:
 
           # The fetcher must decode the accumulated bounded history once after
           # pagination, not once per page and again for each PR.
-          ! grep -Fq 'all_prs_have_eligible_runs' "$fetch_runs"
+          assert_no_fixed_string 'all_prs_have_eligible_runs' "$fetch_runs"
           printf '%s\n' '[{"number":7020,"headRefOid":"draft-decode-head","baseRefOid":"draft-decode-base","isDraft":true}]' > "$tmp/decode-prs.json"
           cat > "$tmp/fake-bin/gh" <<'GH_DECODE_COUNT'
           #!/usr/bin/env bash
