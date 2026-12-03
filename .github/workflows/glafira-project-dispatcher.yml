@@ -129,7 +129,8 @@ jobs:
             local error_file="$1"
             local detail=""
             if [[ -r "$error_file" ]]; then
-              detail="$(tail -c 8192 "$error_file" 2>/dev/null || true)"
+              # Read complete diagnostic lines before masking; byte-truncating first can drop a Bearer prefix.
+              detail="$(tail -n 80 "$error_file" 2>/dev/null || true)"
             fi
             printf '%s' "$detail" | tr '\n' ' ' | sed -E 's/(gh[pousr]_[A-Za-z0-9_-]*|github_pat_[A-Za-z0-9_-]*|[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+[A-Za-z0-9._~+/-]+=*)/[REDACTED]/g; s/[[:space:]]+$//' | tail -c 512 || true
           }
@@ -156,17 +157,29 @@ jobs:
                   and .number == (.number | floor)
                   and (.headRefOid | type) == "string" and .headRefOid != ""
                   and (.baseRefOid | type) == "string" and .baseRefOid != ""
+                  and has("headRef")
                   and (
                     .headRef == null
                     or (
-                      (.headRef.target.oid | type) == "string"
+                      (.headRef | type) == "object"
+                      and (.headRef | has("target"))
+                      and (.headRef.target | type) == "object"
+                      and (.headRef.target | has("oid") and has("statusCheckRollup"))
+                      and (.headRef.target.oid | type) == "string"
                       and .headRef.target.oid == .headRefOid
-                      and (.headRef.target.statusCheckRollup == null
+                      and (
+                        .headRef.target.statusCheckRollup == null
                         or (
-                          (.headRef.target.statusCheckRollup.contexts.nodes | type) == "array"
+                          (.headRef.target.statusCheckRollup | type) == "object"
+                          and (.headRef.target.statusCheckRollup | has("contexts"))
+                          and (.headRef.target.statusCheckRollup.contexts | type) == "object"
+                          and (.headRef.target.statusCheckRollup.contexts | has("nodes") and has("pageInfo"))
+                          and (.headRef.target.statusCheckRollup.contexts.nodes | type) == "array"
+                          and (.headRef.target.statusCheckRollup.contexts.pageInfo | type) == "object"
                           and (.headRef.target.statusCheckRollup.contexts.pageInfo.hasNextPage | type) == "boolean"
                           and .headRef.target.statusCheckRollup.contexts.pageInfo.hasNextPage == false
                         )
+                      )
                     )
                   )
                 )
