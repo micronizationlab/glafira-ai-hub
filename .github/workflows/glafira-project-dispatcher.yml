@@ -182,11 +182,17 @@ jobs:
                         and (
                           (.__typename == "CheckRun"
                             and (.name | type) == "string" and .name != ""
-                            and (.status | type) == "string" and .status != "")
+                            and (.status | type) == "string" and .status != ""
+                            and has("conclusion")
+                            and (.conclusion == null or (.conclusion | type) == "string")
+                            and has("detailsUrl")
+                            and (.detailsUrl == null or (.detailsUrl | type) == "string"))
                           or
                           (.__typename == "StatusContext"
                             and (.context | type) == "string" and .context != ""
-                            and (.state | type) == "string" and .state != "")
+                            and (.state | type) == "string" and .state != ""
+                            and has("targetUrl")
+                            and (.targetUrl == null or (.targetUrl | type) == "string"))
                         )
                       )
                       and (.headRef.target.statusCheckRollup.contexts.pageInfo | type) == "object"
