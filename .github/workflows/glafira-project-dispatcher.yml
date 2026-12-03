@@ -583,7 +583,16 @@ jobs:
               echo "UNKNOWN: GraphQL response projection failed (jq exit $projection_status); REST offset fallback is disabled. ${projection_diagnostic:-projection diagnostic unavailable}" >&2
               exit 1
             fi
-            cat "$projection_stdout"
+            # Encode the complete projection before publishing any bytes. A failed
+            # read must not leave truncated JSON in the caller's redirected snapshot.
+            if ! projection_payload_b64="$(base64 < "$projection_stdout" | tr -d '\n')"; then
+              echo "UNKNOWN: GraphQL projection could not be read completely; no inventory was emitted." >&2
+              exit 1
+            fi
+            if ! printf '%s' "$projection_payload_b64" | base64 --decode; then
+              echo "UNKNOWN: buffered GraphQL projection could not be decoded; no valid inventory was emitted." >&2
+              exit 1
+            fi
             exit 0
           fi
           # Fail closed on malformed REST pages; never turn bad records into an empty report.
@@ -2305,6 +2314,22 @@ jobs:
           if grep -Eq 'github_pat_[A-Za-z0-9_-]{20,}' "$tmp/projection-failure.err"; then
             echo "raw synthetic projection credential reached the sanitized diagnostic" >&2; exit 1
           fi
+
+          # A late projection-file read failure must not emit partial JSON.
+          mkdir -p "$tmp/failing-projection-base64"
+          cat > "$tmp/failing-projection-base64/base64" <<'BASE64_READ_FAIL'
+          #!/usr/bin/env bash
+          printf '[{"partial":'
+          exit 23
+          BASE64_READ_FAIL
+          chmod +x "$tmp/failing-projection-base64/base64"
+          if PATH="$tmp/failing-projection-base64:$tmp/fake-bin:$PATH" bash "$fetch_prs" micronizationlab/glafira-ai-hub >"$tmp/projection-read-failure.stdout" 2>"$tmp/projection-read-failure.err"; then
+            echo "partial GraphQL projection read was incorrectly accepted" >&2; exit 1
+          else
+            [[ "$?" -eq 1 ]]
+          fi
+          [[ ! -s "$tmp/projection-read-failure.stdout" ]]
+          grep -Fq "UNKNOWN: GraphQL projection could not be read completely; no inventory was emitted." "$tmp/projection-read-failure.err"
 
           # An unusable temporary directory must fail before any API request starts.
           printf '%s\n' "not-a-directory" > "$tmp/unreadable-tmpdir"
