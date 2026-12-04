@@ -19,6 +19,10 @@ The Core memory model, agent contracts, independent Reviewer, Trace/Audit format
 
 Device pairing, Android/Desktop synchronization, secure command exchange, OpenAI API access and optional ChatGPT MCP connectivity are specified in [GLAFIRA_BRIDGE.md](docs/GLAFIRA_BRIDGE.md).
 
+## GLAFIRA Mother Desktop
+
+The separate Windows-first Tauri administration client for the owner-operated Mother control plane, including the React frontend, local Ollama/FastAPI connectivity, signed updater and security boundaries, is specified in [GLAFIRA_MOTHER_DESKTOP.md](docs/GLAFIRA_MOTHER_DESKTOP.md). This is distinct from both the Mother server and the user-facing GLAFIRA Desktop client.
+
 ## GLAFIRA Desktop
 
 The Windows-first desktop companion, background tray behavior, shared Core boundary and delivery phases are specified in [GLAFIRA_DESKTOP.md](docs/GLAFIRA_DESKTOP.md).
