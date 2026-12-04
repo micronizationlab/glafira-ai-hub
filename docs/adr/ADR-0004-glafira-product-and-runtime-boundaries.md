@@ -73,21 +73,15 @@ The update and self-improvement pipeline is governed by owner policy:
 5. Updates require regression evidence, staged rollout and a tested rollback path. A failed update must not corrupt user data or silently change authority.
 6. Model adaptation/fine-tuning is not automatically trained on raw chat history or memory; it follows the separately specified curated-data and owner-approval process.
 
-## Open decision — account and collaboration model
+## Account and collaboration model — resolved by ADR-0005
 
-The repository currently contains two product framings:
-- `ACCOUNT_AUTH_AND_IDENTITY.md` describes a multi-user product with independent user accounts and isolated data.
-- `PRODUCT_ARCHITECTURE.md` describes a personal AI office for one owner/operator.
+The owner selected **independent owners/accounts**. GLAFIRA is a multi-user product in which each account is a separate personal AI office with its own owner, Core installations, memory, projects, provider credentials, vault, backup destinations and authority policy.
 
-The owner has **not yet selected** between:
-- **Option A:** multiple independent owners/accounts, each with a separate personal GLAFIRA office, Core/data/permissions; no shared work between owners by default.
-- **Option B:** the same independent personal accounts plus optional organizations/teams and shared projects with explicit membership and role-based permissions.
-
-Until the owner decides, this ADR does not authorize shared organizations, team projects or cross-owner data access. The existing per-user and per-project isolation requirements remain mandatory.
+There is no shared organization, team workspace, shared project or cross-owner data access in the base architecture. One owner's agents, permissions and Core authority cannot be delegated to another owner by default. Any future cross-owner collaboration would require a separate owner-approved ADR and explicit consent, identity, authorization, isolation and audit contracts. See [ADR-0005](ADR-0005-independent-owners-and-account-isolation.md).
 
 ## Consequences and follow-up
 
 - Older documents that describe one shared Core, Android as a passive client for a Windows-authoritative Core, or Windows Hub as the global Bridge/pairing authority must be reconciled with this ADR and the later dual-Core contracts.
 - This ADR records target architecture and owner decisions only. It is not implementation evidence and does not mark any feature complete.
 - Before implementation or documentation migration, retain the existing authenticated pairing, durable Outbox/Inbox, fencing, exact ACK, backup isolation, approval, trace/audit and rollback acceptance gates.
-- The open account/collaboration decision must be resolved before implementing organization/team sharing or finalizing the product-wide onboarding model.
+- The account model is resolved by ADR-0005. Organization/team sharing remains outside the base architecture and requires a separate owner-approved ADR.
