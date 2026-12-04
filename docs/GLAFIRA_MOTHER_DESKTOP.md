@@ -116,6 +116,51 @@ Mother Desktop should provide an owner-oriented administration interface rather 
 
 These are target UI areas, not claims that corresponding backend APIs or production operations already exist. Each screen must be backed by an accepted service contract. Unsupported operations must be clearly marked unavailable rather than simulated.
 
+
+## 6.1 Single tray flower and two interface modes
+
+Mother Desktop has one persistent Windows notification-area (system tray) entry. Its tray icon is the GLAFIRA five-petal flower mark. The application can remain minimized to this icon without keeping a full window open.
+
+### Tray icon and connection status
+
+- The flower is the persistent entry point to the application; do not create separate tray icons for Desktop and Server.
+- The flower changes color according to the actual connection state:
+  - **Green:** the configured Mother/server connection is online and has passed its health check.
+  - **Gray:** offline, disconnected or not currently verified as online.
+  - **Red:** an explicit connection or service error has been detected.
+- Do not show green merely because the local desktop process is running. The color reflects verified service connectivity, not application process state.
+- If Mother and a separately configured local AI backend have different health states, the tray's primary color reflects Mother connectivity; the opened switcher or interface must show the local AI status separately.
+- Provide an accessible tooltip/status description so color is not the only means of communicating state.
+
+### Two-position interface switcher
+
+Clicking the flower opens a compact switcher with exactly two destinations:
+
+1. **Desktop** — opens the regular Windows user-facing GLAFIRA Desktop interface.
+2. **Server** — opens the GLAFIRA server/Mother administration interface.
+
+Selecting a destination opens or activates that interface. It must not start a second independent Mother authority or duplicate background services. The two destinations are views/interfaces over their respective existing application/service boundaries.
+
+The switcher is a launcher/navigation surface, not a third full application mode. The selected interface may open in the main application window; the flower remains available in the system tray so the owner can switch between Desktop and Server again.
+
+### Lifecycle and behavior
+
+- Closing or minimizing the active interface window returns the application to the tray; it does not silently stop Mother services or background connectivity monitoring.
+- An explicit **Exit** command is separate from closing/minimizing and terminates the desktop client cleanly. Any active local process it owns must be stopped or safely handed off according to the process lifecycle contract.
+- If the Mother server is offline, the flower shows gray (or red for a detected error); the switcher remains available so the owner can still open the Desktop interface and inspect the Server interface's offline/diagnostic state.
+- Switching between Desktop and Server must preserve each interface's session/navigation state where practical and must not duplicate messages, commands, background jobs or service processes.
+- The two destinations must retain their own authorization and data boundaries. Showing the Server interface does not grant administrative rights by itself; Mother still authenticates and authorizes every administrative operation.
+- Startup-at-login remains opt-in and reversible. The tray icon must not imply hidden microphone capture, screen capture or unrestricted background activity.
+
+### Acceptance criteria for the tray experience
+
+- A single GLAFIRA flower icon is visible in the Windows notification area while the client is running in tray mode.
+- Green/gray/red status reflects verified online/offline/error state and is also available as accessible text.
+- Clicking the flower presents exactly two destinations: Desktop and Server.
+- Desktop opens the regular Windows GLAFIRA Desktop interface; Server opens the GLAFIRA server/Mother administration interface.
+- Closing either interface returns to the tray without terminating the client; explicit Exit terminates it.
+- Switching destinations does not create duplicate service processes or bypass authorization.
+
 ## 7. Delivery sequence
 
 1. **Specification and contract alignment:** reconcile Mother Desktop with Mother server, Core, Bridge, identity, audit and existing GLAFIRA Desktop boundaries.
