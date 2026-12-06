@@ -279,7 +279,7 @@ class GlafiraTaskOwnershipInstrumentedTest {
         )
         core.writableDatabase.execSQL(
             "UPDATE core_tasks SET state = ?, updated_at = ? WHERE task_id = ?",
-            arrayOf(GlafiraTaskState.QUEUED.databaseValue, 3_000L, item.taskId)
+            arrayOf<Any>(GlafiraTaskState.QUEUED.databaseValue, 3_000L, item.taskId)
         )
 
         assertFalse(core.transitionOwned(

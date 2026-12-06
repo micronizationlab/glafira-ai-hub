@@ -407,7 +407,7 @@ class GlafiraCoreOwnerApprovalStore(
                     "AND o.owner_core_id = a.owner_core_id " +
                     "AND o.owner_generation = a.owner_generation " +
                     "WHERE a.status = ? AND a.expires_at <= ?)",
-                arrayOf(
+                arrayOf<Any?>(
                     GlafiraTaskState.FAILED.databaseValue, nowMillis, "OWNER_APPROVAL_EXPIRED",
                     GlafiraTaskState.WAITING_FOR_OWNER.databaseValue, EXPIRED, nowMillis
                 )

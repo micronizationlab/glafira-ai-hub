@@ -109,7 +109,7 @@ jobs:
           java-version: "17"
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: "8.9"
+          gradle-version: "8.14.8"
       - name: Host-side CI regressions when present
         run: |
           if [[ -d .github/scripts/tests ]]; then python3 -m unittest discover -s .github/scripts/tests -v; else echo "No host harness tests in this revision."; fi
@@ -152,7 +152,7 @@ jobs:
           java-version: "17"
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: "8.9"
+          gradle-version: "8.14.8"
       - run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
       - uses: actions/upload-artifact@v4
         with:
@@ -175,7 +175,7 @@ jobs:
           java-version: "17"
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: "8.9"
+          gradle-version: "8.14.8"
       - name: Require hardware acceleration
         run: |
           set -Eeuo pipefail
