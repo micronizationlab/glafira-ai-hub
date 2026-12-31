@@ -137,6 +137,8 @@ Do not:
 - grant cross-user access by default;
 - make token cash-value or investment claims.
 
+**If a document is unclear:** ask in the relevant GitHub issue before guessing or changing architecture. If there is no relevant issue, open a focused question issue in this repository with the document name, section, and the decision you need clarified. For contribution process questions, see [CONTRIBUTING.md](../CONTRIBUTING.md).
+
 ## 8. Handoff principle
 
 Костя and other collaborators should work from these versioned repository documents and issue/PR history, not from assumptions about an earlier chat. If a decision changes, update the relevant specification and issue first, then implement it in a reviewable PR. Preserve provenance and explain any conflict with older documents.
